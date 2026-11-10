@@ -1,0 +1,34 @@
+# The competition each measured route answers, in one place.
+#
+# A report should be able to name a route without pasting a URL fragment at a
+# reader, and every report should name it the *same* way: the landing page's switch
+# and the documentation tables are two views of one set of measurements, and two
+# names for one route is how a reader ends up unable to tell whether they are
+# looking at the same number.
+#
+# So the identity of a route lives here, once, and both generators read it:
+# `scripts/bench-report.py` (the published report and the landing page) and
+# `scripts/matrix-report.py` (the raw per-run report).
+#
+# Columns, tab separated. `#` starts a comment, blank lines are ignored.
+#
+#   endpoint   the route exactly as `matrix.sh` records it in the run rows
+#   slug       the identifier a reader cites: `C4`. Stable — it stays with the route
+#              if this file or any switch is reordered, because a chart keeps the
+#              name somebody quoted. Never renumber an existing slug.
+#   label      what the identifier is called in prose, without the slug. Short: it
+#              has to fit on a tab and in a chart title.
+#   note       what the request makes the server do. One sentence, capital and full
+#              stop, because it is printed on its own line rather than interpolated
+#              into a paragraph.
+#
+# `/items` and `/items-fast` are deliberately two entries with near-identical names:
+# they are the same page, query and template, and differ only by the ORM's identity
+# map. The parenthetical is what tells them apart, and it is the only difference
+# worth naming.
+endpoint	slug	label	note
+/echo	C1	Echo	A constant handler through the full HTTP path.
+/	C2	Home	The landing page, rendered by a template, with no database access.
+/items-fast	C5	HTML Items (/items-fast)	The ORM page with the identity map removed: one SQLite query, rendered by a template.
+/api/items	C3	API Items	The ORM page serialized straight to JSON, with no template.
+/items	C4	HTML Items (/items)	The ORM page: one SQLite query through the ORM's identity map, rendered by a template.

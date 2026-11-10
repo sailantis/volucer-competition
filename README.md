@@ -155,15 +155,24 @@ The section works without JS. Every panel is rendered visible and only script hi
 one, so a failed bundle leaves the routes stacked — the layout the page had before the
 switch — rather than one pair surrounded by blank boxes.
 
-Which run and which routes feed each destination is `results/benchmarks.tsv`; what each
-route measures is `results/endpoints.tsv`. Both are data, so re-pointing a page is a row
-rather than an edit to the generator. That file carries two texts per route because
-they do different jobs: a short `label` for the switch tab (`C1 — Echo`), and a
-`summary` sentence for the paragraph beside the charts. The sentence starts with a
-capital and ends with a period because it stands alone; it used to be a lowercase
-clause interpolated mid-sentence, and the punctuation is asserted rather than applied
-in CSS — `text-transform` would capitalise every word and would leave the copyable
-text lowercase either way.
+Which run feeds each destination is `results/benchmarks.tsv`. Which **competition**
+each route answers is `results/competitions.tsv` — one registry, read by both
+`bench-report.py` (the published report and the landing page) and `matrix-report.py`
+(the raw per-run report), because the two are views of one set of measurements and
+two names for one route is how a reader concludes they are looking at different
+numbers.
+
+A registry row carries three things per route: a `slug` (`C4`) that a reader cites
+and that never moves, a short `label` for a tab, and a one-sentence `note` for the
+paragraph beside its charts. The note starts with a capital and ends with a period
+because it stands alone — it used to be a lowercase clause interpolated mid-sentence,
+and the punctuation is asserted rather than applied in CSS, since `text-transform`
+would capitalise every word and would leave the copyable text lowercase regardless.
+
+`/items` and `/items-fast` are two entries with near-identical labels on purpose:
+same page, same query, same template, differing only by the ORM's identity map. The
+parenthetical route in each label is what tells them apart, and it is the only
+difference worth naming.
 
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
 the only change between them was four micro-optimizations whose own measurements

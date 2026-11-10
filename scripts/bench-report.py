@@ -1906,29 +1906,31 @@ HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/api/items", "/items
 # on the machine that generated it. They are separate arguments for that reason.
 HOMEPAGE_CHART_URL = "/assets/images/volucer/benchmarks"
 
-# What each measured endpoint is, so a caption can describe a route without the
-# description living in code. Read from `results/endpoints.tsv`.
-ENDPOINTS_PATH = RESULTS / "endpoints.tsv"
+# The competition each measured route answers, and the words to describe it.
+# Read from `results/competitions.tsv`, which both generators share so that the
+# landing page and the documentation tables name a route the same way.
+COMPETITIONS_PATH = RESULTS / "competitions.tsv"
 
 
-def load_endpoints(path: Path | None = None) -> dict[str, dict[str, str]]:
-    """Read `results/endpoints.tsv` into `{endpoint: {"label": ..., "summary": ...}}`.
+def load_competitions(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """Read `results/competitions.tsv` into `{endpoint: {slug, label, note}}`.
 
-    The texts are data rather than constants because they describe the application,
-    not the report: a new route is a row here, and adding one does not mean editing
-    Python. A missing file yields an empty map, and callers fall back to naming the
-    bare route rather than inventing a description.
+    The identity of a route is data rather than constants because it describes the
+    application, not the report: a new route is a row here, and adding one does not
+    mean editing two Python files. A missing file yields an empty map, and callers
+    fall back to naming the bare route rather than inventing a name.
 
-    `label` and `summary` are separate columns because they are two different
-    sentences about the same route: a two-word name for a tab, and a clause for the
-    paragraph beside the charts. Deriving one from the other — truncating the
-    summary, or capitalising the label — produces a tab that reads like a headline.
+    `slug` (the `C4` a reader cites) and `label` (the words it stands for) are
+    separate columns because prose needs them separately: "C4 — HTML Items (/items)"
+    on a tab, "C4" in a cross-reference, and the label alone in a chart title where
+    the slug is already there.
     """
-    path = path or ENDPOINTS_PATH
+    path = path or COMPETITIONS_PATH
     if not path.exists():
         return {}
 
     fields: dict[str, dict[str, str]] = {}
+    seen_slugs: dict[str, str] = {}
     header: list[str] | None = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
@@ -1938,21 +1940,32 @@ def load_endpoints(path: Path | None = None) -> dict[str, dict[str, str]]:
         if header is None:
             header = cells
             continue
-        if len(cells) == 2:
-            # An older two-column file: the route and its summary, no label.
-            cells = [cells[0], "", cells[1]]
-        if len(cells) < 3:
+        if len(cells) < 4:
             raise SystemExit(
-                f"{path}:{number}: expected 'endpoint', 'label' and 'summary' "
+                f"{path}:{number}: expected 'endpoint', 'slug', 'label' and 'note' "
                 f"separated by tabs, got {len(cells)} column(s)"
             )
-        fields[cells[0]] = {"label": cells[1], "summary": cells[2]}
+        endpoint, slug = cells[0], cells[1]
+        # A duplicate slug would make two routes answer to the same name, and every
+        # cross-reference to it would then be ambiguous with nothing to show for it.
+        if slug in seen_slugs and seen_slugs[slug] != endpoint:
+            raise SystemExit(
+                f"{path}:{number}: {slug} is used for both {seen_slugs[slug]} and "
+                f"{endpoint}; a slug stays with its route"
+            )
+        seen_slugs[slug] = endpoint
+        fields[endpoint] = {"slug": slug, "label": cells[2], "note": cells[3]}
     return fields
+
+
+def competition(endpoint: str) -> dict[str, str]:
+    """One route's slug, label and note, or empty strings when nothing says."""
+    return load_competitions().get(endpoint, {"slug": "", "label": "", "note": ""})
 
 
 def endpoint_summary(endpoint: str) -> str:
     """One sentence describing an endpoint, or empty if the data does not say."""
-    return load_endpoints().get(endpoint, {}).get("summary", "")
+    return competition(endpoint).get("note", "")
 
 
 def endpoint_label(endpoint: str) -> str:
@@ -1962,7 +1975,54 @@ def endpoint_label(endpoint: str) -> str:
     is at least true. A tab labelled with an invented name is worse than one
     labelled `/items-fast`.
     """
-    return load_endpoints().get(endpoint, {}).get("label", "") or endpoint
+    return competition(endpoint).get("label", "") or endpoint
+
+
+def endpoint_slug(endpoint: str) -> str:
+    """The identifier a reader cites for an endpoint, or empty if unnamed."""
+    return competition(endpoint).get("slug", "")
+
+
+def endpoint_tab(endpoint: str) -> str:
+    """The tab caption: the slug and its label, as a reader would say it."""
+    slug = endpoint_slug(endpoint)
+    label = endpoint_label(endpoint)
+    return f"{slug} — {label}" if slug else label
+
+
+def describe_competition(endpoint: str) -> str:
+    """A competition named in running prose, with the route behind it once.
+
+    Two of the four competitions are the same page differing only by the ORM's
+    identity map, so their labels carry the route already — `HTML Items
+    (/items-fast)`. Appending the route unconditionally would print it twice, and
+    a sentence is where a duplicated fact is most conspicuous.
+    """
+    tab = endpoint_tab(endpoint)
+    return tab if endpoint in tab else f"{tab} ({endpoint})"
+
+
+def endpoint_chart_name(endpoint: str) -> str:
+    """How a chart names one competition: `C4 · HTML Items · /items`.
+
+    The route is named even though the competition is, because two of the four
+    competitions are the same page differing by one line of application code
+    (`/items` and `/items-fast`). A reader comparing two charts is entitled to see
+    which route the numbers came from.
+
+    It is not named *twice*, though: those two competitions carry the route inside
+    their label already, and a title that repeats it is both redundant and — measured
+    — wider than the chart's title area, so it would run under the card edge.
+    """
+    slug = endpoint_slug(endpoint)
+    label = endpoint_label(endpoint)
+    named = f"{slug} · {label}" if slug else endpoint
+    return named if endpoint in named else f"{named} · {endpoint}"
+
+
+def endpoint_chart_title(endpoint: str, prefix: str) -> str:
+    """A chart title: what is plotted, and which competition and route it is."""
+    return f"{prefix} — {endpoint_chart_name(endpoint)}"
 
 # The product page's bar colours as (light theme, dark theme). The volucer blue is
 # the brand's; the other three keep the report's hues, lifted on a dark card.
@@ -2145,7 +2205,7 @@ def view_homepage(out_dir: Path) -> list[str]:
             categories=categories,
             values=[throughput[arm] for arm in present],
             colours=[HOMEPAGE_COLOURS[arm] for arm in present],
-            title=f"Requests per second — {endpoint}",
+            title=endpoint_chart_title(endpoint, "Requests per second"),
             value_format=lambda value: f"{value:,.0f}",
             caption="higher is better",
             sublabels=[f"{shapes[arm]['workers']} procs at c={shapes[arm]['conc']}"
@@ -2174,7 +2234,7 @@ def view_homepage(out_dir: Path) -> list[str]:
                 categories=mem_categories,
                 values=[memory[arm] for arm in mem_present],
                 colours=[HOMEPAGE_COLOURS[arm] for arm in mem_present],
-                title=f"Proportional memory, MiB — {endpoint}",
+                title=endpoint_chart_title(endpoint, "Memory, MiB"),
                 value_format=lambda value: f"{value:,.1f}",
                 caption="lower is better",
                 sublabels=[f"{mem_shapes[arm]['workers']} procs" for arm in mem_present],
@@ -2266,16 +2326,21 @@ def homepage_caption_lines() -> list[str]:
 
     endpoints = list(facts.get("endpoints", {}))
     if endpoints:
-        # The routes are named here and described in their own panel, because the
-        # section shows one route at a time: a reader looking at a pair of charts
-        # needs the description beside them, not in a sentence listing three.
-        described = ", ".join(endpoints[:-1]) + (
-            f" and {endpoints[-1]}" if len(endpoints) > 1 else endpoints[-1])
+        # The competitions are named here and described in their own panel, because
+        # the section shows one at a time: a reader looking at a pair of charts needs
+        # the description beside them, not in a sentence listing three.
+        #
+        # Each entry is named by its competition and then, in parentheses, the route
+        # behind it — a competition is a shape of work, and two of them differ by one
+        # line of application code, so the route is what makes the name checkable.
+        described = ", ".join(describe_competition(e) for e in endpoints[:-1])
+        described += (" and " if len(endpoints) > 1 else "") + describe_competition(
+            endpoints[-1])
         subject = "route" if len(endpoints) == 1 else "routes"
         opener = ("Each pair of charts below is one route."
                   if len(endpoints) > 1 else "")
         lines.append(" ".join(x for x in (
-            f"All servers served the same {subject}: {described}.", opener) if x))
+            f"All servers ran the same {subject}: {described}.", opener) if x))
 
     rounds = facts.get("rounds", "")
     duration = facts.get("duration", "")
@@ -2334,16 +2399,16 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
     for index, (endpoint, data) in enumerate(endpoints.items()):
         panel_id = f"bench-{_slug(endpoint) or index}"
         summary = endpoint_summary(endpoint)
-        label = endpoint_label(endpoint)
-        # The tab carries the label, not the route and not the summary. A route path
-        # is a URL fragment, which is a poor name for a chart; and a full sentence
-        # wraps a tab strip into three uneven rows. The summary goes inside the
+        tab = endpoint_tab(endpoint)
+        # The tab carries the competition, not the route and not the sentence. A
+        # route path is a URL fragment, which is a poor name for a chart; and a full
+        # sentence wraps a tab strip into three uneven rows. The note goes inside the
         # panel, where it describes the charts the reader is looking at.
         tabs.append(
             f'          <button type="button" class="bench-tab" role="tab"\n'
             f'            id="{panel_id}-tab" aria-controls="{panel_id}"\n'
             f'            aria-selected="{"true" if index == 0 else "false"}">\n'
-            f'            {_html(label)}\n'
+            f'            {_html(tab)}\n'
             f'          </button>'
         )
 
@@ -2357,7 +2422,6 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
         lede = ""
         if summary:
             lede = (f'          <p class="text-center text-muted small mb-3">'
-                    f'<span class="font-monospace">{_html(endpoint)}</span> — '
                     f"{_html(summary)}</p>\n")
         panels.append(
             f'        <div class="bench-panel" id="{panel_id}" role="tabpanel"\n'

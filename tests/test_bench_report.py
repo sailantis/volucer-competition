@@ -38,6 +38,14 @@ def load_module():
 
 br = load_module()
 
+# The chart primitives, imported directly so a test can ask whether a generated
+# title actually fits rather than guessing from a character count.
+_svg_spec = importlib.util.spec_from_file_location(
+    "bench_svgchart", ROOT / "scripts" / "svgchart.py"
+)
+BR_SVG = importlib.util.module_from_spec(_svg_spec)
+_svg_spec.loader.exec_module(BR_SVG)
+
 
 class ChartManifestTest(unittest.TestCase):
     """A view's Markdown must reference exactly the charts it drew."""
@@ -1122,84 +1130,131 @@ class ManifestTest(unittest.TestCase):
 
 
 class EndpointDescriptionTest(unittest.TestCase):
-    """`results/endpoints.tsv` says what each route measures.
+    """`results/competitions.tsv` says which competition each route answers.
 
-    The caption used to describe a route from a Python constant, which is a second
-    copy of a fact about the application. It is data now: adding a route is a row,
-    and the caption cannot drift from what the route does without the file
-    changing with it.
+    The identity of a route used to be a Python constant, or a column in a file only
+    one generator read. It is one shared registry now, because the landing page and
+    the documentation tables are two views of one set of measurements: two names for
+    one route is how a reader concludes they are looking at different numbers.
     """
 
-    def test_every_route_the_destinations_draw_has_a_summary(self):
-        """A route a page draws has to be describable, or the caption cannot say."""
-        described = br.load_endpoints()
-        self.assertTrue(described, "results/endpoints.tsv is missing or empty")
+    def test_every_route_the_destinations_draw_has_a_competition(self):
+        """A route a page draws has to be nameable, or the caption cannot say."""
+        described = br.load_competitions()
+        self.assertTrue(described, "results/competitions.tsv is missing or empty")
         for destination, record in br.load_manifest().items():
             for endpoint in record["endpoints"].split(","):
                 endpoint = endpoint.strip()
                 if not endpoint or endpoint == "*":
                     continue
                 self.assertIn(endpoint, described,
-                              f"{destination} draws {endpoint}, which has no summary "
-                              f"in results/endpoints.tsv")
+                              f"{destination} draws {endpoint}, which has no "
+                              f"competition in results/competitions.tsv")
 
-    def test_each_summary_is_a_whole_sentence(self):
+    def test_each_note_is_a_whole_sentence(self):
         """It stands alone under its own charts, so it punctuates like a sentence.
 
         It was a lowercase clause because it was interpolated mid-sentence ("…the
-        same routes: /echo (a constant handler…)"). The summary moved into the
-        panel beside its charts, so that constraint is gone and a clause that still
-        reads like one is now just wrong. Capital and full stop are asserted on the
-        data rather than applied in CSS: `text-transform: capitalize` would
-        capitalise every word, and either way a transform leaves the copyable and
-        screen-read text lowercase.
+        same routes: /echo (a constant handler…)"). The note moved into the panel
+        beside its charts, so that constraint is gone and a clause that still reads
+        like one is now just wrong. Capital and full stop are asserted on the data
+        rather than applied in CSS: `text-transform: capitalize` would capitalise
+        every word, and either way a transform leaves the copyable and screen-read
+        text lowercase.
         """
-        for endpoint, fields in br.load_endpoints().items():
-            summary = fields["summary"]
-            if not summary:
+        for endpoint, fields in br.load_competitions().items():
+            note = fields["note"]
+            if not note:
                 continue
-            self.assertTrue(summary[0].isupper(),
-                            f"{endpoint}'s summary starts lowercase: {summary!r}")
-            self.assertTrue(summary.endswith("."),
-                            f"{endpoint}'s summary does not end with a period: "
-                            f"{summary!r}")
+            self.assertTrue(note[0].isupper(),
+                            f"{endpoint}'s note starts lowercase: {note!r}")
+            self.assertTrue(note.endswith("."),
+                            f"{endpoint}'s note does not end with a period: {note!r}")
 
-    def test_every_route_has_a_short_label_and_no_summary_is_reused(self):
-        """A tab shows a name, not a URL fragment and not a sentence.
+    def test_a_slug_stays_with_its_route_and_is_never_reused(self):
+        """`C4` names one route for good, or every cross-reference becomes a guess.
 
-        The label is a separate column rather than the summary truncated or the
-        route path dressed up: a tab reading `/items-fast` is a fragment presented
-        as a name, and a tab reading the first words of a clause ends in an ellipsis
-        that hides the thing it was describing.
+        A slug is an identifier a reader cites, so renumbering it silently renames
+        every chart anybody has quoted.
         """
+        slugs = {}
+        for endpoint, fields in br.load_competitions().items():
+            slug = fields["slug"]
+            self.assertRegex(slug, r"^C\d+$",
+                             f"{endpoint}'s slug should look like C4, got {slug!r}")
+            if slug in slugs:
+                self.fail(f"{slug} is used for both {endpoint} and {slugs[slug]}")
+            slugs[slug] = endpoint
+
+    def test_the_registry_refuses_a_duplicated_slug(self):
+        """A silent duplicate would make two routes answer to one name."""
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="bench-competitions-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "competitions.tsv"
+        path.write_text(
+            "# comment\n"
+            "endpoint\tslug\tlabel\tnote\n"
+            "/a\tC1\tA\tDoes a thing.\n"
+            "/b\tC1\tB\tDoes another thing.\n",
+            encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            br.load_competitions(path)
+
+    def test_every_route_has_a_short_label_and_no_label_is_reused(self):
+        """A tab shows a name, not a URL fragment and not a sentence."""
         labels = {}
         for endpoint in br.HOMEPAGE_THROUGHPUT_ENDPOINTS:
             label = br.endpoint_label(endpoint)
             self.assertTrue(label, f"{endpoint} has no label")
             self.assertNotEqual(label, endpoint,
                                 f"{endpoint}'s label is just the route path")
-            self.assertNotIn(label, labels,
-                             f"{label!r} is used for both {endpoint} and "
-                             f"{labels.get(label)}")
-            labels[label] = endpoint
-            # A tab is a name, so it is short and does not punctuate.
-            self.assertLessEqual(len(label), 28,
-                                 f"{endpoint}'s label is too long for a tab: {label!r}")
             self.assertFalse(label.endswith("."),
                              f"{endpoint}'s label ends with a period: {label!r}")
+            if label not in labels:
+                labels[label] = endpoint
+            # Two routes may share a label only when the label names the route
+            # that distinguishes them, which is what `/items` and `/items-fast` do.
+            elif endpoint not in label:
+                self.fail(f"{label!r} is used for both {endpoint} and "
+                          f"{labels[label]}, and does not say which")
 
-    def test_the_tab_shows_the_label_and_the_panel_shows_the_sentence(self):
+    def test_the_html_competitions_are_told_apart_by_the_route(self):
+        """`/items` and `/items-fast` are the same page; the name must say so."""
+        items = br.endpoint_label("/items")
+        fast = br.endpoint_label("/items-fast")
+        self.assertNotEqual(items, fast,
+                            "the two identity-map variants share a name")
+        self.assertIn("/items", items)
+        self.assertIn("/items-fast", fast)
+
+    def test_a_chart_title_fits_and_names_the_route_only_once(self):
+        """A title wider than the chart is clipped under the card edge.
+
+        `Proportional memory, MiB` already overflowed at 451px against 448px before
+        the route was appended, so the title is measured rather than eyeballed.
+        """
+        for endpoint in list(br.load_competitions()):
+            for prefix in ("Requests per second", "Memory, MiB"):
+                title = br.endpoint_chart_title(endpoint, prefix)
+                self.assertLessEqual(
+                    BR_SVG._approx_text_width(title, 13), 448,
+                    f"{title!r} is too wide for the chart title area")
+                self.assertEqual(title.count(endpoint), 1,
+                                 f"{title!r} prints the route more than once")
+
+    def test_the_tab_shows_the_competition_and_the_panel_shows_the_sentence(self):
         """The two texts are different jobs, and the markup has to keep them apart."""
         partial = br.homepage_caption_partial()
         for endpoint in br.homepage_caption().get("endpoints", {}):
-            label = br.endpoint_label(endpoint)
-            summary = br.endpoint_summary(endpoint)
-            self.assertIn(label, partial, f"no tab shows {label!r}")
-            if summary:
-                self.assertIn(summary, partial,
-                              f"no panel carries {endpoint}'s sentence")
+            tab = br.endpoint_tab(endpoint)
+            note = br.endpoint_summary(endpoint)
+            self.assertIn(tab, partial, f"no tab shows {tab!r}")
+            if note:
+                self.assertIn(note, partial,
+                              f"no panel carries {endpoint}'s note")
                 # The sentence is not on the tab; that is the whole point of the split.
-                self.assertNotIn(f">{label}</button>", partial.replace(" ", ""),
+                self.assertNotIn(f">{note}</button>", partial.replace(" ", ""),
                                  "the tab was generated from the wrong column")
 
     def test_the_caption_names_every_route_the_page_draws(self):

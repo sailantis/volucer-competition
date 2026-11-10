@@ -23,11 +23,12 @@ data/
 # the pass is cheap enough to re-run on any host it would be compared against.
 results/*.tsv
 !results/raw.tsv
-# The manifest of which run feeds which published destination, and the description
-# of what each measured endpoint is. Both are inputs to the report generator, not
-# harness output, so they are tracked like composer.lock.
+# The manifest of which run feeds which published destination, the registry of
+# which competition each measured route answers, and (in it) the description of what
+# each route does. All three are inputs to the report generators, not harness output,
+# so they are tracked like composer.lock.
 !results/benchmarks.tsv
-!results/endpoints.tsv
+!results/competitions.tsv
 # A superseded sweep is kept, not deleted: the report quotes ratios that only a
 # later build can be compared against, and a comparison needs both sides.
 !results/raw-*.tsv

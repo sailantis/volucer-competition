@@ -121,6 +121,66 @@ def path_sort(paths):
     return sorted(paths, key=key)
 
 
+# The competition each route answers, as `results/competitions.tsv` declares it.
+#
+# Read rather than restated here, because the same registry feeds the landing page
+# and the published report: a route named `C4 — HTML Items` on one page and
+# "the ORM page" on another is how a reader concludes the two are different
+# measurements. The keys are routes; the values are that route's row.
+COMPETITIONS = {}
+
+
+def load_competitions(path=None):
+    """Read the registry of competitions each route answers.
+
+    Missing is not fatal: the callers fall back to the route path, which is what
+    this report printed before the registry existed. An optional input should
+    degrade to the previous behaviour rather than refuse to run.
+    """
+    global COMPETITIONS
+    if path is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "results", "competitions.tsv")
+    rows = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            header = None
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                cells = [c.strip() for c in line.split("\t")]
+                if header is None:
+                    header = cells
+                    continue
+                if len(cells) < 4:
+                    continue
+                rows[cells[0]] = {"slug": cells[1], "label": cells[2], "note": cells[3]}
+    except OSError:
+        return COMPETITIONS
+    COMPETITIONS = rows
+    return rows
+
+
+def competition_of(path):
+    """A route's competition entry, or an empty one when nothing names it."""
+    return COMPETITIONS.get(path, {})
+
+
+def competition_name(path):
+    """How a report should name one route: `C4 — HTML Items`, or the path itself."""
+    entry = competition_of(path)
+    slug, label = entry.get("slug", ""), entry.get("label", "")
+    if slug and label:
+        return f"{slug} — {label}"
+    return label or path
+
+
+def path_note(path):
+    """What the request makes the server do: the registry's note, else the old prose."""
+    return competition_of(path).get("note", "") or PATH_NOTE.get(path, "measured endpoint")
+
+
 PATH_NOTE = {
     "/echo": "a routed 5-byte reply: router, dispatcher, both middlewares, then nothing. "
              "The framework's floor, and the closest this application gets to no work.",
@@ -657,6 +717,8 @@ def main():
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
+    load_competitions()
+
     here = os.path.dirname(os.path.abspath(__file__))
     run = os.environ.get("RUNDIR", os.path.expanduser("~/matrix-run"))
     matrix_path = args.matrix or os.path.join(run, "matrix.tsv")
@@ -689,10 +751,10 @@ def main():
         head.append("each has its own tables below, and a number from one section says nothing")
         head.append("about the same arm in another.")
         head.append("")
-        head.append("| path | what it measures |")
-        head.append("|---|---|")
+        head.append("| competition | route | what it measures |")
+        head.append("|---|---|---|")
         for path in paths:
-            head.append(f"| `{path}` | {PATH_NOTE.get(path, 'measured endpoint')} |")
+            head.append(f"| {competition_name(path)} | `{path}` | {path_note(path)} |")
         head.append("")
         head.append("Reading the sections together is the point of the run: a server whose")
         head.append("`/echo` is level with another's but whose `/api/items` is behind is losing")
@@ -724,9 +786,9 @@ def path_section(all_rows, all_mem_rows, path, multi, matrix_path, mem_path):
 
     out = []
     if multi:
-        out.append(f"## `{path}`")
+        out.append(f"## {competition_name(path)}")
         out.append("")
-        out.append(PATH_NOTE.get(path, "measured endpoint"))
+        out.append(f"`{path}` — {path_note(path)}")
         out.append("")
     if modes_run:
         out.append("# Worker x children x concurrency matrix, PHP 8.5")
