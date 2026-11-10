@@ -1147,16 +1147,30 @@ def view_benchmarks(out_dir: Path) -> dict:
     side, at the number of PHP processes each of them is given. The second is
     the cost: the resident memory of the same deployments, because throughput
     alone is half the answer to "which server should I run".
+
+    A run that measured several pages gets one of these sections per page. The
+    figures here are pooled by configuration, which is only meaningful within a
+    single page — four pages sharing a configuration key describe four different
+    amounts of work, and their median describes none of them.
     """
     svg_dir = out_dir / "svg" / "benchmarks"
     svg_dir.mkdir(parents=True, exist_ok=True)
-    files: list[str] = []
-    lines: list[str] = []
 
     directory = manifest_entry("docs", MATRIX_DIRS["servers"], "/items")["run"]
-    rows = matrix_rows(directory)
-    if not rows:
+    declared = manifest_entry("docs", MATRIX_DIRS["servers"], "/items")["endpoints"]
+    all_rows = matrix_all_rows(directory)
+    if not all_rows:
         return {"pages": 0, "files": []}
+
+    # A run may have measured one page or several. This page pools every figure over
+    # rows sharing `arm/workers/opcache/conc/threads`, so it must be built one page at
+    # a time: pooling four pages would satisfy that key for four different amounts of
+    # work, and the median would describe none of them. So the page is a section per
+    # page, each from its own rows — the same rule `matrix_rows()` enforces by
+    # refusing to hand out pooled rows from a multi-endpoint run.
+    endpoints = [e for e in (declared or "").split(",") if e.strip()]
+    if not endpoints:
+        endpoints = endpoints_of_run(directory) or ["/items"]
 
     meta = load_meta(directory)
     # The conditions every chart was measured under: the host, the kernel and
@@ -1164,10 +1178,49 @@ def view_benchmarks(out_dir: Path) -> dict:
     # chart - a chart of two servers must not name a third.
     stamp = meta_stamp(meta)
 
+    files: list[str] = []
+    lines: list[str] = []
+    for index, endpoint in enumerate(endpoints):
+        rows = _rows_for_endpoint(all_rows, endpoint)
+        if not rows:
+            continue
+        section = _benchmarks_section(
+            rows, endpoint, meta, stamp, svg_dir, files,
+            first=index == 0, directory=directory,
+        )
+        if section:
+            lines.extend(section)
+
+    if not lines:
+        return {"pages": 0, "files": []}
+
+    # --- What was measured: the versions, in one place. ---
+    #
+    # The charts carry a one-line stamp for the same reason. This is the long
+    # form, and it is last on the page because it is the answer to "what do
+    # I have to install to get these numbers" rather than part of the
+    # comparison itself.
+    lines.extend(view_versions(meta))
+
+    return {"pages": 1, "files": files, "body": "\n".join(lines)}
+
+
+def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
+                        svg_dir: Path, files: list[str], first: bool,
+                        directory: str) -> list[str]:
+    """One page's comparison, as the lines of the published report.
+
+    Split out of `view_benchmarks()` so that a run which measured several pages
+    produces a section per page rather than one pooled section. Everything here
+    already keys on `arm/workers/opcache/conc`, which is only meaningful within one
+    page — a figure pooled across pages describes no page at all.
+    """
+    lines: list[str] = []
+
     arms = [arm for arm in COMPARISON_ARMS
             if any(r.get("arm") == arm for r in rows)]
     if not arms:
-        return {"pages": 0, "files": []}
+        return []
 
     # The opcache axis. A run with both modes compares them; a run with one
     # mode has no axis to compare, and printing an empty table of both would
@@ -1253,11 +1306,16 @@ def view_benchmarks(out_dir: Path) -> dict:
     published_tiers = [tier for tier in PUBLISHED_TIERS
                        if any(tier in tiers_of(arm) for arm in arms)]
     if not published_tiers:
-        return {"pages": 0, "files": []}
+        return []
 
-    endpoint = meta.get("endpoint", "/") or "/"
-    endpoint_name = "the landing page" if endpoint == "/" else "the ORM page"
-    lines.append(f"## `GET {endpoint}` — {endpoint_name}")
+    # The heading names the competition as well as the route, because a reader
+    # arriving from a chart title or a switch tab is looking for the name they saw
+    # there. The route stays because the competition name is shared by the two
+    # identity-map variants.
+    slug = competition(endpoint).get("slug", "")
+    label = competition(endpoint).get("label", "")
+    named = f"{slug} — {label}" if slug and label else endpoint
+    lines.append(f"## {named} — `GET {endpoint}`")
     lines.append("")
 
     # What the run is, stated before the numbers rather than after them.
@@ -1421,7 +1479,7 @@ def view_benchmarks(out_dir: Path) -> dict:
 
                 chart_rows.append(row)
 
-            slug = "root" if endpoint == "/" else endpoint.strip("/").replace("/", "-")
+            slug = _docs_slug(endpoint)
             chart = f"benchmarks-{slug}-{mode}-c{conc}.svg"
 
             write(svg_dir / chart, throughput_dots(
@@ -1526,19 +1584,12 @@ def view_benchmarks(out_dir: Path) -> dict:
     # pool's advantage grows with the process count — which is the whole
     # argument for it. A section that stopped at 32 would show the advantage
     # at its smallest.
-    memory = view_memory(rows, meta, stamp, arms, MEASURED_TIERS, svg_dir, files)
+    memory = view_memory(rows, meta, stamp, arms, MEASURED_TIERS, svg_dir, files,
+                         directory=directory, endpoint=endpoint)
     lines.extend(memory["lines"])
     files.extend(memory["files"])
 
-    # --- What was measured: the versions, in one place. ---
-    #
-    # The charts carry a one-line stamp for the same reason. This is the long
-    # form, and it is last on the page because it is the answer to "what do
-    # I have to install to get these numbers" rather than part of the
-    # comparison itself.
-    lines.extend(view_versions(meta))
-
-    return {"pages": 1, "files": files, "body": "\n".join(lines)}
+    return lines
 
 
 def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
@@ -1624,10 +1675,23 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
             if spread["centre"] is None:
                 continue
             server, model = SERVER_ARMS[arm]
+            factor = f"x{spread['centre']:.2f}"
+            if spread["low"] is not None and spread["high"] is not None:
+                factor += f" ({spread['low']:.2f}–{spread['high']:.2f})"
+                # This table has its own prose telling the reader that "a range
+                # including 1.0 means the measured rounds also include equal
+                # throughput", so a range that includes it has to say so per row —
+                # the same rule the factor table above follows. Compared on the
+                # *printed* bounds, because those are what the reader sees: a range
+                # printed as `0.98–1.00` crosses 1.0 on the page whether or not the
+                # unrounded high sits at 1.0009, and a row that looks like a tie but
+                # is not marked as one contradicts its own table's instructions.
+                lo, hi = float(f"{spread['low']:.2f}"), float(f"{spread['high']:.2f}")
+                if lo <= 1.0 <= hi:
+                    factor += " — tie"
             gains.append(
                 f"| {server} | {model} | {fmt_number(base_rps)} | "
-                f"{fmt_number(tier_rps)} | x{spread['centre']:.2f} "
-                f"({spread['low']:.2f}–{spread['high']:.2f}) |"
+                f"{fmt_number(tier_rps)} | {factor} |"
             )
 
     if gains:
@@ -1667,13 +1731,26 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
     return notes
 
 
+def _docs_slug(endpoint: str) -> str:
+    """A route as a filename fragment for the documentation charts."""
+    return "root" if endpoint == "/" else endpoint.strip("/").replace("/", "-")
+
+
 def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
-                tiers: list[int], svg_dir: Path, files: list[str]) -> dict:
+                tiers: list[int], svg_dir: Path, files: list[str],
+                directory: str | None = None, endpoint: str = "") -> dict:
     """Report proportional and resident memory for each deployment."""
     lines: list[str] = []
     charts: list[str] = []
 
-    mem_rows = matrix_memory(manifest_entry("docs", MATRIX_DIRS["servers"], "/items")["run"])
+    # Memory is recorded once per configuration with path `*`, because a worker's
+    # footprint is a property of the deployment rather than of the request. The run
+    # to read it from is the one the throughput charts came from, so it is passed in
+    # rather than looked up: a section built from one run and costed from another
+    # would put numbers from two hosts on one page, and nothing in the output would
+    # say so.
+    mem_rows = matrix_memory(
+        directory or manifest_entry("docs", MATRIX_DIRS["servers"], "/items")["run"])
     post = [r for r in mem_rows if r.get("phase") == "post"]
     if not post:
         return {"lines": lines, "files": charts}
@@ -1721,7 +1798,11 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
         labels[arm] = f"{server} — {model}"
 
     if series:
-        chart = "benchmarks-memory.svg"
+        # The chart is named after the page it is about, because a run that measured
+        # several pages draws one of these per section and they would otherwise
+        # overwrite one another — leaving one page's memory figure linked from every
+        # page's section.
+        chart = f"benchmarks-memory-{_docs_slug(endpoint)}.svg"
         write(svg_dir / chart, grouped_bars(
             categories=[f"{tier} processes" for tier in tiers],
             series=series,
@@ -1787,7 +1868,7 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                 forked.append(fork["median"] if fork else None)
 
             if any(v is not None for v in one_per_slot) and any(v is not None for v in forked):
-                chart = "benchmarks-memory-same-processes.svg"
+                chart = f"benchmarks-memory-same-processes-{_docs_slug(endpoint)}.svg"
                 write(svg_dir / chart, grouped_bars(
                     categories=[f"{tier} processes" for tier in counts],
                     series={
