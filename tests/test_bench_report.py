@@ -1143,15 +1143,64 @@ class EndpointDescriptionTest(unittest.TestCase):
                               f"{destination} draws {endpoint}, which has no summary "
                               f"in results/endpoints.tsv")
 
-    def test_the_summaries_read_as_a_parenthesis(self):
-        """The summary is interpolated mid-sentence, so it must not punctuate."""
-        for endpoint, summary in br.load_endpoints().items():
-            self.assertFalse(summary.endswith("."),
-                             f"{endpoint}'s summary ends with a period, and it is "
-                             f"printed inside a sentence")
-            self.assertTrue(summary[0].islower(),
-                            f"{endpoint}'s summary starts with a capital, and it is "
-                            f"printed mid-sentence")
+    def test_each_summary_is_a_whole_sentence(self):
+        """It stands alone under its own charts, so it punctuates like a sentence.
+
+        It was a lowercase clause because it was interpolated mid-sentence ("…the
+        same routes: /echo (a constant handler…)"). The summary moved into the
+        panel beside its charts, so that constraint is gone and a clause that still
+        reads like one is now just wrong. Capital and full stop are asserted on the
+        data rather than applied in CSS: `text-transform: capitalize` would
+        capitalise every word, and either way a transform leaves the copyable and
+        screen-read text lowercase.
+        """
+        for endpoint, fields in br.load_endpoints().items():
+            summary = fields["summary"]
+            if not summary:
+                continue
+            self.assertTrue(summary[0].isupper(),
+                            f"{endpoint}'s summary starts lowercase: {summary!r}")
+            self.assertTrue(summary.endswith("."),
+                            f"{endpoint}'s summary does not end with a period: "
+                            f"{summary!r}")
+
+    def test_every_route_has_a_short_label_and_no_summary_is_reused(self):
+        """A tab shows a name, not a URL fragment and not a sentence.
+
+        The label is a separate column rather than the summary truncated or the
+        route path dressed up: a tab reading `/items-fast` is a fragment presented
+        as a name, and a tab reading the first words of a clause ends in an ellipsis
+        that hides the thing it was describing.
+        """
+        labels = {}
+        for endpoint in br.HOMEPAGE_THROUGHPUT_ENDPOINTS:
+            label = br.endpoint_label(endpoint)
+            self.assertTrue(label, f"{endpoint} has no label")
+            self.assertNotEqual(label, endpoint,
+                                f"{endpoint}'s label is just the route path")
+            self.assertNotIn(label, labels,
+                             f"{label!r} is used for both {endpoint} and "
+                             f"{labels.get(label)}")
+            labels[label] = endpoint
+            # A tab is a name, so it is short and does not punctuate.
+            self.assertLessEqual(len(label), 28,
+                                 f"{endpoint}'s label is too long for a tab: {label!r}")
+            self.assertFalse(label.endswith("."),
+                             f"{endpoint}'s label ends with a period: {label!r}")
+
+    def test_the_tab_shows_the_label_and_the_panel_shows_the_sentence(self):
+        """The two texts are different jobs, and the markup has to keep them apart."""
+        partial = br.homepage_caption_partial()
+        for endpoint in br.homepage_caption().get("endpoints", {}):
+            label = br.endpoint_label(endpoint)
+            summary = br.endpoint_summary(endpoint)
+            self.assertIn(label, partial, f"no tab shows {label!r}")
+            if summary:
+                self.assertIn(summary, partial,
+                              f"no panel carries {endpoint}'s sentence")
+                # The sentence is not on the tab; that is the whole point of the split.
+                self.assertNotIn(f">{label}</button>", partial.replace(" ", ""),
+                                 "the tab was generated from the wrong column")
 
     def test_the_caption_names_every_route_the_page_draws(self):
         """The routes are listed in the intro; the detail lives with each pair.

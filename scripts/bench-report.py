@@ -1911,19 +1911,24 @@ HOMEPAGE_CHART_URL = "/assets/images/volucer/benchmarks"
 ENDPOINTS_PATH = RESULTS / "endpoints.tsv"
 
 
-def load_endpoints(path: Path | None = None) -> dict[str, str]:
-    """Read `results/endpoints.tsv` into `{endpoint: summary}`.
+def load_endpoints(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """Read `results/endpoints.tsv` into `{endpoint: {"label": ..., "summary": ...}}`.
 
-    The summaries are data rather than constants because they describe the
-    application, not the report: a new route is a row here, and adding one does
-    not mean editing Python. A missing file yields an empty map, and callers fall
-    back to naming the bare route rather than inventing a description.
+    The texts are data rather than constants because they describe the application,
+    not the report: a new route is a row here, and adding one does not mean editing
+    Python. A missing file yields an empty map, and callers fall back to naming the
+    bare route rather than inventing a description.
+
+    `label` and `summary` are separate columns because they are two different
+    sentences about the same route: a two-word name for a tab, and a clause for the
+    paragraph beside the charts. Deriving one from the other — truncating the
+    summary, or capitalising the label — produces a tab that reads like a headline.
     """
     path = path or ENDPOINTS_PATH
     if not path.exists():
         return {}
 
-    summaries: dict[str, str] = {}
+    fields: dict[str, dict[str, str]] = {}
     header: list[str] | None = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
@@ -1933,17 +1938,31 @@ def load_endpoints(path: Path | None = None) -> dict[str, str]:
         if header is None:
             header = cells
             continue
-        if len(cells) < 2:
+        if len(cells) == 2:
+            # An older two-column file: the route and its summary, no label.
+            cells = [cells[0], "", cells[1]]
+        if len(cells) < 3:
             raise SystemExit(
-                f"{path}:{number}: expected 'endpoint' and 'summary' separated by a tab"
+                f"{path}:{number}: expected 'endpoint', 'label' and 'summary' "
+                f"separated by tabs, got {len(cells)} column(s)"
             )
-        summaries[cells[0]] = cells[1]
-    return summaries
+        fields[cells[0]] = {"label": cells[1], "summary": cells[2]}
+    return fields
 
 
 def endpoint_summary(endpoint: str) -> str:
-    """One clause describing an endpoint, or empty if the data does not say."""
-    return load_endpoints().get(endpoint, "")
+    """One sentence describing an endpoint, or empty if the data does not say."""
+    return load_endpoints().get(endpoint, {}).get("summary", "")
+
+
+def endpoint_label(endpoint: str) -> str:
+    """The short name a tab can show for an endpoint.
+
+    Falls back to the route path, because a tab has to say *something* and the path
+    is at least true. A tab labelled with an invented name is worse than one
+    labelled `/items-fast`.
+    """
+    return load_endpoints().get(endpoint, {}).get("label", "") or endpoint
 
 # The product page's bar colours as (light theme, dark theme). The volucer blue is
 # the brand's; the other three keep the report's hues, lifted on a dark card.
@@ -2315,14 +2334,16 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
     for index, (endpoint, data) in enumerate(endpoints.items()):
         panel_id = f"bench-{_slug(endpoint) or index}"
         summary = endpoint_summary(endpoint)
-        # The tab carries the route only: a one-clause description is a sentence and
-        # wraps a tab strip into three uneven rows. It goes inside the panel, where
-        # it describes the charts a reader is actually looking at.
+        label = endpoint_label(endpoint)
+        # The tab carries the label, not the route and not the summary. A route path
+        # is a URL fragment, which is a poor name for a chart; and a full sentence
+        # wraps a tab strip into three uneven rows. The summary goes inside the
+        # panel, where it describes the charts the reader is looking at.
         tabs.append(
             f'          <button type="button" class="bench-tab" role="tab"\n'
             f'            id="{panel_id}-tab" aria-controls="{panel_id}"\n'
             f'            aria-selected="{"true" if index == 0 else "false"}">\n'
-            f'            {_html(endpoint)}\n'
+            f'            {_html(label)}\n'
             f'          </button>'
         )
 
@@ -2330,8 +2351,14 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
         if data.get("memory_chart"):
             tiles.append(_chart_tile(chart_prefix, data["memory_chart"],
                                      _memory_aria_label(data, endpoint)))
-        lede = (f'          <p class="text-center text-muted small mb-3">'
-                f"{_html(summary)}</p>\n" if summary else "")
+        # The route is named on the chart itself, so the lede can be the sentence
+        # describing it — with its own capital and full stop, because it stands
+        # alone rather than being interpolated into the paragraph above.
+        lede = ""
+        if summary:
+            lede = (f'          <p class="text-center text-muted small mb-3">'
+                    f'<span class="font-monospace">{_html(endpoint)}</span> — '
+                    f"{_html(summary)}</p>\n")
         panels.append(
             f'        <div class="bench-panel" id="{panel_id}" role="tabpanel"\n'
             f'          aria-labelledby="{panel_id}-tab">\n'

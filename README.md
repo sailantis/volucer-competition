@@ -157,7 +157,13 @@ switch — rather than one pair surrounded by blank boxes.
 
 Which run and which routes feed each destination is `results/benchmarks.tsv`; what each
 route measures is `results/endpoints.tsv`. Both are data, so re-pointing a page is a row
-rather than an edit to the generator.
+rather than an edit to the generator. That file carries two texts per route because
+they do different jobs: a short `label` for the switch tab (`C1 — Echo`), and a
+`summary` sentence for the paragraph beside the charts. The sentence starts with a
+capital and ends with a period because it stands alone; it used to be a lowercase
+clause interpolated mid-sentence, and the punctuation is asserted rather than applied
+in CSS — `text-transform` would capitalise every word and would leave the copyable
+text lowercase either way.
 
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
 the only change between them was four micro-optimizations whose own measurements
