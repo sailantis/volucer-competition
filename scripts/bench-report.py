@@ -2055,9 +2055,9 @@ HOMEPAGE_MAX_PROCESSES = 32
 # the least confounded way to compare servers. But a floor is flattering to whoever
 # wins it: on `/echo` the gap to the next server is wider than it is once the request
 # touches a database, because a warm worker's advantage is partly spent on work
-# everybody has to do. `/api/items` is that page serialized straight to JSON, and
-# `/items-fast` is the ORM page rendered by a template, so the three together show
-# the ranking rather than one point on it.
+# everybody has to do. `/api/items` is the same query answered as a JSON API request
+# with no page rendered, and `/items-fast` is the ORM page rendered by a template, so
+# the three together show the ranking rather than one point on it.
 #
 # `/items` is deliberately absent: it is `/items-fast` plus the ORM's identity map,
 # which is a fact about the framework rather than about the server, and the

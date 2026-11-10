@@ -31,5 +31,5 @@ endpoint	slug	label	note
 /echo	C1	Echo	A constant handler through the full HTTP path.
 /	C2	Home	The landing page, rendered by a template, with no database access.
 /items-fast	C5	HTML Items	The ORM page with the identity map removed: one SQLite query, rendered by a template.
-/api/items	C3	API Items	The ORM page serialized straight to JSON, with no template.
+/api/items	C3	API Items	ORM API request serialized to JSON.
 /items	C4	HTML Items	The ORM page: one SQLite query through the ORM's identity map, rendered by a template.
