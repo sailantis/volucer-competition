@@ -8,6 +8,8 @@ Usage:
     python3 scripts/bench-report.py --out=<dir>          # somewhere else
     python3 scripts/bench-report.py --publish=volucer    # write into volucer/docs
     python3 scripts/bench-report.py --homepage=<dir>     # product-page charts
+    python3 scripts/bench-report.py --homepage-partial=<file>
+                                                         # the homepage's section
 
 Output (default ``results/bench-report/``):
     <view>.md              the Markdown fragment, ready to publish
@@ -800,9 +802,9 @@ def _rows_for_endpoint(rows: list[dict], endpoint: str) -> list[dict]:
     selected = [r for r in rows if str(r.get("path", "") or "").strip() == endpoint]
     if not selected:
         raise SystemExit(
-            f"the run measured {', '.join(available)} but the product page needs "
-            f"{endpoint}. Pass --homepage-endpoint=<one of the above> to say which "
-            "page the charts are about."
+            f"the run measured {', '.join(available)} but {endpoint} was asked for. "
+            "Declare routes that run measured in the homepage row of "
+            "results/benchmarks.tsv."
         )
     return selected
 
@@ -1872,26 +1874,34 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
 # is not a reason to draw four bars.
 HOMEPAGE_MAX_PROCESSES = 32
 
-# The page the charts are a statement about, when the caller does not say.
-#
-# `/echo` is the whole HTTP path with a constant handler, which is the least
-# confounding number for comparing servers: nothing the application does can
-# explain a difference. It is what a reader expects on a benchmark chart.
-HOMEPAGE_ENDPOINT = "/echo"
-
 # The pages the product page draws, when `results/benchmarks.tsv` does not say.
 #
-# `/echo` is the server with nothing left to do: a constant handler through the
-# full HTTP path, so it is the floor a deployment model is judged against.
-# `/items-fast` is `/items` with the identity map removed and nothing else changed
-# (`listFastAction`), so it serves the same view from the same query and shows what
-# the framework costs on top of that floor. Both are useful together, but the
-# landing page shows one number per server, so it draws the floor.
+# Three routes, because one route answers a smaller question than a landing page is
+# asking. `/echo` is the server with nothing left to do — a constant handler through
+# the full HTTP path — so it is the floor a deployment model is judged against, and
+# the least confounded way to compare servers. But a floor is flattering to whoever
+# wins it: on `/echo` the gap to the next server is wider than it is once the request
+# touches a database, because a warm worker's advantage is partly spent on work
+# everybody has to do. `/api/items` is that page serialized straight to JSON, and
+# `/items-fast` is the ORM page rendered by a template, so the three together show
+# the ranking rather than one point on it.
 #
-# Memory is drawn once, not once per page: a worker's footprint is a property of
+# `/items` is deliberately absent: it is `/items-fast` plus the ORM's identity map,
+# which is a fact about the framework rather than about the server, and the
+# documentation report is where the framework's own cost is the subject.
+#
+# Memory is drawn once, not once per route: a worker's footprint is a property of
 # the configuration rather than of the request, which is why the harness records it
-# with path `*`.
-HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo",)
+# with path `*` and a single sample load. Three memory charts would be one figure
+# drawn three times.
+HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/api/items", "/items-fast")
+
+# Where the homepage serves these charts from.
+#
+# The partial's <img> tags need a URL, and the charts are written to a filesystem
+# directory; conflating the two produced a section whose images pointed at a path
+# on the machine that generated it. They are separate arguments for that reason.
+HOMEPAGE_CHART_URL = "/assets/images/volucer/benchmarks"
 
 # What each measured endpoint is, so a caption can describe a route without the
 # description living in code. Read from `results/endpoints.tsv`.
@@ -1942,24 +1952,9 @@ HOMEPAGE_COLOURS = {
 }
 
 
-# Set by `--homepage-endpoint` so the charts can be told which page a run is
-# about without threading a parameter through every helper the view calls.
-_HOMEPAGE_ENDPOINT_OVERRIDE: str | None = None
-
 # The caption facts from the most recent `view_homepage()`, so the caller can
 # render the prose beside the charts from the same run the bars came from.
 _HOMEPAGE_CAPTION: dict = {}
-
-
-def homepage_endpoint() -> str:
-    """The page the product page's charts are about, when one has to be chosen.
-
-    Overridable per invocation, because which page a run measured is a property of
-    the run, not of this module. The run itself comes from `results/benchmarks.tsv`,
-    so pointing the charts at a new grid is a one-line change to data rather than an
-    edit here.
-    """
-    return _HOMEPAGE_ENDPOINT_OVERRIDE or HOMEPAGE_ENDPOINT
 
 
 def homepage_provenance(directory: str) -> dict[str, str]:
@@ -2009,7 +2004,6 @@ def homepage_provenance(directory: str) -> dict[str, str]:
         "threads": threads,
         "concurrency": concurrency.split("wrk")[0].strip().rstrip("wrk").strip(),
         "jit": "on" if "jit" in meta.get("ini scan", "") else "off",
-        "endpoint": homepage_endpoint(),
     }
 
 
@@ -2052,10 +2046,11 @@ def view_homepage(out_dir: Path) -> list[str]:
     there, so a bar drawn at 64 would be a fact about another server's ceiling
     rather than about the comparison this page is making.
 
-    The run may have measured several pages; the charts are about one, named by
-    `HOMEPAGE_ENDPOINT`. Pooling them is what the guard on `matrix_rows()`
-    refuses, and selecting one by name is what makes a multi-endpoint run
-    publishable at all.
+    The run may have measured several pages, and this draws one chart per page the
+    page declares rather than one pooled chart: pooling is exactly what the guard
+    on `matrix_rows()` refuses, because a median across different amounts of work
+    describes no page. Which pages those are comes from `results/benchmarks.tsv`,
+    along with the run itself.
     """
     directory = manifest_entry("homepage", MATRIX_DIRS["homepage"],
                                ",".join(HOMEPAGE_THROUGHPUT_ENDPOINTS))["run"]
@@ -2073,8 +2068,9 @@ def view_homepage(out_dir: Path) -> list[str]:
     if not endpoints:
         raise SystemExit(
             f"the run measured {', '.join(available)} but the product page needs one of "
-            f"{', '.join(HOMEPAGE_THROUGHPUT_ENDPOINTS)}. Pass "
-            "--homepage-endpoint=<name> to choose."
+            f"{', '.join(HOMEPAGE_THROUGHPUT_ENDPOINTS)}. Point the homepage row of "
+            "results/benchmarks.tsv at a run that measured the routes the page "
+            "declares, or declare the routes that run measured."
         )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2140,12 +2136,21 @@ def view_homepage(out_dir: Path) -> list[str]:
         }
 
     # Memory is drawn once. It is a property of the configuration, not of the
-    # request, so the harness records it once per cell with path `*` and splitting
-    # it by page would draw the same numbers twice.
+    # request, so the harness records it once per cell with path `*`, at a single
+    # sample load, and splitting it by route would draw the same figure three times.
+    #
+    # The *process count* to look it up at still has to come from one route rather
+    # than from every row of the run. `homepage_peak()` takes a median over each
+    # cell, so handing it four routes mixes four different amounts of work into one
+    # number per cell — the pooling `matrix_rows()` refuses — and could return a
+    # cell size that none of the drawn charts shows. The first drawn route is used
+    # because it is the one the page leads with.
+    shape_rows = (_rows_for_endpoint(all_rows, endpoints[0]) if endpoints
+                  else all_rows)
     memory: dict[str, float] = {}
     mem_shapes: dict[str, dict] = {}
     for arm in arms:
-        peak = homepage_peak(all_rows, arm)
+        peak = homepage_peak(shape_rows, arm)
         if peak["rps"] is None:
             continue
         key = {"arm": arm, "phase": "post", "workers": str(peak["workers"])}
@@ -2168,13 +2173,15 @@ def view_homepage(out_dir: Path) -> list[str]:
             sublabels=[f"{mem_shapes[arm]['workers']} procs" for arm in present],
             aria_label=memory_label(categories, [memory[arm] for arm in present],
                                     [mem_shapes[arm] for arm in present],
-                                    conc=sampled_at),
+                                    conc=sampled_at,
+                                    endpoint=endpoints[0] if endpoints else ""),
         ))
         charts.append(cost)
         _HOMEPAGE_CAPTION["memory"] = {
             "chart": cost,
             "values": {SERVER_ARMS[arm][0]: memory[arm] for arm in present},
             "shapes": {SERVER_ARMS[arm][0]: mem_shapes[arm] for arm in present},
+            "shape_endpoint": endpoints[0] if endpoints else "",
         }
 
     return charts
@@ -2251,13 +2258,15 @@ def homepage_caption_lines() -> list[str]:
 
     sampled = facts.get("sampled_at", "")
     tail = f" after the concurrency-{sampled} pass" if sampled else ""
+    shape_endpoint = facts.get("memory", {}).get("shape_endpoint", "")
+    at = f" on {shape_endpoint}" if shape_endpoint else ""
     lines.append("Each bar shows the load and process count at which it was measured. "
-                 f"Memory is the proportional set size of the full process tree, "
-                 f"sampled{tail}.")
+                 "Memory is the proportional set size of the full process tree, "
+                 f"sampled{tail} at each server's fastest process count{at}.")
     return lines
 
 
-def homepage_caption_partial(chart_prefix: str = "/assets/images/volucer/benchmarks") -> str:
+def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
     """The benchmark section's prose, as a Clarity partial the homepage includes.
 
     The prose beside the charts is generated for the same reason the charts are:
@@ -2277,25 +2286,21 @@ def homepage_caption_partial(chart_prefix: str = "/assets/images/volucer/benchma
     memory = facts.get("memory", {})
     intro = " ".join(homepage_caption_lines()[:1])
 
+    # The first route is drawn beside the memory chart; the rest continue the grid
+    # below in the same two-column rhythm. Memory belongs next to the route the
+    # page leads with, because the process count it was looked up at is that
+    # route's peak — so the pair reads as one measurement of one deployment.
+    leading = list(endpoints.items())[:1]
+    rest = list(endpoints.items())[1:]
+
     images: list[str] = []
-    for endpoint, data in endpoints.items():
-        name = data["chart"]
-        label = _svg_aria_label(data)
-        images.append(
-            f'      <div class="col-md-6">\n'
-            f'        <img src="{chart_prefix}/{name}"\n'
-            f'          class="img-fluid w-100"\n'
-            f'          alt="{_html(label)}"/>\n'
-            f'      </div>'
-        )
+    for endpoint, data in leading:
+        images.append(_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data)))
     if memory:
-        images.append(
-            f'      <div class="col-md-6">\n'
-            f'        <img src="{chart_prefix}/{memory["chart"]}"\n'
-            f'          class="img-fluid w-100"\n'
-            f'          alt="{_html(_memory_aria_label(memory))}"/>\n'
-            f'      </div>'
-        )
+        images.append(_chart_tile(chart_prefix, memory["chart"],
+                                  _memory_aria_label(memory)))
+    for endpoint, data in rest:
+        images.append(_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data)))
 
     trailing = " ".join(homepage_caption_lines()[1:])
 
@@ -2311,6 +2316,17 @@ def homepage_caption_partial(chart_prefix: str = "/assets/images/volucer/benchma
         f'      <p class="text-center text-muted small mt-4 mb-0">\n'
         f"        {_html(trailing)}\n"
         f"      </p>\n"
+    )
+
+
+def _chart_tile(chart_prefix: str, name: str, alt: str) -> str:
+    """One chart as a grid tile, with its alternative text."""
+    return (
+        f'      <div class="col-md-6">\n'
+        f'        <img src="{chart_prefix}/{name}"\n'
+        f'          class="img-fluid w-100"\n'
+        f'          alt="{_html(alt)}"/>\n'
+        f'      </div>'
     )
 
 
@@ -2333,7 +2349,8 @@ def _memory_aria_label(memory: dict) -> str:
     values = list(memory["values"].values())
     shapes = [memory["shapes"][name] for name in names]
     return memory_label(names, values, shapes,
-                        conc=homepage_caption().get("sampled_at", ""))
+                        conc=homepage_caption().get("sampled_at", ""),
+                        endpoint=memory.get("shape_endpoint", ""))
 
 
 def homepage_peak(rows: list[dict], arm: str, mode: str = "on") -> dict:
@@ -2350,8 +2367,9 @@ def homepage_peak(rows: list[dict], arm: str, mode: str = "on") -> dict:
     Cells above `HOMEPAGE_MAX_PROCESSES` are not considered, so the page never
     draws a deployment larger than the one the report compares.
 
-    ``rows`` is already narrowed to one page by the caller, so a multi-endpoint
-    run is a valid input here as long as it was split first.
+    ``rows`` is already narrowed to one page by the caller, and it has to be: the
+    median is taken per cell, so rows from several routes would mix different
+    amounts of work into one figure — the pooling `matrix_rows()` refuses.
     """
     cells: set[tuple[int, int]] = set()
     for row in rows:
@@ -2399,22 +2417,27 @@ def rate_label(names: list[str], values: list[float], shapes: list[dict],
 
 
 def memory_label(names: list[str], values: list[float], shapes: list[dict],
-                 conc: str | None = None) -> str:
+                 conc: str | None = None, endpoint: str | None = None) -> str:
     """The alternative text for the memory chart.
 
     Memory is sampled once after the run's most demanding pass, so the figure is
     the same process count as the bar above it but not necessarily the same load.
     Naming that load is what keeps the two charts from being read as one.
+
+    The route is named too, because the process count the figure is looked up at
+    was chosen from one route's peak. With one chart per route on the page, a
+    reader is entitled to ask which of them the figure follows.
     """
     parts = ", ".join(
         f"{name} {value:,.1f} with {shape['workers']} PHP processes"
         for name, value, shape in zip(names, values, shapes)
     )
+    at = f" on {endpoint}" if endpoint else ""
     if conc:
         return (f"Proportional memory in MiB, sampled after the concurrency {conc} "
-                f"pass, for each server's fastest process count: {parts}.")
+                f"pass, for each server's fastest process count{at}: {parts}.")
     return (f"Proportional memory in MiB, sampled after the run's most demanding "
-            f"pass, for each server's fastest process count: {parts}.")
+            f"pass, for each server's fastest process count{at}: {parts}.")
 
 
 def build_homepage(target: str) -> list[str]:
@@ -2579,11 +2602,12 @@ def main() -> int:
     parser.add_argument("--view", default=None)
     parser.add_argument("--publish", default=None)
     parser.add_argument("--homepage", default=None,
-                        help="Write the product page's two compact charts here.")
-    parser.add_argument("--homepage-endpoint", default=None,
-                        help="The page the product-page charts are about, for a run "
-                             "that measured more than one. Defaults to "
-                             f"{HOMEPAGE_ENDPOINT}.")
+                        help="Write the product page's compact charts into this "
+                             "directory (the homepage's asset folder).")
+    parser.add_argument("--homepage-url", default=HOMEPAGE_CHART_URL,
+                        help="The URL prefix the partial's <img> tags use. Distinct "
+                             "from --homepage, which is a filesystem path: pointing a "
+                             "browser at a local directory yields broken images.")
     parser.add_argument("--homepage-caption", action="store_true",
                         help="Print the product page's caption, read from the run.")
     parser.add_argument("--homepage-partial", default=None,
@@ -2591,10 +2615,6 @@ def main() -> int:
                              "partial, with the charts' alt text, into this file.")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
-
-    if args.homepage_endpoint:
-        global _HOMEPAGE_ENDPOINT_OVERRIDE
-        _HOMEPAGE_ENDPOINT_OVERRIDE = args.homepage_endpoint
 
     if args.list:
         print("Views:")
@@ -2610,8 +2630,7 @@ def main() -> int:
         # facts from the same run.
         with tempfile.TemporaryDirectory(prefix="bench-partial-") as scratch:
             view_homepage(Path(scratch))
-            text = homepage_caption_partial(chart_prefix=args.homepage or
-                                            "/assets/images/volucer/benchmarks")
+            text = homepage_caption_partial(chart_prefix=args.homepage_url)
         target.write_text(text, encoding="utf-8")
         print(f"wrote {target}")
         return 0

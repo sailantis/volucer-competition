@@ -1372,7 +1372,11 @@ class HomepageChartTest(unittest.TestCase):
         The charts are generated rather than hand-drawn, so the one thing that
         must not happen is a hard-coded figure surviving a new run.
         """
-        rows = br.matrix_all_rows(self.entry["run"])
+        # The memory chart's process count is looked up from the route the page
+        # leads with, so the expectation has to be built the same way: a pooled
+        # peak over every route would pass only while the routes happen to agree.
+        rows = br.matrix_rows_from(br.matrix_all_rows(self.entry["run"]),
+                                   self.endpoints[0])
         mem = [r for r in br.matrix_memory(self.entry["run"])
                if r.get("phase") == "post"]
         peak = br.homepage_peak(rows, "rr")
@@ -1381,6 +1385,74 @@ class HomepageChartTest(unittest.TestCase):
         data = self.svg([n for n in self.charts if "memory" in n][0])
         self.assertIn(f"{expected_pss:,.1f}", data,
                       "the memory chart does not print the value from the run")
+
+    def test_the_memory_chart_takes_its_process_count_from_one_route(self):
+        """The memory chart's shape must not be a median across several routes.
+
+        `homepage_peak()` takes a median per cell, so handing it rows from three
+        routes would mix three different amounts of work into one figure and could
+        return a process count that none of the drawn throughput charts shows.
+        The bar would then sit beside charts that contradict its own label.
+        """
+        first = self.endpoints[0]
+        shapes = {}
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            shapes[endpoint] = br.homepage_peak(rows, "volucer-attach")["workers"]
+
+        drawn = br.homepage_caption()["memory"]["shapes"]["volucer"]["workers"]
+        self.assertEqual(drawn, shapes[first],
+                         "the memory chart is not drawn at the leading route's peak")
+
+        data = self.svg([n for n in self.charts if "memory" in n][0])
+        self.assertIn(f">{drawn} procs</text>", data)
+
+    def test_the_memory_chart_names_the_route_its_shape_follows(self):
+        """With a chart per route, a reader can ask which route memory follows."""
+        memory = br.homepage_caption()["memory"]
+        self.assertEqual(memory["shape_endpoint"], self.endpoints[0])
+        self.assertIn(f"on {self.endpoints[0]}", br._memory_aria_label(memory))
+
+    def test_the_page_draws_more_than_one_route(self):
+        """A single route answers a smaller question than a landing page asks.
+
+        The servers do not rank the same way on every route: the gap measured on
+        a constant handler is wider than the gap once the request touches a
+        database, because a warm worker's advantage is partly spent on work every
+        server has to do. Drawing one route would publish the flattering end of
+        that range and call it the comparison.
+        """
+        self.assertGreater(len(self.endpoints), 1,
+                           "the page is back to a single route")
+
+    def test_no_route_is_drawn_twice(self):
+        """Distinct slugs, or one chart would overwrite another silently."""
+        slugs = [e.strip("/").replace("/", "-") for e in self.endpoints]
+        self.assertEqual(len(slugs), len(set(slugs)),
+                         f"two routes share a chart filename: {slugs}")
+
+    def test_the_section_draws_one_tile_per_chart(self):
+        """The partial is what the homepage includes, so its tiles are the page."""
+        text = br.homepage_caption_partial()
+        tiles = text.count('class="col-md-6"')
+        self.assertEqual(tiles, len(self.charts),
+                         f"the section draws {tiles} tiles for {len(self.charts)} charts")
+        for name in self.charts:
+            self.assertIn(f"{br.HOMEPAGE_CHART_URL}/{name}", text)
+            self.assertTrue((self.tmp / name).exists(), f"{name} was not written")
+
+    def test_the_section_points_at_a_url_and_not_a_path(self):
+        """An <img src> is a URL; the directory the charts are written to is not.
+
+        Passing the output directory as the URL prefix produced a section whose
+        images resolved to a path on whichever machine generated it — which looks
+        correct in the generator's output and is broken in every browser.
+        """
+        text = br.homepage_caption_partial()
+        for match in re.findall(r'<img src="([^"]*)"', text):
+            self.assertTrue(match.startswith("/"),
+                            f"the section's image source is not an absolute URL path: {match}")
+            self.assertNotIn("\\", match, f"a filesystem path leaked into a URL: {match}")
 
     def test_the_charts_follow_the_reader_theme(self):
         """Light and dark come from a style block, the way the illustration does.

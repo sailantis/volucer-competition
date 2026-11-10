@@ -27,4 +27,4 @@
 # What each endpoint *measures* is `results/endpoints.tsv`, not a comment here.
 destination	run	endpoints	mode	required	note
 docs	run85-scale-items-2	/items	on	yes	Single-endpoint pass, so the pooled medians describe one page. Second pass of the scale grid: the first carried a volucer-worker decline that did not reproduce.
-homepage	matrix-jit-5r	/echo	on	yes	The current grid on the configuration that is actually deployed. Draws /echo: the whole HTTP path with a constant handler, which is the like-for-like number a reader comparing servers expects.
+homepage	matrix-jit-5r	/echo,/api/items,/items-fast	on	yes	The current grid on the configuration that is actually deployed. Draws three routes rather than one: /echo is the whole HTTP path with a constant handler and shows the widest gap, /api/items and /items-fast add a query and a template, and the servers rank differently across them. Memory is drawn once, not per route: it is recorded with path `*` as a property of the configuration.

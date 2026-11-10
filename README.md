@@ -136,6 +136,18 @@ section — is `12-BENCHMARKS.md` in the volucer repository, generated from thos
 rows by `scripts/bench-report.py`. It is the only place the figures live: a table
 copied into this file is a second copy, and the second copy is the one that goes stale.
 
+The **landing page** draws three of those four routes — `/echo`, `/api/items` and
+`/items-fast` — one chart each, plus a single memory chart, because footprint is a
+property of the configuration rather than of the request. Three routes rather than one
+because the servers do not rank the same way on all of them: the gap is widest on a
+constant handler and narrows to 1.15x on `/api/items`, and publishing only the wide end
+would be choosing the flattering number over the representative one. `/items` is left
+to the documentation page, where the framework's own cost is the subject.
+
+Which run and which routes feed each destination is `results/benchmarks.tsv`; what each
+route measures is `results/endpoints.tsv`. Both are data, so re-pointing a page is a row
+rather than an edit to the generator.
+
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
 the only change between them was four micro-optimizations whose own measurements
 claimed no throughput. Re-derived from the two committed files: every arm fell *except*
