@@ -1211,22 +1211,30 @@ class EndpointDescriptionTest(unittest.TestCase):
                                 f"{endpoint}'s label is just the route path")
             self.assertFalse(label.endswith("."),
                              f"{endpoint}'s label ends with a period: {label!r}")
-            if label not in labels:
-                labels[label] = endpoint
-            # Two routes may share a label only when the label names the route
-            # that distinguishes them, which is what `/items` and `/items-fast` do.
-            elif endpoint not in label:
-                self.fail(f"{label!r} is used for both {endpoint} and "
-                          f"{labels[label]}, and does not say which")
+            labels.setdefault(label, []).append(endpoint)
+        # A shared label is allowed only where the routes are one competition
+        # measured two ways — same page, same output, a slightly different route
+        # through the ORM. The slug and the chart's route line tell them apart.
+        for label, endpoints in labels.items():
+            if len(endpoints) > 1:
+                self.assertEqual(set(endpoints), {"/items", "/items-fast"},
+                                 f"{label!r} is shared by {endpoints}, which are "
+                                 "not the two identity-map variants")
 
-    def test_the_html_competitions_are_told_apart_by_the_route(self):
-        """`/items` and `/items-fast` are the same page; the name must say so."""
-        items = br.endpoint_label("/items")
-        fast = br.endpoint_label("/items-fast")
-        self.assertNotEqual(items, fast,
-                            "the two identity-map variants share a name")
-        self.assertIn("/items", items)
-        self.assertIn("/items-fast", fast)
+    def test_the_two_html_competitions_share_a_label_and_differ_by_slug(self):
+        """`/items` and `/items-fast` are one competition in two forms.
+
+        They produce the same page from the same query through the same template; the
+        identity map is the only difference. So the label does not pretend they are
+        different work, and what tells a reader which chart is which is the slug on
+        the tab and the route on the title.
+        """
+        self.assertEqual(br.endpoint_label("/items"),
+                         br.endpoint_label("/items-fast"))
+        self.assertNotEqual(br.endpoint_slug("/items"),
+                            br.endpoint_slug("/items-fast"))
+        self.assertNotEqual(br.endpoint_chart_title("/items", "X"),
+                            br.endpoint_chart_title("/items-fast", "X"))
 
     def test_a_chart_title_fits_and_names_the_route_only_once(self):
         """A title wider than the chart is clipped under the card edge.

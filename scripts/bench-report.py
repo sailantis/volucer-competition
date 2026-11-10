@@ -1993,10 +1993,9 @@ def endpoint_tab(endpoint: str) -> str:
 def describe_competition(endpoint: str) -> str:
     """A competition named in running prose, with the route behind it once.
 
-    Two of the four competitions are the same page differing only by the ORM's
-    identity map, so their labels carry the route already — `HTML Items
-    (/items-fast)`. Appending the route unconditionally would print it twice, and
-    a sentence is where a duplicated fact is most conspicuous.
+    The route is appended only when the label does not already contain it, so a
+    sentence never prints the same thing twice — which is where a duplicated fact is
+    most conspicuous.
     """
     tab = endpoint_tab(endpoint)
     return tab if endpoint in tab else f"{tab} ({endpoint})"
@@ -2005,14 +2004,14 @@ def describe_competition(endpoint: str) -> str:
 def endpoint_chart_name(endpoint: str) -> str:
     """How a chart names one competition: `C4 · HTML Items · /items`.
 
-    The route is named even though the competition is, because two of the four
-    competitions are the same page differing by one line of application code
-    (`/items` and `/items-fast`). A reader comparing two charts is entitled to see
-    which route the numbers came from.
+    The route is named even though the competition is, and it is the *only* thing
+    separating two of them: `/items` and `/items-fast` are the same page, query and
+    template producing the same result by a slightly different route through the
+    ORM, so they share a label and are told apart by slug and route alone.
 
-    It is not named *twice*, though: those two competitions carry the route inside
-    their label already, and a title that repeats it is both redundant and — measured
-    — wider than the chart's title area, so it would run under the card edge.
+    The route is not appended twice, though: a label that already carries it would
+    otherwise say the same thing on one line, and — measured — overflow the chart's
+    title area into the card edge.
     """
     slug = endpoint_slug(endpoint)
     label = endpoint_label(endpoint)

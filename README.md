@@ -169,10 +169,11 @@ because it stands alone — it used to be a lowercase clause interpolated mid-se
 and the punctuation is asserted rather than applied in CSS, since `text-transform`
 would capitalise every word and would leave the copyable text lowercase regardless.
 
-`/items` and `/items-fast` are two entries with near-identical labels on purpose:
-same page, same query, same template, differing only by the ORM's identity map. The
-parenthetical route in each label is what tells them apart, and it is the only
-difference worth naming.
+`/items` and `/items-fast` share one label on purpose. They are the same page from
+the same query through the same template, producing the same result by a slightly
+different route through the ORM, so they are one competition measured two ways — the
+label does not pretend otherwise. What tells a reader which chart is which is the slug
+on the tab (`C4` vs `C5`) and the route on the title, both of which stay.
 
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
 the only change between them was four micro-optimizations whose own measurements

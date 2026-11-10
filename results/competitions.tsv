@@ -22,13 +22,14 @@
 #              stop, because it is printed on its own line rather than interpolated
 #              into a paragraph.
 #
-# `/items` and `/items-fast` are deliberately two entries with near-identical names:
-# they are the same page, query and template, and differ only by the ORM's identity
-# map. The parenthetical is what tells them apart, and it is the only difference
-# worth naming.
+# `/items` and `/items-fast` are deliberately two entries with the *same* label.
+# They are the same page, query and template, producing the same result by a slightly
+# different route through the ORM, so they are one competition measured two ways: only
+# the slug and the route tell them apart, and putting the route in the label would be
+# repeating what the chart title already says.
 endpoint	slug	label	note
 /echo	C1	Echo	A constant handler through the full HTTP path.
 /	C2	Home	The landing page, rendered by a template, with no database access.
-/items-fast	C5	HTML Items (/items-fast)	The ORM page with the identity map removed: one SQLite query, rendered by a template.
+/items-fast	C5	HTML Items	The ORM page with the identity map removed: one SQLite query, rendered by a template.
 /api/items	C3	API Items	The ORM page serialized straight to JSON, with no template.
-/items	C4	HTML Items (/items)	The ORM page: one SQLite query through the ORM's identity map, rendered by a template.
+/items	C4	HTML Items	The ORM page: one SQLite query through the ORM's identity map, rendered by a template.
