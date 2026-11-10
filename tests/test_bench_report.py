@@ -1103,8 +1103,14 @@ class MemorySectionTest(unittest.TestCase):
         The forked pool's advantage grows with the process count, so a
         memory table that stopped at 32 would show the argument at its
         smallest.
+
+        The tiers come from the rows, not from a constant: a constant keeps
+        asking for a column the current run never measured, which shows up as
+        a column of dashes rather than as a failure.
         """
-        for tier in br.MEASURED_TIERS:
+        tiers = br.measured_process_counts(docs_rows())
+        self.assertTrue(tiers, "the run measured no process count")
+        for tier in tiers:
             self.assertIn(
                 f"{tier} procs", self.markdown,
                 f"the memory table does not publish the {tier}-process column",
@@ -1117,9 +1123,9 @@ class MemorySectionTest(unittest.TestCase):
         two different amounts of server - which is the whole reason the `children`
         key exists.
 
-        The tiers are the ones the run measured, not a constant: `MEASURED_TIERS`
-        reaches 64, and a run that stops at 32 would otherwise fail a test for not
-        publishing a size it never served.
+        The tiers are the ones the run measured, not a constant: a run that
+        stops at 32 would otherwise fail a test for not publishing a size it
+        never served.
         """
         self.assertIn(
             "arranged two ways", self.markdown,
@@ -1133,7 +1139,7 @@ class MemorySectionTest(unittest.TestCase):
                     measured.add(int(workers))
                 elif row.get("arm") in ("volucer-fastcgi", "volucer-attach") and workers.isdigit():
                     measured.add(int(workers))
-        tiers = sorted(t for t in measured if t in br.MEASURED_TIERS)
+        tiers = sorted(t for t in measured if t in set(br.measured_process_counts(docs_rows())))
         self.assertTrue(tiers, "the run measured no publishable process tier")
         for tier in tiers:
             self.assertIn(
@@ -1956,7 +1962,7 @@ class DataSourceTest(unittest.TestCase):
                     and r.get("opcache") == "on"
                     and r.get("threads") == threads}
             for arm in sorted(arms & set(br.COMPARISON_ARMS)):
-                for tier in (16, 32):
+                for tier in br.PUBLISHED_TIERS:
                     key = {"arm": arm, "workers": str(tier),
                            "opcache": "on", "conc": str(conc), "threads": threads}
                     rounds = br.by_round(rows, key)

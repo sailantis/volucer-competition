@@ -347,25 +347,51 @@ COMPARISON_ARMS = (
 
 # The process tiers the page publishes.
 #
-# The 16-process tier carries every arm, so it is the comparison of servers.
-# The 32-process tier carries the two cold deployments, and it is where the
-# cold path is still gaining from more processes: `spawn_cgi` with `children`
-# and `nginx + php-fpm` both get faster, while the warm arms get slower.
+# Every tier the run measured is published, because a tier left out is a
+# claim about where the measurements stop rather than a scope decision. The
+# 8-process tier carries every arm and is the smallest host the comparison
+# covers; the 16-process tier is the one most deployments of this application
+# would actually run; and the 32-process tier is where the two cold
+# deployments are still gaining — `spawn_cgi` with `children` and
+# `nginx + php-fpm` both get faster, while the warm arms get slower.
 #
-# The 64-process tier is measured and is not published. It is the tier where
-# the cold path has stopped gaining for volucer — `spawn_cgi` with `children`
-# is slower there than at 32 — so it says nothing about a volucer deployment.
-# What it does say is that `nginx + php-fpm` keeps improving, which is a fact
-# about php-fpm rather than about volucer, and a fact about another server's
-# ceiling is not a reason for a reader to run more volucer processes. The
-# rows are in the repository, and the page says where they are.
-PUBLISHED_TIERS = (16, 32)
+# A run that measured beyond 32 processes has those rows in the repository and
+# the memory section publishes them; the throughput comparison stops at 32
+# because above it only php-fpm is still improving, and a fact about another
+# server's ceiling is not a reason for a reader to run more volucer processes.
+# `tier_notes()` says so on the page when the run went further.
+PUBLISHED_TIERS = (8, 16, 32)
 
-# The process tiers the run measured. The memory section publishes all of
-# them, because memory is a cost argument rather than a throughput claim:
-# what a deployment holds while it serves is a fact about the deployment at
-# every size, and the forked pool's advantage grows with the process count.
-MEASURED_TIERS = (16, 32, 64)
+# Every serving-process count the rows were measured at, ascending.
+#
+# Read from the data rather than from a constant, because a constant is a claim
+# about a run: when the run's axes change, a table built from the constant keeps
+# printing a column for a size nobody measured, filled with dashes that look like
+# failed cells rather than like a stale assumption. The memory section uses this to
+# decide its columns, which is why it is derived rather than declared.
+#
+# The published throughput comparison is narrower on purpose — see
+# `PUBLISHED_TIERS` — so this can legitimately return a count the comparison does
+# not print, and `tier_notes()` says so on the page when it does.
+def measured_process_counts(rows: list[dict]) -> list[int]:
+    """Every serving-process count the rows were measured at, ascending.
+
+    `spawn_cgi` with `children` puts several processes behind one slot, so its
+    process count is not its worker count; `php_process_count` knows the
+    difference and is the one place that does.
+    """
+    found: set[int] = set()
+    for row in rows:
+        workers = row.get("workers", "")
+        children = (row.get("children") or "").strip()
+        if not workers.isdigit():
+            continue
+        count = php_process_count(
+            row.get("arm", ""), int(workers),
+            int(children) if children.isdigit() else 0)
+        if count > 0:
+            found.add(count)
+    return sorted(found)
 
 # One colour per server, so an arm keeps its colour across every chart.
 SERVER_COLORS = {
@@ -1024,6 +1050,39 @@ def parse_latency(value: str) -> float | None:
         return None
 
 
+def threads_for(rows: list[dict], conc: int | str) -> str:
+    """The client thread count the run used at this concurrency level.
+
+    The thread count is a property of the CELL, not of the run: `wrk` refuses
+    `-c` below `-t`, so the harness clamps the thread count to the concurrency
+    level whenever the level is below the requested one. A run that measured
+    c=8 therefore has c=8 rows at `-t8` and c=16/32/64 rows at `-t12`.
+
+    So the thread count to use is resolved PER CONCURRENCY LEVEL, not once for
+    the whole run. Resolving it once - which is what the report did before -
+    finds no single count that covers every row, falls back to "the most
+    common", and then every row whose thread count differs is invisible: the
+    c=8 cells were measured, and the page printed none of them. A level that
+    is missing from the page because of a bookkeeping detail in the report is
+    indistinguishable from a level that was never measured, and the second is
+    a claim while the first is a bug.
+    """
+    level = str(conc)
+    candidates = {r.get("threads", "") for r in rows if r.get("conc") == level}
+    if not candidates:
+        return ""
+    # The most common one at this level. A level measured once per
+    # configuration has exactly one; a level measured twice (the `-t$conc` and
+    # the fixed `-t12` convention) has two, and the fixed one is the
+    # comparable one - the same reason the run-wide fallback preferred it.
+    fixed = [c for c in candidates
+             if sum(1 for r in rows if r.get("threads") == c) == len(rows)]
+    if fixed:
+        return sorted(fixed, key=lambda v: int(v) if v.isdigit() else 0)[-1]
+    return max(candidates,
+               key=lambda v: sum(1 for r in rows if r.get("threads") == v))
+
+
 def by_round(rows: list[dict], key: dict, field: str = "rps") -> dict[str, float]:
     """The value of one field for one configuration, keyed by the round.
 
@@ -1122,26 +1181,14 @@ def view_benchmarks(out_dir: Path) -> dict:
 
     One page, one run, one data source.
 
-    The run is `results/run85-scale-items-2`: every arm, at 16, 32 and 64
-    serving PHP processes, at c=8, 16, 32 and 64, in one interleaved pass
-    over one host. Every ratio the page prints is therefore a ratio between
-    two measurements made the same way, in the same round, on the same host
-    — which is the property the page's factor column depends on, and the
-    reason the page reads from this run alone rather than from the earlier
-    16-process run, which was measured on a smaller host.
-
-    This is the *second* pass of that grid, and it is the one the page
-    publishes because the first pass carried an artefact the second does
-    not: in `run85-scale-items` the `volucer-worker` arm lost about 6% of
-    its throughput from the first round to the third, in every cell, while
-    every other arm held. The re-measurement repeated the same grid on the
-    same host, with the same binary and the same application, and that
-    decline did not reproduce — the arm's mean change from round 1 to
-    round 3 is -0.02% against -5.92%. A published number that moves by
-    12% with the order of the run, and does not move at all when the run
-    is repeated, is measuring the run rather than the server, so the
-    cleaner pass is the one the page is built from. Both passes are in
-    the repository.
+    The run is the one `results/benchmarks.tsv` declares for this destination,
+    and every figure on the page comes from it: every arm, at every serving
+    process count it measured, at every load level it measured, in one
+    interleaved pass over one host. Every ratio the page prints is therefore a
+    ratio between two measurements made the same way, in the same round, on the
+    same host — which is the property the page's factor column depends on, and
+    the reason the page reads from one run alone rather than pooling runs
+    measured on different hosts.
 
     The page has two parts. The first is the comparison: the servers, side by
     side, at the number of PHP processes each of them is given. The second is
@@ -1230,43 +1277,6 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
 
     concurrencies = sorted({int(r["conc"]) for r in rows if r.get("conc", "").isdigit()})
 
-    # The client thread count. The grid measured `-t$conc` and a fixed `-t12`
-    # in the same cells, and the fixed one is the one a cross-arm comparison
-    # uses: it keeps the load generator's own cost constant, so the difference
-    # between two arms is the server rather than the client.
-    #
-    # The thread count is a property of the CELL, not of the run: `wrk`
-    # refuses `-c` below `-t`, so the harness clamps the thread count to the
-    # concurrency level whenever the level is below the requested one. A run
-    # that measures c=8 therefore has c=8 rows at `-t8` and c=16/32/64 rows
-    # at `-t12`.
-    #
-    # So the thread count to use is resolved PER CONCURRENCY LEVEL, not once
-    # for the whole run. Resolving it once - which is what this did before -
-    # finds no single count that covers every row, falls back to "the most
-    # common", and then every row whose thread count differs is invisible:
-    # the c=8 cells were measured, and the page printed none of them. A
-    # level that is missing from the page because of a bookkeeping detail in
-    # the report is indistinguishable from a level that was never measured,
-    # and the second is a claim while the first is a bug.
-    def threads_for(conc: int) -> str:
-        """The client thread count the run used at this concurrency level."""
-        candidates = {r.get("threads", "") for r in rows
-                      if r.get("conc") == str(conc)}
-        # The most common one at this level. A level measured once per
-        # configuration has exactly one; a level measured twice (the
-        # `-t$conc` and the fixed `-t12` convention) has two, and the
-        # fixed one is the comparable one - the same reason the run-wide
-        # fallback preferred it.
-        fixed = [c for c in candidates
-                 if sum(1 for r in rows if r.get("threads") == c) == len(rows)]
-        if fixed:
-            return sorted(fixed, key=lambda v: int(v) if v.isdigit() else 0)[-1]
-        if not candidates:
-            return ""
-        return max(candidates,
-                   key=lambda v: sum(1 for r in rows if r.get("threads") == v))
-
     # The serving-process count each arm was measured at.
     #
     # `spawn_cgi` with `children` puts several processes behind one listening
@@ -1288,21 +1298,9 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                 found.add(count)
         return sorted(found)
 
-    # The process tiers the page publishes.
-    #
-    # A tier is published when it says something about the deployment a
-    # reader would actually run. The 16-process tier carries every arm, so it
-    # is the comparison of servers. The 32-process tier carries the two cold
-    # deployments, and it is the tier where the cold path is still gaining:
-    # `spawn_cgi` with `children` and `nginx + php-fpm` both get faster with
-    # more processes, while the warm arms get slower.
-    #
-    # The 64-process tier is measured and is not published. It is the tier
-    # where the cold path has stopped gaining - `spawn_cgi` with `children`
-    # is slower there than at 32 - so it says nothing about a Volucer
-    # deployment, and what it does say is that `nginx + php-fpm` keeps
-    # improving, which is a fact about php-fpm rather than about volucer.
-    # The rows are in the repository, and the page says where.
+    # The process tiers the page publishes. See `PUBLISHED_TIERS` for what each
+    # one says about the comparison; a tier the run did not measure is dropped
+    # rather than printed empty.
     published_tiers = [tier for tier in PUBLISHED_TIERS
                        if any(tier in tiers_of(arm) for arm in arms)]
     if not published_tiers:
@@ -1373,7 +1371,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
         lines.append("")
 
         for conc in concurrencies:
-            threads = threads_for(conc)
+            threads = threads_for(rows, conc)
 
             # The rows of this chart: one per (arm, process tier) that was
             # measured at this concurrency.
@@ -1573,19 +1571,18 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
             lines.append("")
 
         # The tier story, told once the numbers are on the page.
-        lines.extend(tier_notes(rows, arms, published_tiers, modes[0] if modes else "on"))
+        lines.extend(tier_notes(rows, arms, published_tiers,
+                                modes[0] if modes else "on", concurrencies[-1]))
 
     # --- The cost: what the same deployments hold in memory. ---
     #
-    # The memory section publishes every tier the run measured, including the
-    # 64-process one the throughput comparison stops before. Memory is a cost
-    # argument rather than a throughput claim: what a deployment holds while it
-    # serves is a fact about the deployment at every size, and the forked
-    # pool's advantage grows with the process count — which is the whole
-    # argument for it. A section that stopped at 32 would show the advantage
-    # at its smallest.
-    memory = view_memory(rows, meta, stamp, arms, MEASURED_TIERS, svg_dir, files,
-                         directory=directory, endpoint=endpoint)
+    # The memory section publishes every tier the run measured, which is the same
+    # set the throughput comparison publishes. Memory is a cost argument rather than
+    # a throughput claim: what a deployment holds while it serves is a fact about the
+    # deployment at every size, and the forked pool's advantage grows with the
+    # process count — which is the whole argument for it.
+    memory = view_memory(rows, meta, stamp, arms, measured_process_counts(rows),
+                         svg_dir, files, directory=directory, endpoint=endpoint)
     lines.extend(memory["lines"])
     files.extend(memory["files"])
 
@@ -1593,7 +1590,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
 
 
 def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
-               mode: str) -> list[str]:
+               mode: str, conc: int | None = None) -> list[str]:
     """The two tables that read the process tiers against each other.
 
     Both are comparisons of the same run's cells, paired by the round they
@@ -1602,17 +1599,25 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
     one. The prose around them only says what a column or a ratio means; the
     numbers stay in the cells, so a re-measured run needs no rewritten
     sentence here.
+
+    ``conc`` is the load these tables read, and it has to be the load the
+    throughput table above them printed — a tier story told at a concurrency
+    the page does not draw would be a second, unstated experiment. It is
+    passed in rather than assumed for that reason; the tables used to read a
+    hardcoded level, which stopped existing when the run's axes changed.
     """
     notes: list[str] = []
+    if conc is None or not tiers:
+        return notes
+    conc = str(conc)
+    threads = threads_for(rows, conc)
 
     def key_for(arm: str, tier: int, conc: str) -> dict:
         if arm == "volucer-prefork":
             return {"arm": arm, "workers": "1", "children": str(tier),
-                    "opcache": mode, "conc": conc, "threads": "12"}
+                    "opcache": mode, "conc": conc, "threads": threads}
         return {"arm": arm, "workers": str(tier), "opcache": mode,
-                "conc": conc, "threads": "12"}
-
-    conc = "64"
+                "conc": conc, "threads": threads}
 
     # The cold pair, head to head, at each tier.
     if "volucer-prefork" in arms and "fpm" in arms:
@@ -1659,14 +1664,20 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
             notes.extend(lines)
 
     # What more processes buy, per arm, paired by round.
+    #
+    # One row per *step* between consecutive published tiers, not one row per
+    # arm comparing the smallest tier with the largest. With three tiers a
+    # smallest-to-largest row reports a net change and hides the shape: an arm
+    # that peaks in the middle is drawn as a single factor that averages a rise
+    # and a fall, and a reader cannot see that more processes made it slower.
+    # A step row is a step, and a step below 1.0 says so.
     gains: list[str] = []
     for arm in arms:
         if len(tiers) < 2:
             break
-        base = tiers[0]
-        for tier in tiers[1:]:
-            base_key = key_for(arm, base, conc)
-            tier_key = key_for(arm, tier, conc)
+        for low_tier, high_tier in zip(tiers, tiers[1:]):
+            base_key = key_for(arm, low_tier, conc)
+            tier_key = key_for(arm, high_tier, conc)
             base_rps = cell_median(rows, base_key, "rps")
             tier_rps = cell_median(rows, tier_key, "rps")
             if base_rps is None or tier_rps is None:
@@ -1690,36 +1701,50 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
                 if lo <= 1.0 <= hi:
                     factor += " — tie"
             gains.append(
-                f"| {server} | {model} | {fmt_number(base_rps)} | "
-                f"{fmt_number(tier_rps)} | {factor} |"
+                f"| {server} | {model} | {low_tier} → {high_tier} | "
+                f"{fmt_number(base_rps)} | {fmt_number(tier_rps)} | {factor} |"
             )
 
     if gains:
         notes.append(
-            "This table compares each arm at the smallest and largest published "
-            "process counts. Ratios are paired by measurement round. A ratio "
-            "above 1.0 indicates higher throughput at the larger process count; "
-            "a range including 1.0 means the measured rounds also include equal "
-            "throughput."
+            "This table compares each arm across each step between consecutive "
+            "published process counts, so an arm that peaks in the middle is "
+            "visible as a step of its own. Ratios are paired by measurement round. "
+            "A ratio above 1.0 indicates higher throughput at the larger process "
+            "count, and below 1.0 higher throughput at the smaller one; a range "
+            "including 1.0 means the measured rounds also include equal throughput."
         )
         notes.append("")
         notes.append(
-            f"| server | model | {tiers[0]} procs | {tiers[-1]} procs | "
-            f"{tiers[-1]}/{tiers[0]} (range) |"
+            "| server | model | step (PHP procs) | rps at smaller | "
+            "rps at larger | larger/smaller (range) |"
         )
-        notes.append("|---|---|---:|---:|---:|")
+        notes.append("|---|---|---|---:|---:|---:|")
         notes.extend(gains)
         notes.append("")
 
-    # The tier that is measured but not published, said out loud.
+    # The tiers the run measured but the throughput comparison stops before,
+    # said out loud.
     #
     # A page that stops at the last tier without saying why looks like a page
     # that ran out of measurements. The run measured more than the throughput
     # table prints, the rows are in the repository, and the memory section
     # below publishes every tier - so the omission is a scope decision about
-    # the throughput comparison, not a missing measurement. Which tier says
-    # what is a result, so it is left to the tables rather than asserted here.
-    unpublished = [tier for tier in MEASURED_TIERS if tier not in tiers]
+    # the throughput comparison, not a missing measurement. The set is read
+    # from the rows rather than from a constant, because a constant would go
+    # on claiming an omission after the run had stopped measuring that size.
+    measured = set()
+    for row in rows:
+        workers = row.get("workers", "")
+        children = (row.get("children") or "").strip()
+        if not workers.isdigit():
+            continue
+        count = php_process_count(
+            row.get("arm", ""), int(workers),
+            int(children) if children.isdigit() else 0)
+        if count > 0:
+            measured.add(count)
+    unpublished = sorted(measured - set(tiers))
     if unpublished:
         notes.append(
             f"The {', '.join(str(t) for t in unpublished)}-process tier was "
