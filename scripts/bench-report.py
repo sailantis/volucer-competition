@@ -875,10 +875,53 @@ def php_process_count(arm: str, workers: int, children: int) -> int:
 
     The `pids` column of `memory.tsv` cannot be used for either: it counts
     every process in the tree, the server and the supervisor included.
+
+    FrankenPHP is the exception, and the reason every label reads its unit from
+    `proc_unit()` rather than from this function's name: its `num` is a count of
+    worker *threads* inside one OS process. The number is the same integer and
+    the comparison on it is still the right one — what the host pays for — but
+    calling it a process count would describe a server that does not exist. The
+    harness records that in the `proc_kind` column of `matrix.tsv`.
     """
     if arm == "volucer-prefork" and children > 1:
         return workers * children
     return workers
+
+
+# What an arm's sizing number counts. FrankenPHP's `num` is threads, not
+# processes; every other arm's is processes of some shape.
+PROC_UNITS = {
+    "frankenphp": "threads",
+}
+
+# The unit a column or a bar label should use, plural, for one arm.
+#
+# A page that printed "FrankenPHP · 8 procs" would describe a server nobody can
+# run: FrankenPHP is one OS process, and `num` sets how many worker threads it
+# starts. The number and the comparison it supports are unchanged — it is still
+# what the host pays for — so this is a question of naming, and it belongs in one
+# function rather than in every f-string that prints a count.
+#
+# Read from `PROC_UNITS` rather than from the rows' `proc_kind` column because the
+# memory rows carry no such column, and the two charts beside each other must not
+# disagree about what their shared number is. `matrix.sh`'s `proc_kind()` is the
+# authority this mirrors.
+def proc_unit(arm: str) -> str:
+    """The plural noun for one arm's sizing number: 'threads' or 'processes'."""
+    return PROC_UNITS.get(arm, "processes")
+
+
+def _unit_hint(arm: str) -> str:
+    """A unit suffix for a cell whose table header counts processes.
+
+    `" threads"` for an arm whose number is not a process count, and `""` for every
+    other arm — so a table whose header already says "processes" stays readable and
+    the one exceptional arm names itself. Repeating "processes" in all seven rows
+    to justify the eighth would be noise, and noise is what makes an exception
+    invisible.
+    """
+    unit = proc_unit(arm)
+    return "" if unit == "processes" else f" {unit}"
 
 
 def same_process_count_comparison(post_rows: list[dict]) -> list[dict]:
@@ -1313,16 +1356,23 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
 
     # What the run is, stated before the numbers rather than after them.
     lines.append(
-        "Measurements were interleaved across server arms, process counts, and "
+        "Measurements were interleaved across server arms, sizing numbers, and "
         "load levels on the same host. The order rotated between rounds to "
-        "reduce ordering effects. **PHP procs** is the number of PHP processes "
-        "serving requests and provides a resource-use context for each result."
+        "reduce ordering effects. **PHP procs** is how many PHP processes serve "
+        "requests, and it provides a resource-use context for each result."
     )
     lines.append("")
     lines.append(
         "With `spawn_cgi` and `children`, multiple PHP processes serve through "
-        "one slot. The process-count column makes this configuration comparable "
-        "with other arms that use one process per slot."
+        "one slot. The sizing column makes this configuration comparable with "
+        "other arms that use one process per slot."
+    )
+    lines.append("")
+    lines.append(
+        "One row's number is not a process count: FrankenPHP runs a single OS "
+        "process, so its value is how many worker *threads* that process starts. "
+        "The row names its own unit. The two are compared because both are what "
+        "the host pays for."
     )
     lines.append("")
 
@@ -1424,11 +1474,18 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                 short = SHORT_MODELS.get(arm, model)
 
                 # The chart's left-hand column has room for a name and a
-                # model, not a sentence. The model carries the process count
+                # model, not a sentence. The model carries the sizing number
                 # here, because the chart has no column for it and two rows of
-                # the same arm at different process counts would otherwise be
-                # two identical labels.
-                chart_model = f"{short} · {tier} procs"
+                # the same arm at different sizes would otherwise be two
+                # identical labels.
+                #
+                # The noun comes from the arm: FrankenPHP's `num` is worker
+                # threads, so `8 procs` would name a server nobody can run. The
+                # other arms keep the short word, because a column of "8
+                # processes" would be wider than the names beside it.
+                chart_model = (f"{short} · {tier} procs"
+                               if proc_unit(arm) == "processes"
+                               else f"{short} · {tier} {proc_unit(arm)}")
 
                 row = {
                     "name": server,
@@ -1505,6 +1562,10 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                 "comparison; **tie** marks a range that includes 1.0."
             )
             lines.append("")
+            # The header says "procs" because seven of the eight arms count
+            # processes; the one that counts threads says so in its own row. A
+            # header that hedged for every row would make the exception harder to
+            # spot, not easier.
             lines.append("| server | model | PHP procs | rps | p50 | p99 | factor (range) |")
             lines.append("|---|---|---:|---:|---:|---:|---:|")
             # The rows are ordered by throughput, fastest first - the same
@@ -1558,7 +1619,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                     if low is not None and high is not None and low <= 1.0 <= high:
                         factor += " — tie"
                 lines.append(
-                    f"| {server} | {model} | {tier} | "
+                    f"| {server} | {model} | {tier}{_unit_hint(arm)} | "
                     f"**{fmt_number(rps)}** | "
                     f"{fmt_number(p50) if p50 is not None else '-'} ms | "
                     f"{fmt_number(p99) if p99 is not None else '-'} ms | {factor} |"
@@ -1696,17 +1757,18 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
                 if lo <= 1.0 <= hi:
                     factor += " — tie"
             gains.append(
-                f"| {server} | {model} | {low_tier} → {high_tier} | "
+                f"| {server} | {model} | "
+                f"{low_tier} → {high_tier}{_unit_hint(arm)} | "
                 f"{fmt_number(base_rps)} | {fmt_number(tier_rps)} | {factor} |"
             )
 
     if gains:
         notes.append(
             "This table compares each arm across each step between consecutive "
-            "published process counts, so an arm that peaks in the middle is "
+            "published sizing numbers, so an arm that peaks in the middle is "
             "visible as a step of its own. Ratios are paired by measurement round. "
-            "A ratio above 1.0 indicates higher throughput at the larger process "
-            "count, and below 1.0 higher throughput at the smaller one; a range "
+            "A ratio above 1.0 indicates higher throughput at the larger number, "
+            "and below 1.0 higher throughput at the smaller one; a range "
             "including 1.0 means the measured rounds also include equal throughput."
         )
         notes.append("")
@@ -1815,7 +1877,11 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
             continue
         server, model = SERVER_ARMS[arm]
         series[arm] = values
-        labels[arm] = f"{server} — {model}"
+        # The legend names each series, so it is where a per-arm unit belongs:
+        # FrankenPHP's column value counts worker threads, not processes.
+        labels[arm] = (f"{server} — {model}"
+                       if proc_unit(arm) == "processes"
+                       else f"{server} — {model}, {proc_unit(arm)}")
 
     if series:
         # The chart is named after the page it is about, because a run that measured
@@ -1824,11 +1890,15 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
         # page's section.
         chart = f"benchmarks-memory-{_docs_slug(endpoint)}.svg"
         write(svg_dir / chart, grouped_bars(
-            categories=[f"{tier} processes" for tier in tiers],
+            # The axis labels the number, not the unit, because the unit is not
+            # the same for every series: FrankenPHP's column value counts worker
+            # threads and the others count PHP processes. The title says what the
+            # number is, and each series names its own unit in the legend.
+            categories=[f"{tier} procs / threads" for tier in tiers],
             series=series,
             colors={arm: SERVER_COLORS.get(arm, "#94a3b8") for arm in series},
             labels=labels,
-            title="Proportional memory against the number of PHP processes",
+            title="Proportional memory against PHP processes / FrankenPHP threads",
             value_suffix="MiB",
             note="Proportional set size of the whole process tree, after the "
                  "run: each shared page is divided by the number of processes "
@@ -1857,6 +1927,8 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                     cells.append(f"{pss:.1f}")
                     continue
                 cells.append(f"{pss:.1f} ({rss:,.0f})")
+            if proc_unit(arm) != "processes":
+                model = f"{model}, {proc_unit(arm)}"
             lines.append(f"| {server} | {model} | " + " | ".join(cells) + " |")
         lines.append("")
         lines.append(
@@ -2292,7 +2364,7 @@ def view_homepage(out_dir: Path) -> list[str]:
             if peak["rps"] is None:
                 continue
             throughput[arm] = peak["rps"]
-            shapes[arm] = peak
+            shapes[arm] = dict(peak, arm=arm)
 
         present = [arm for arm in arms if arm in throughput]
         if len(present) < 2:
@@ -2308,7 +2380,9 @@ def view_homepage(out_dir: Path) -> list[str]:
             title=endpoint_chart_title(endpoint, "Requests per second"),
             value_format=lambda value: f"{value:,.0f}",
             caption="higher is better",
-            sublabels=[f"{shapes[arm]['workers']} procs at c={shapes[arm]['conc']}"
+            sublabels=[f"{shapes[arm]['workers']} "
+                       f"{'procs' if proc_unit(arm) == 'processes' else proc_unit(arm)}"
+                       f" at c={shapes[arm]['conc']}"
                        for arm in present],
             aria_label=rate_label(categories, [throughput[arm] for arm in present],
                                   [shapes[arm] for arm in present],
@@ -2337,7 +2411,9 @@ def view_homepage(out_dir: Path) -> list[str]:
                 title=endpoint_chart_title(endpoint, "Memory, MiB"),
                 value_format=lambda value: f"{value:,.1f}",
                 caption="lower is better",
-                sublabels=[f"{mem_shapes[arm]['workers']} procs" for arm in mem_present],
+                sublabels=[f"{mem_shapes[arm]['workers']} "
+                           f"{'procs' if proc_unit(arm) == 'processes' else proc_unit(arm)}"
+                           for arm in mem_present],
                 aria_label=memory_label(mem_categories,
                                         [memory[arm] for arm in mem_present],
                                         [mem_shapes[arm] for arm in mem_present],
@@ -2460,7 +2536,8 @@ def homepage_caption_lines() -> list[str]:
 
     sampled = facts.get("sampled_at", "")
     tail = f" after the concurrency-{sampled} pass" if sampled else ""
-    lines.append("Each bar shows the load and process count at which it was measured. "
+    lines.append("Each bar shows the load and process count at which it was measured, "
+                 "except FrankenPHP's, which shows worker threads. "
                  "Memory is the proportional set size of the full process tree, "
                  f"sampled{tail}, at the same process count as the chart beside it.")
     return lines
@@ -2652,8 +2729,9 @@ def rate_label(names: list[str], values: list[float], shapes: list[dict],
     it cannot be compared with a rate from somewhere else.
     """
     parts = ", ".join(
-        f"{name} {value:,.0f} with {shape['workers']} PHP processes at "
-        f"concurrency {shape['conc']}"
+        f"{name} {value:,.0f} with {shape['workers']} "
+        f"{'PHP processes' if proc_unit(shape['arm']) == 'processes' else proc_unit(shape['arm'])} "
+        f"at concurrency {shape['conc']}"
         for name, value, shape in zip(names, values, shapes)
     )
     subject = f"serving GET {endpoint}. " if endpoint else ""
@@ -2674,7 +2752,8 @@ def memory_label(names: list[str], values: list[float], shapes: list[dict],
     reader is entitled to ask which of them the figure follows.
     """
     parts = ", ".join(
-        f"{name} {value:,.1f} with {shape['workers']} PHP processes"
+        f"{name} {value:,.1f} with {shape['workers']} "
+        f"{'PHP processes' if proc_unit(shape['arm']) == 'processes' else proc_unit(shape['arm'])}"
         for name, value, shape in zip(names, values, shapes)
     )
     at = f" on {endpoint}" if endpoint else ""

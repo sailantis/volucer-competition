@@ -1551,9 +1551,11 @@ class HomepageChartTest(unittest.TestCase):
                               ("frankenphp", "FrankenPHP"), ("fpm", "nginx + php-fpm")):
                 peak = br.homepage_peak(rows, arm)
                 self.assertIsNotNone(peak["rps"], f"{arm} has no measurement on {endpoint}")
+                unit = br.proc_unit(arm)
+                spoken = "PHP processes" if unit == "processes" else unit
                 self.assertIn(f"{peak['rps']:,.0f}", data,
                               f"the {endpoint} chart does not draw {name} at its best cell")
-                self.assertIn(f"{name} {peak['rps']:,.0f} with {peak['workers']} PHP processes "
+                self.assertIn(f"{name} {peak['rps']:,.0f} with {peak['workers']} {spoken} "
                               f"at concurrency {peak['conc']}",
                               self.svg_aria_label(data),
                               f"the {endpoint} chart does not say where {name} peaked")
@@ -1571,9 +1573,44 @@ class HomepageChartTest(unittest.TestCase):
             data = self.svg(self.chart_for(endpoint))
             for arm in ("volucer-attach", "rr", "frankenphp", "fpm"):
                 peak = br.homepage_peak(rows, arm)
-                label = f"{peak['workers']} procs at c={peak['conc']}"
+                # The unit comes from the arm: FrankenPHP's number is worker
+                # threads, and a test that demanded "procs" of it would be
+                # asserting a label the data does not support.
+                unit = ("procs" if br.proc_unit(arm) == "processes"
+                        else br.proc_unit(arm))
+                label = f"{peak['workers']} {unit} at c={peak['conc']}"
                 self.assertIn(f">{label}</text>", data,
                               f"the {endpoint} chart does not print '{label}'")
+
+    def test_a_thread_count_is_not_called_a_process_count(self):
+        """FrankenPHP's number is worker threads, and the page must say so.
+
+        `num` in a FrankenPHP `worker` block sets how many worker *threads* the
+        single Caddy process starts. Printing "8 procs" beside it would name a
+        server nobody can run, and the number is published next to arms that do
+        count processes, so the reader has no way to tell the difference from
+        context.
+
+        The harness already records this in `matrix.tsv`'s `proc_kind` column
+        (`proc_kind() { ... frankenphp) echo "threads" ... }`), so the report is
+        required to read the same fact rather than restate it from memory.
+        """
+        self.assertEqual(br.proc_unit("frankenphp"), "threads")
+        self.assertEqual(br.proc_unit("rr"), "processes")
+        self.assertEqual(br.proc_unit("fpm"), "processes")
+
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            data = self.svg(self.chart_for(endpoint))
+            peak = br.homepage_peak(rows, "frankenphp")
+            self.assertIn(f">{peak['workers']} threads at c={peak['conc']}</text>",
+                          data,
+                          f"the {endpoint} chart calls FrankenPHP's thread count "
+                          f"something other than threads")
+            self.assertNotIn(f">{peak['workers']} procs at c={peak['conc']}</text>",
+                             data,
+                             f"the {endpoint} chart calls FrankenPHP's thread "
+                             f"count a process count")
 
     def test_no_bar_exceeds_the_published_ceiling(self):
         """The page stops where the report's comparison stops.
