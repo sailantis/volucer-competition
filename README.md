@@ -137,12 +137,23 @@ rows by `scripts/bench-report.py`. It is the only place the figures live: a tabl
 copied into this file is a second copy, and the second copy is the one that goes stale.
 
 The **landing page** draws three of those four routes — `/echo`, `/api/items` and
-`/items-fast` — one chart each, plus a single memory chart, because footprint is a
-property of the configuration rather than of the request. Three routes rather than one
-because the servers do not rank the same way on all of them: the gap is widest on a
-constant handler and narrows to 1.15x on `/api/items`, and publishing only the wide end
-would be choosing the flattering number over the representative one. `/items` is left
-to the documentation page, where the framework's own cost is the subject.
+`/items-fast` — as a pair of charts each: throughput beside the memory of the same
+deployment, and a switch above them showing one route at a time. Three routes rather
+than one because the servers do not rank the same way on all of them: the gap is
+widest on a constant handler and narrows to 1.15x on `/api/items`, and publishing only
+the wide end would be choosing the flattering number over the representative one.
+`/items` is left to the documentation page, where the framework's own cost is the
+subject.
+
+The pair is the unit rather than one memory chart for the whole run, because the
+footprint to report depends on where that server peaked *on that route*: RoadRunner
+peaks at 16 processes on `/api/items` and 32 on the others, so its figure there is
+420 MiB rather than 750. One chart for all three routes had to pick one route's
+process count and print it under the other two.
+
+The section works without JS. Every panel is rendered visible and only script hides
+one, so a failed bundle leaves the routes stacked — the layout the page had before the
+switch — rather than one pair surrounded by blank boxes.
 
 Which run and which routes feed each destination is `results/benchmarks.tsv`; what each
 route measures is `results/endpoints.tsv`. Both are data, so re-pointing a page is a row

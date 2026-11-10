@@ -1890,10 +1890,13 @@ HOMEPAGE_MAX_PROCESSES = 32
 # which is a fact about the framework rather than about the server, and the
 # documentation report is where the framework's own cost is the subject.
 #
-# Memory is drawn once, not once per route: a worker's footprint is a property of
-# the configuration rather than of the request, which is why the harness records it
-# with path `*` and a single sample load. Three memory charts would be one figure
-# drawn three times.
+# Each route is drawn as a pair — throughput and memory — because the two are about
+# the same deployment at the same process count. Memory is recorded once per cell
+# with path `*`, but which cell to read depends on where that server peaked *on that
+# route*, and servers do not peak at the same size everywhere: RoadRunner peaks at 16
+# processes on `/api/items` and 32 on the others, so its footprint there is 420 MiB
+# rather than 750. One memory chart for the whole run would have had to print one
+# route's process count under all three.
 HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/api/items", "/items-fast")
 
 # Where the homepage serves these charts from.
@@ -2090,12 +2093,17 @@ def view_homepage(out_dir: Path) -> list[str]:
         "jit": provenance["jit"],
         "sampled_at": sampled_at or "",
         "endpoints": {},
-        "memory": {},
     })
 
-    # One throughput chart per page. A run that measured two pages gets two charts
-    # rather than one pooled one: pooling is precisely what `matrix_rows()` refuses,
-    # because a median across different amounts of work describes no page.
+    # One throughput chart and one memory chart per route, drawn as a pair.
+    #
+    # The two are about the same deployment, so they belong side by side: "this
+    # server served N requests per second and held M MiB while doing it". Drawing
+    # memory once for the whole run was wrong in a way that was invisible for two
+    # routes out of three: memory is looked up at the route's *peak process count*,
+    # and RoadRunner peaks at 16 processes on /api/items and 32 on the others, so
+    # its footprint on that route is 420 MiB rather than 750. A single chart had to
+    # pick one route's process count and print it under all three.
     for endpoint in endpoints:
         rows = _rows_for_endpoint(all_rows, endpoint)
         throughput: dict[str, float] = {}
@@ -2111,8 +2119,8 @@ def view_homepage(out_dir: Path) -> list[str]:
         if len(present) < 2:
             continue
 
-        categories = [SERVER_ARMS[arm][0] for arm in present]
         slug = endpoint.strip("/").replace("/", "-")
+        categories = [SERVER_ARMS[arm][0] for arm in present]
         name = f"benchmarks-homepage-throughput-{slug}.svg"
         write(out_dir / name, compact_bars(
             categories=categories,
@@ -2128,63 +2136,69 @@ def view_homepage(out_dir: Path) -> list[str]:
                                   endpoint=endpoint),
         ))
         charts.append(name)
+
+        # The memory chart beside it, at the same route's peak process count.
+        memory: dict[str, float] = {}
+        mem_shapes: dict[str, dict] = {}
+        for arm in present:
+            key = {"arm": arm, "phase": "post", "workers": str(shapes[arm]["workers"])}
+            pss = cell_median(mem_rows, key, "pss_mb")
+            if pss is not None:
+                memory[arm] = pss
+                mem_shapes[arm] = shapes[arm]
+
+        cost = f"benchmarks-homepage-memory-{slug}.svg"
+        mem_present = [arm for arm in present if arm in memory]
+        if len(mem_present) >= 2:
+            mem_categories = [SERVER_ARMS[arm][0] for arm in mem_present]
+            write(out_dir / cost, compact_bars(
+                categories=mem_categories,
+                values=[memory[arm] for arm in mem_present],
+                colours=[HOMEPAGE_COLOURS[arm] for arm in mem_present],
+                title=f"Proportional memory, MiB — {endpoint}",
+                value_format=lambda value: f"{value:,.1f}",
+                caption="lower is better",
+                sublabels=[f"{mem_shapes[arm]['workers']} procs" for arm in mem_present],
+                aria_label=memory_label(mem_categories,
+                                        [memory[arm] for arm in mem_present],
+                                        [mem_shapes[arm] for arm in mem_present],
+                                        conc=sampled_at,
+                                        endpoint=endpoint),
+            ))
+            charts.append(cost)
+
         _HOMEPAGE_CAPTION["endpoints"][endpoint] = {
             "chart": name,
+            "memory_chart": cost if len(mem_present) >= 2 else "",
             "endpoint": endpoint,
             "throughput": {SERVER_ARMS[arm][0]: throughput[arm] for arm in present},
             "shapes": {SERVER_ARMS[arm][0]: shapes[arm] for arm in present},
-        }
-
-    # Memory is drawn once. It is a property of the configuration, not of the
-    # request, so the harness records it once per cell with path `*`, at a single
-    # sample load, and splitting it by route would draw the same figure three times.
-    #
-    # The *process count* to look it up at still has to come from one route rather
-    # than from every row of the run. `homepage_peak()` takes a median over each
-    # cell, so handing it four routes mixes four different amounts of work into one
-    # number per cell — the pooling `matrix_rows()` refuses — and could return a
-    # cell size that none of the drawn charts shows. The first drawn route is used
-    # because it is the one the page leads with.
-    shape_rows = (_rows_for_endpoint(all_rows, endpoints[0]) if endpoints
-                  else all_rows)
-    memory: dict[str, float] = {}
-    mem_shapes: dict[str, dict] = {}
-    for arm in arms:
-        peak = homepage_peak(shape_rows, arm)
-        if peak["rps"] is None:
-            continue
-        key = {"arm": arm, "phase": "post", "workers": str(peak["workers"])}
-        pss = cell_median(mem_rows, key, "pss_mb")
-        if pss is not None:
-            memory[arm] = pss
-            mem_shapes[arm] = peak
-
-    present = [arm for arm in arms if arm in memory]
-    if len(present) >= 2:
-        categories = [SERVER_ARMS[arm][0] for arm in present]
-        cost = "benchmarks-homepage-memory.svg"
-        write(out_dir / cost, compact_bars(
-            categories=categories,
-            values=[memory[arm] for arm in present],
-            colours=[HOMEPAGE_COLOURS[arm] for arm in present],
-            title="Proportional memory, MiB",
-            value_format=lambda value: f"{value:,.1f}",
-            caption="lower is better",
-            sublabels=[f"{mem_shapes[arm]['workers']} procs" for arm in present],
-            aria_label=memory_label(categories, [memory[arm] for arm in present],
-                                    [mem_shapes[arm] for arm in present],
-                                    conc=sampled_at,
-                                    endpoint=endpoints[0] if endpoints else ""),
-        ))
-        charts.append(cost)
-        _HOMEPAGE_CAPTION["memory"] = {
-            "chart": cost,
-            "values": {SERVER_ARMS[arm][0]: memory[arm] for arm in present},
-            "shapes": {SERVER_ARMS[arm][0]: mem_shapes[arm] for arm in present},
-            "shape_endpoint": endpoints[0] if endpoints else "",
+            "memory": {SERVER_ARMS[arm][0]: memory[arm] for arm in mem_present},
+            "memory_shapes": {SERVER_ARMS[arm][0]: mem_shapes[arm] for arm in mem_present},
         }
 
     return charts
+
+
+def prune_homepage_charts(out_dir: Path, written: list[str]) -> list[Path]:
+    """Delete charts this run did not write, so a layout change leaves no orphans.
+
+    The charts are static files in the homepage's asset tree, and nothing in the
+    page refers to them by a wildcard: a chart left behind by an earlier layout is
+    still served, still found by the site's search, and still shows numbers nobody
+    regenerated. Removing them here rather than by hand means the asset tree is a
+    function of the current run and the current layout.
+    """
+    keep = set(written)
+    removed: list[Path] = []
+    if not out_dir.is_dir():
+        return removed
+    for path in sorted(out_dir.glob("benchmarks-homepage-*.svg")):
+        if path.name in keep:
+            continue
+        path.unlink()
+        removed.append(path)
+    return removed
 
 
 def _memory_sample_concurrency(mem_rows: list[dict], directory: str) -> str:
@@ -2233,12 +2247,16 @@ def homepage_caption_lines() -> list[str]:
 
     endpoints = list(facts.get("endpoints", {}))
     if endpoints:
-        described = ", ".join(
-            f"{route} ({endpoint_summary(route)})" if endpoint_summary(route) else route
-            for route in endpoints
-        )
+        # The routes are named here and described in their own panel, because the
+        # section shows one route at a time: a reader looking at a pair of charts
+        # needs the description beside them, not in a sentence listing three.
+        described = ", ".join(endpoints[:-1]) + (
+            f" and {endpoints[-1]}" if len(endpoints) > 1 else endpoints[-1])
         subject = "route" if len(endpoints) == 1 else "routes"
-        lines.append(f"All servers served the same {subject}: {described}.")
+        opener = ("Each pair of charts below is one route."
+                  if len(endpoints) > 1 else "")
+        lines.append(" ".join(x for x in (
+            f"All servers served the same {subject}: {described}.", opener) if x))
 
     rounds = facts.get("rounds", "")
     duration = facts.get("duration", "")
@@ -2258,11 +2276,9 @@ def homepage_caption_lines() -> list[str]:
 
     sampled = facts.get("sampled_at", "")
     tail = f" after the concurrency-{sampled} pass" if sampled else ""
-    shape_endpoint = facts.get("memory", {}).get("shape_endpoint", "")
-    at = f" on {shape_endpoint}" if shape_endpoint else ""
     lines.append("Each bar shows the load and process count at which it was measured. "
                  "Memory is the proportional set size of the full process tree, "
-                 f"sampled{tail} at each server's fastest process count{at}.")
+                 f"sampled{tail}, at the same process count as the chart beside it.")
     return lines
 
 
@@ -2283,26 +2299,57 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
         raise SystemExit("no caption available: run --homepage first")
 
     endpoints = facts.get("endpoints", {})
-    memory = facts.get("memory", {})
     intro = " ".join(homepage_caption_lines()[:1])
 
-    # The first route is drawn beside the memory chart; the rest continue the grid
-    # below in the same two-column rhythm. Memory belongs next to the route the
-    # page leads with, because the process count it was looked up at is that
-    # route's peak — so the pair reads as one measurement of one deployment.
-    leading = list(endpoints.items())[:1]
-    rest = list(endpoints.items())[1:]
+    # One panel per route, each holding that route's pair of charts: throughput on
+    # the left, the memory of the same deployment on the right. The pair is the unit
+    # because the two describe one thing — what a server served and what it held
+    # while serving it, at the same process count.
+    #
+    # The switch is progressive and deliberately dumb: if JS never runs, every panel
+    # keeps rendering in sequence and the reader sees all three routes stacked, which
+    # is the previous layout and not a broken one. `hidden` is only ever set from
+    # script, so nothing here can hide a chart in the markup.
+    panels: list[str] = []
+    tabs: list[str] = []
+    for index, (endpoint, data) in enumerate(endpoints.items()):
+        panel_id = f"bench-{_slug(endpoint) or index}"
+        summary = endpoint_summary(endpoint)
+        # The tab carries the route only: a one-clause description is a sentence and
+        # wraps a tab strip into three uneven rows. It goes inside the panel, where
+        # it describes the charts a reader is actually looking at.
+        tabs.append(
+            f'          <button type="button" class="bench-tab" role="tab"\n'
+            f'            id="{panel_id}-tab" aria-controls="{panel_id}"\n'
+            f'            aria-selected="{"true" if index == 0 else "false"}">\n'
+            f'            {_html(endpoint)}\n'
+            f'          </button>'
+        )
 
-    images: list[str] = []
-    for endpoint, data in leading:
-        images.append(_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data)))
-    if memory:
-        images.append(_chart_tile(chart_prefix, memory["chart"],
-                                  _memory_aria_label(memory)))
-    for endpoint, data in rest:
-        images.append(_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data)))
+        tiles = [_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data))]
+        if data.get("memory_chart"):
+            tiles.append(_chart_tile(chart_prefix, data["memory_chart"],
+                                     _memory_aria_label(data, endpoint)))
+        lede = (f'          <p class="text-center text-muted small mb-3">'
+                f"{_html(summary)}</p>\n" if summary else "")
+        panels.append(
+            f'        <div class="bench-panel" id="{panel_id}" role="tabpanel"\n'
+            f'          aria-labelledby="{panel_id}-tab">\n'
+            + lede +
+            f'          <div class="row g-4 justify-content-center align-items-center">\n'
+            + "\n".join(tiles) + "\n"
+            f'          </div>\n'
+            f'        </div>'
+        )
 
     trailing = " ".join(homepage_caption_lines()[1:])
+    switcher = ""
+    if len(endpoints) > 1:
+        switcher = (
+            f'      <div class="bench-switch" role="tablist" aria-label="Benchmark route">\n'
+            + "\n".join(tabs) + "\n"
+            f'      </div>\n'
+        )
 
     return (
         f"{{# Generated by volucer-competition scripts/bench-report.py --homepage-partial. #}}\n"
@@ -2310,13 +2357,19 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
         f'      <p class="text-center text-muted mb-4 pb-2 mx-auto" style="max-width: 700px;">\n'
         f"        {_html(intro)}\n"
         f"      </p>\n"
-        f'      <div class="row g-4 justify-content-center">\n'
-        + "\n".join(images) + "\n"
+        + switcher +
+        f'      <div class="bench-panels" data-bench-panels>\n'
+        + "\n".join(panels) + "\n"
         f"      </div>\n"
         f'      <p class="text-center text-muted small mt-4 mb-0">\n'
         f"        {_html(trailing)}\n"
         f"      </p>\n"
     )
+
+
+def _slug(endpoint: str) -> str:
+    """A route as an id fragment: `/api/items` becomes `api-items`."""
+    return endpoint.strip("/").replace("/", "-")
 
 
 def _chart_tile(chart_prefix: str, name: str, alt: str) -> str:
@@ -2344,13 +2397,14 @@ def _svg_aria_label(data: dict) -> str:
     return rate_label(names, values, shapes, endpoint=data.get("endpoint"))
 
 
-def _memory_aria_label(memory: dict) -> str:
-    names = list(memory["values"])
-    values = list(memory["values"].values())
-    shapes = [memory["shapes"][name] for name in names]
+def _memory_aria_label(data: dict, endpoint: str = "") -> str:
+    """The accessible name of one route's memory chart."""
+    names = list(data.get("memory", {}))
+    values = list(data["memory"].values())
+    shapes = [data["memory_shapes"][name] for name in names]
     return memory_label(names, values, shapes,
                         conc=homepage_caption().get("sampled_at", ""),
-                        endpoint=memory.get("shape_endpoint", ""))
+                        endpoint=endpoint or data.get("endpoint", ""))
 
 
 def homepage_peak(rows: list[dict], arm: str, mode: str = "on") -> dict:
@@ -2441,14 +2495,22 @@ def memory_label(names: list[str], values: list[float], shapes: list[dict],
 
 
 def build_homepage(target: str) -> list[str]:
-    """Write the product page's charts into the homepage's asset tree."""
+    """Write the product page's charts into the homepage's asset tree.
+
+    Writes are followed by a prune, so the asset tree holds exactly the charts the
+    current run and layout produce. A retitled or re-paired chart otherwise leaves
+    its predecessor behind — served, indexed, and never regenerated again.
+    """
     directory = Path(target)
     charts = view_homepage(directory)
     if not charts:
         run = manifest_entry("homepage", MATRIX_DIRS["homepage"],
                              ",".join(HOMEPAGE_THROUGHPUT_ENDPOINTS))["run"]
         return [f"no chart written: no result files under results/{run}"]
-    return [f"wrote {directory / chart}" for chart in charts]
+    lines = [f"wrote {directory / chart}" for chart in charts]
+    for stale in prune_homepage_charts(directory, charts):
+        lines.append(f"removed {stale} (not part of this layout)")
+    return lines
 
 
 # --------------------------------------------------------------------------

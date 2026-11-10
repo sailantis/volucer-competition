@@ -1153,16 +1153,29 @@ class EndpointDescriptionTest(unittest.TestCase):
                             f"{endpoint}'s summary starts with a capital, and it is "
                             f"printed mid-sentence")
 
-    def test_the_caption_uses_the_data_and_not_a_constant(self):
+    def test_the_caption_names_every_route_the_page_draws(self):
+        """The routes are listed in the intro; the detail lives with each pair.
+
+        The summary used to be interpolated into the intro sentence, which meant a
+        sentence listing three routes and three descriptions — a paragraph the
+        reader had to hold in their head while looking at charts for one route. The
+        descriptions moved into the panels beside the charts they describe, so the
+        intro names the routes and the panels explain them.
+        """
         tmp = Path(tempfile.mkdtemp(prefix="bench-caption-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         br.view_homepage(tmp)
         text = " ".join(br.homepage_caption_lines())
+        partial = br.homepage_caption_partial()
+
         for endpoint in br.homepage_caption().get("endpoints", {}):
+            self.assertIn(endpoint, text,
+                          f"the intro does not name {endpoint}")
             summary = br.endpoint_summary(endpoint)
             if summary:
-                self.assertIn(summary, text,
-                              f"the caption does not describe {endpoint}")
+                self.assertIn(summary, partial,
+                              f"the panel beside {endpoint}'s charts does not "
+                              f"describe it")
 
 
 class HomepageChartTest(unittest.TestCase):
@@ -1204,17 +1217,28 @@ class HomepageChartTest(unittest.TestCase):
         slug = endpoint.strip("/").replace("/", "-")
         return f"benchmarks-homepage-throughput-{slug}.svg"
 
-    def test_it_draws_one_throughput_chart_per_route_and_one_memory_chart(self):
-        """A chart per route, and one memory chart for all of them.
+    def memory_for(self, endpoint):
+        slug = endpoint.strip("/").replace("/", "-")
+        return f"benchmarks-homepage-memory-{slug}.svg"
 
-        Throughput depends on what the request asks the application to do; the
-        footprint of the worker tree does not. So the second memory chart that
-        a per-route layout would imply is not drawn — it would be the same six
-        numbers twice.
+    def test_it_draws_a_matched_pair_per_route(self):
+        """Throughput and memory per route, one of each — not one memory chart.
+
+        They are a pair because they describe one deployment: what a server served
+        and what it held while serving it, at the same process count. A single memory
+        chart had to pick one route's process count and print it under all of them,
+        which is wrong for any server that peaks at a different size on different
+        routes — RoadRunner peaks at 16 processes on /api/items and 32 elsewhere, so
+        its footprint there is 420 MiB rather than 750.
         """
         self.assertEqual(len(self.throughput_charts()), len(self.endpoints),
                          f"expected a chart per route {self.endpoints}, got {self.charts}")
-        self.assertEqual(len([n for n in self.charts if "memory" in n]), 1, self.charts)
+        memory_charts = [n for n in self.charts if "memory" in n]
+        self.assertEqual(len(memory_charts), len(self.endpoints),
+                         f"expected a memory chart per route, got {self.charts}")
+        for endpoint in self.endpoints:
+            self.assertIn(self.chart_for(endpoint), self.charts)
+            self.assertIn(self.memory_for(endpoint), self.charts)
         for name in self.charts:
             self.assertTrue((self.tmp / name).exists(), f"{name} was not written")
 
@@ -1370,48 +1394,54 @@ class HomepageChartTest(unittest.TestCase):
         """Regenerating from a re-measurement must move the chart with it.
 
         The charts are generated rather than hand-drawn, so the one thing that
-        must not happen is a hard-coded figure surviving a new run.
+        must not happen is a hard-coded figure surviving a new run. Checked for
+        every route, and for the memory chart that belongs to that route.
         """
-        # The memory chart's process count is looked up from the route the page
-        # leads with, so the expectation has to be built the same way: a pooled
-        # peak over every route would pass only while the routes happen to agree.
-        rows = br.matrix_rows_from(br.matrix_all_rows(self.entry["run"]),
-                                   self.endpoints[0])
         mem = [r for r in br.matrix_memory(self.entry["run"])
                if r.get("phase") == "post"]
-        peak = br.homepage_peak(rows, "rr")
-        expected_pss = br.cell_median(
-            mem, {"arm": "rr", "phase": "post", "workers": str(peak["workers"])}, "pss_mb")
-        data = self.svg([n for n in self.charts if "memory" in n][0])
-        self.assertIn(f"{expected_pss:,.1f}", data,
-                      "the memory chart does not print the value from the run")
-
-    def test_the_memory_chart_takes_its_process_count_from_one_route(self):
-        """The memory chart's shape must not be a median across several routes.
-
-        `homepage_peak()` takes a median per cell, so handing it rows from three
-        routes would mix three different amounts of work into one figure and could
-        return a process count that none of the drawn throughput charts shows.
-        The bar would then sit beside charts that contradict its own label.
-        """
-        first = self.endpoints[0]
-        shapes = {}
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
-            shapes[endpoint] = br.homepage_peak(rows, "volucer-attach")["workers"]
+            peak = br.homepage_peak(rows, "rr")
+            expected_pss = br.cell_median(
+                mem, {"arm": "rr", "phase": "post", "workers": str(peak["workers"])},
+                "pss_mb")
+            self.assertIn(f"{expected_pss:,.1f}", self.svg(self.memory_for(endpoint)),
+                          f"the {endpoint} memory chart does not print the value "
+                          "from the run")
 
-        drawn = br.homepage_caption()["memory"]["shapes"]["volucer"]["workers"]
-        self.assertEqual(drawn, shapes[first],
-                         "the memory chart is not drawn at the leading route's peak")
+    def test_each_memory_chart_uses_its_own_route_peak(self):
+        """The memory figure follows the route whose charts it sits beside.
 
-        data = self.svg([n for n in self.charts if "memory" in n][0])
-        self.assertIn(f">{drawn} procs</text>", data)
+        The failure this pins is silent: one memory chart drawn at one route's
+        process count, shown under all three. Nothing in the output says so — the
+        bars and their labels agree with each other, they just belong to a
+        different route. RoadRunner is the case that exposes it, because 16
+        processes on `/api/items` is a different footprint from 32 elsewhere.
+        """
+        routes = {}
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            peak = br.homepage_peak(rows, "rr")
+            data = br.homepage_caption()["endpoints"][endpoint]
+            drawn = data["memory_shapes"]["RoadRunner"]["workers"]
+            self.assertEqual(drawn, peak["workers"],
+                             f"{endpoint}'s memory chart is not drawn at that "
+                             f"route's peak ({drawn} vs {peak['workers']})")
+            routes[endpoint] = drawn
 
-    def test_the_memory_chart_names_the_route_its_shape_follows(self):
-        """With a chart per route, a reader can ask which route memory follows."""
-        memory = br.homepage_caption()["memory"]
-        self.assertEqual(memory["shape_endpoint"], self.endpoints[0])
-        self.assertIn(f"on {self.endpoints[0]}", br._memory_aria_label(memory))
+        # And the pair is only worth drawing separately when the peaks differ.
+        other = [r for r in self.endpoints if r != self.endpoints[0]]
+        if other and routes[self.endpoints[0]] != routes[other[0]]:
+            self.assertNotEqual(self.svg(self.memory_for(self.endpoints[0])),
+                                self.svg(self.memory_for(other[0])),
+                                "two routes at different peaks drew the same chart")
+
+    def test_every_pair_names_its_own_route(self):
+        """A chart per route has to say which route it is, in both charts."""
+        for endpoint in self.endpoints:
+            data = br.homepage_caption()["endpoints"][endpoint]
+            self.assertIn(f"GET {endpoint}", br._svg_aria_label(data))
+            self.assertIn(f"on {endpoint}", br._memory_aria_label(data, endpoint))
 
     def test_the_page_draws_more_than_one_route(self):
         """A single route answers a smaller question than a landing page asks.
@@ -1453,6 +1483,65 @@ class HomepageChartTest(unittest.TestCase):
             self.assertTrue(match.startswith("/"),
                             f"the section's image source is not an absolute URL path: {match}")
             self.assertNotIn("\\", match, f"a filesystem path leaked into a URL: {match}")
+
+    def test_the_section_is_switched_by_markup_that_stands_alone(self):
+        """The switch must not be the only way to see a route.
+
+        Every panel is rendered visible with its own charts and description, and
+        only script ever hides one. So a reader without JS — or one whose bundle
+        failed to load — sees the routes stacked, which is a readable page, rather
+        than one visible pair surrounded by blank boxes.
+        """
+        text = br.homepage_caption_partial()
+        # The markup never sets the hidden state; that is the script's job alone.
+        self.assertNotIn("bench-hidden", text,
+                         "a panel is hidden in the markup, so a reader without JS "
+                         "loses it")
+        self.assertNotIn("hidden", text.replace("aria-hidden", ""),
+                         "a `hidden` attribute is written into the section")
+
+        # One panel per route, and each holds both of that route's charts.
+        panels = re.findall(r'<div class="bench-panel".*?</div>\s*</div>', text, re.S)
+        self.assertEqual(len(panels), len(self.endpoints),
+                         f"expected a panel per route, got {len(panels)}")
+        for endpoint in self.endpoints:
+            slug = endpoint.strip("/").replace("/", "-")
+            self.assertIn(f'id="bench-{slug}"', text)
+            self.assertIn(f'aria-controls="bench-{slug}"', text)
+
+    def test_the_switch_is_a_tablist_with_one_selection(self):
+        """Tab semantics are what makes the switch usable without a mouse."""
+        text = br.homepage_caption_partial()
+        if len(self.endpoints) < 2:
+            self.assertNotIn('role="tablist"', text,
+                             "a single route does not need a switch")
+            return
+
+        self.assertIn('role="tablist"', text)
+        self.assertEqual(text.count('role="tab"'), len(self.endpoints))
+        self.assertEqual(text.count('role="tabpanel"'), len(self.endpoints))
+        # Exactly one tab starts selected, or the strip has no state to restore.
+        self.assertEqual(text.count('aria-selected="true"'), 1)
+
+    def test_stale_charts_are_removed_rather_than_left_behind(self):
+        """A chart the current layout no longer draws must not survive a build.
+
+        Charts are static files, and nothing refers to them by a wildcard: an
+        orphan from an earlier layout is still served, still indexed by the site's
+        search, and still shows numbers nobody regenerated.
+        """
+        stale = self.tmp / "benchmarks-homepage-memory.svg"
+        stale.write_text("<svg/>", encoding="utf-8")
+        unrelated = self.tmp / "some-other-image.svg"
+        unrelated.write_text("<svg/>", encoding="utf-8")
+
+        removed = br.prune_homepage_charts(self.tmp, self.charts)
+        self.assertIn(stale, removed)
+        self.assertFalse(stale.exists(), "the stale chart survived the prune")
+        self.assertTrue(unrelated.exists(), "the prune reached outside its namespace")
+        for name in self.charts:
+            self.assertTrue((self.tmp / name).exists(),
+                            f"the prune removed a chart this run wrote: {name}")
 
     def test_the_charts_follow_the_reader_theme(self):
         """Light and dark come from a style block, the way the illustration does.
