@@ -711,7 +711,7 @@ class RatioChartTest(unittest.TestCase):
 
                 dots = [float(x) for x in re.findall(
                     r'<circle cx="([\d.]+)" cy="[\d.]+" r="[\d.]+" '
-                    r'fill="#[0-9a-f]+" stroke="#ffffff" stroke-width="2"/>',
+                    r'fill="#[0-9a-fA-F]+" stroke="#ffffff" stroke-width="2"/>',
                     data)]
                 self.assertTrue(dots, f"{chart.name} draws no bars")
                 self.assertAlmostEqual(

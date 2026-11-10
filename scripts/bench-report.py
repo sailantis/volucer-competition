@@ -56,14 +56,9 @@ ARMS = {
 }
 
 # One colour per server, so an arm is the same colour in every chart on the page.
-ARM_COLORS = {
-    "P": "#2563eb",
-    "R": "#0d9488",
-    "F": "#94a3b8",
-    "T": "#7c3aed",
-    "U": "#c2410c",
-}
-
+# Defined in `SERVER_COLORS` below, next to `SERVER_ARMS`; this block used to hold a
+# second per-arm colour table keyed by single letters, which nothing read and which
+# kept a stale hue for one volucer shape beside the live one.
 CONCURRENCIES = [1, 4, 8, 16, 32]
 
 
@@ -397,7 +392,7 @@ def measured_process_counts(rows: list[dict]) -> list[int]:
 SERVER_COLORS = {
     "volucer-worker": "#2563eb",
     "volucer-unix": "#38bdf8",
-    "volucer-attach": "#7c3aed",
+    "volucer-attach": "#2F87F9",
     "volucer-fastcgi": "#94a3b8",
     "volucer-prefork": "#c2410c",
     "rr": "#0d9488",
