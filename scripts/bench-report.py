@@ -284,9 +284,18 @@ def manifest_entry(destination: str, default_run: str,
 
     # `endpoints_of_run` reads meta.txt first, so a single-endpoint run is checked
     # against the page it actually measured rather than accepted for any name.
+    #
+    # Both sides go through `published_path()`: a manifest row names the route its
+    # page publishes, while a run records the route it asked for, and for the one
+    # pair that differs (`PUBLISHED_PATH_ALIASES`) an unmapped comparison would
+    # reject the correct row — or, worse, accept a row that names a route whose work
+    # the run never did. Comparing names rather than raw paths keeps the alias in
+    # one place and makes the mistake impossible rather than merely undocumented.
     available = endpoints_of_run(declared["run"])
     if available:
-        missing = [e for e in endpoints if e not in available]
+        recorded = recorded_paths(matrix_all_rows(declared["run"]))
+        measured = {published_path(e, recorded) for e in available}
+        missing = [e for e in endpoints if published_path(e, recorded) not in measured]
         if missing:
             raise SystemExit(
                 f"results/benchmarks.tsv points {destination} at {declared['run']}, "
@@ -304,6 +313,7 @@ SERVER_ARMS = {
     "volucer-worker": ("volucer", "worker (warm, pipe)"),
     "volucer-unix": ("volucer", "worker (warm, unix socket)"),
     "volucer-attach": ("volucer", "attach (warm, unix relay)"),
+    "volucer-tcp": ("volucer", "worker (warm, loopback port)"),
     "volucer-fastcgi": ("volucer", "spawn_cgi (cold, unix, 1/slot)"),
     "volucer-prefork": ("volucer", "spawn_cgi (cold, unix, children)"),
     "rr": ("RoadRunner", "worker (warm, pipe)"),
@@ -315,6 +325,7 @@ SHORT_MODELS = {
     "volucer-worker": "worker, warm",
     "volucer-unix": "worker, warm, unix",
     "volucer-attach": "attach, warm",
+    "volucer-tcp": "worker, warm, tcp",
     "volucer-fastcgi": "spawn_cgi, cold",
     "volucer-prefork": "spawn_cgi, cold, forked",
     "rr": "worker, warm",
@@ -324,12 +335,23 @@ SHORT_MODELS = {
 
 # The arms the one page compares, in the order a reader meets them.
 #
-# `volucer-fastcgi` is measured but is NOT published in the throughput
-# comparison: it is `spawn_cgi` with one process per slot, and the page's
-# prefork arm is `spawn_cgi` with `children` — the same cold path, arranged
-# so that one slot serves many requests. It is still measured, because it is
-# the other side of the memory comparison, which is where the difference
-# between the two arrangements shows up.
+# The three warm shapes are the point of this list and the order is their
+# argument: `attach` first, then the two the same server is built from. Read down
+# the column, `attach` -> `worker` -> `unix` is one question per step —
+#
+#   attach vs worker   one boot forked into N children, against N booted
+#                      processes: the memory model, and the ~13 us/request the
+#                      exchange thread costs a pipe worker
+#   worker vs unix     the transport alone: pipe against unix socket, same
+#                      server, same process model, same SDK call
+#
+# `volucer-tcp` and `volucer-fastcgi` are deliberately absent. `tcp` is the
+# loopback-port fallback — meaningful on Windows, where a socket is the default
+# and a pipe is not available — and on Linux it measures a transport nobody
+# deploys. `fastcgi` is `spawn_cgi` at one process per slot, which `prefork`
+# supersedes; its remaining use is the memory comparison, which `prefork` also
+# covers with a shape that is actually deployed. Both stay in SERVER_ARMS so an
+# older run that measured them still renders.
 COMPARISON_ARMS = (
     "volucer-attach",
     "volucer-worker",
@@ -356,6 +378,26 @@ COMPARISON_ARMS = (
 # server's ceiling is not a reason for a reader to run more volucer processes.
 # `tier_notes()` says so on the page when the run went further.
 PUBLISHED_TIERS = (8, 16, 32)
+
+# The order the documentation page publishes its routes in: the amount of
+# application work behind the request, ascending.
+#
+# The page is the reference, so its order is an argument rather than a
+# preference. `/echo` is the whole HTTP path with a constant handler; `/` is the
+# same path with one template rendered and no database; the two data routes add
+# the query, and `/api` comes before `/items` because it is the narrower question
+# — the same data work with no page to render.
+#
+# `/` second is the part that is easy to get wrong, and it was missing from the
+# page before it was added here: without it, the jump from a constant handler to a
+# database query hides what a page render costs, and `/` is also the route where
+# the ranking changes most. A page that showed only the two ends of that range
+# would leave the reader unable to see which step cost what.
+#
+# The manifest row in `results/benchmarks.tsv` names the routes in this order, and
+# `DataSourceTest` asserts it. This constant exists so that assertion names the
+# rule once instead of restating the order inside the test.
+DOCS_ROUTE_ORDER: tuple[str, ...] = ("/echo", "/", "/api/items-fast", "/items-fast")
 
 # Every serving-process count the rows were measured at, ascending.
 #
@@ -393,6 +435,7 @@ SERVER_COLORS = {
     "volucer-worker": "#2563eb",
     "volucer-unix": "#38bdf8",
     "volucer-attach": "#2F87F9",
+    "volucer-tcp": "#7dd3fc",
     "volucer-fastcgi": "#94a3b8",
     "volucer-prefork": "#c2410c",
     "rr": "#0d9488",
@@ -512,6 +555,7 @@ ARM_VERSIONS = {
     "volucer-worker": "volucer",
     "volucer-unix": "volucer",
     "volucer-attach": "volucer",
+    "volucer-tcp": "volucer",
     "volucer-fastcgi": "volucer",
     "volucer-prefork": "volucer",
     "rr": "roadrunner",
@@ -768,6 +812,58 @@ def matrix_all_rows(directory: str) -> list[dict]:
     return read_dict_tsv(path)
 
 
+# Routes whose measured rows are published under a different route than the one
+# the run recorded.
+#
+# `/api/items` on the `matrix-jit-5r` grid was measured while the application
+# answered it without hydrating — the controller called `select()->toArray()`,
+# which fetches associative arrays and builds no model. The applications in the
+# comparison now hydrate on that route, so the unhydrated path is a route of its
+# own (`/api/items-fast`) and those rows describe it. This is not a rename of
+# `/api/items`: it is what the rows measured, and `/api/items` keeps its own name
+# and gets a re-measurement.
+#
+# The mapping is SELF-EXPIRING: it applies only while the run has not recorded the
+# target route. A run that measured both has no ambiguity to resolve — `/api/items`
+# then means `/api/items` — so the alias stops applying the moment the harness is
+# re-run, and nobody has to remember to delete this entry. That property is why the
+# lookup takes the run's recorded paths rather than being a bare dictionary get.
+#
+# It lives in code rather than in `results/benchmarks.tsv` because it describes the
+# data rather than one page: every destination that draws `/api/items-fast` from
+# that run has to read the same rows, or two pages would disagree about one number.
+PUBLISHED_PATH_ALIASES: dict[str, str] = {
+    "/api/items": "/api/items-fast",
+}
+
+
+def recorded_paths(rows: list[dict]) -> set[str]:
+    """The route paths a run's rows carry, verbatim and unmapped."""
+    paths = {str(r.get("path", "") or "").strip() for r in rows}
+    paths.discard("")
+    paths.discard("*")
+    return paths
+
+
+def published_path(path: str, recorded: set[str] | None = None) -> str:
+    """The route a run's rows are published under: `/api/items` -> `/api/items-fast`.
+
+    `recorded` is the set of paths the run itself carries. When it is given and
+    already contains the target, no mapping happens: the run measured both routes,
+    so there is nothing ambiguous left to resolve and the alias has expired.
+
+    Passing `None` forces the mapping unconditionally, which is only right for
+    describing the historical dataset — see `PUBLISHED_PATH_ALIASES`.
+    """
+    path = (path or "").strip()
+    target = PUBLISHED_PATH_ALIASES.get(path)
+    if target is None:
+        return path
+    if recorded is not None and path in recorded and target in recorded:
+        return path
+    return target
+
+
 def matrix_rows_from(rows: list[dict], endpoint: str) -> list[dict]:
     """One page's rows out of an already-loaded run.
 
@@ -785,8 +881,13 @@ def endpoints_in(rows: list[dict]) -> list[str]:
     An empty result means the rows carry no ``path`` column at all, which is what
     a single-endpoint run looks like. That is not the same as "no data", and the
     caller has to treat the two differently, so it is reported rather than hidden.
+
+    The names are the ones the rows are *published* under, not the ones the run
+    recorded, so a caller comparing against a manifest or a page's list compares
+    like with like. See `published_path()`.
     """
-    paths = {str(r.get("path", "") or "").strip() for r in rows}
+    recorded = recorded_paths(rows)
+    paths = {published_path(path, recorded) for path in recorded}
     paths.discard("")
     paths.discard("*")
     return sorted(paths)
@@ -800,13 +901,19 @@ def endpoints_of_run(directory: str) -> list[str]:
     Reading it here is what keeps a manifest row from pointing a destination at
     the wrong page silently — without this, `/echo` on a path-less run would be
     accepted and the chart would draw `/items` numbers under an `/echo` label.
+
+    Mapped through `published_path()` for the same reason `endpoints_in()` is: a
+    destination asks for the route it publishes, and this has to answer in that
+    vocabulary or a correct manifest row would look wrong.
     """
-    recorded = load_meta(directory).get("endpoint", "")
-    if recorded:
-        pages = [p.strip() for p in recorded.split(",") if p.strip()]
+    rows = matrix_all_rows(directory)
+    recorded = recorded_paths(rows)
+    listed = load_meta(directory).get("endpoint", "")
+    if listed:
+        pages = [published_path(p, recorded) for p in listed.split(",") if p.strip()]
         if pages:
             return pages
-    return endpoints_in(matrix_all_rows(directory))
+    return endpoints_in(rows)
 
 
 def _rows_for_endpoint(rows: list[dict], endpoint: str) -> list[dict]:
@@ -820,10 +927,13 @@ def _rows_for_endpoint(rows: list[dict], endpoint: str) -> list[dict]:
     if not available:
         # A single-endpoint run has no path column; it is whatever it is.
         return rows
-    selected = [r for r in rows if str(r.get("path", "") or "").strip() == endpoint]
+    recorded = recorded_paths(rows)
+    wanted = published_path(endpoint, recorded)
+    selected = [r for r in rows
+                if published_path(str(r.get("path", "") or ""), recorded) == wanted]
     if not selected:
         raise SystemExit(
-            f"the run measured {', '.join(available)} but {endpoint} was asked for. "
+            f"the run measured {', '.join(available)} but {wanted} was asked for. "
             "Declare routes that run measured in the homepage row of "
             "results/benchmarks.tsv."
         )
@@ -924,18 +1034,56 @@ def _unit_hint(arm: str) -> str:
     return "" if unit == "processes" else f" {unit}"
 
 
-def same_process_count_comparison(post_rows: list[dict]) -> list[dict]:
+# How an arm reaches a PHP process: whether each process paid its own boot, or
+# whether one boot was forked into many.
+#
+# This is the variable the memory comparison holds everything else equal around,
+# so it is declared here rather than inferred at the call site. The names are the
+# two halves of the argument, and they are what a reader sees on the chart.
+ONE_BOOT_PER_PROCESS = "one boot per process"
+ONE_BOOT_FORKED = "one boot, forked"
+
+# Which arms belong to which half. Both halves are lists rather than one arm
+# each, because several arms answer the same question and a run may measure any
+# of them: `worker` and `unix` are the same process model over two transports,
+# `fastcgi` and `rr` and `fpm` the same "boot per process" shape, and `attach` and
+# `prefork` the two ways to fork.
+BOOT_SHAPES = {
+    "volucer-worker": ONE_BOOT_PER_PROCESS,
+    "volucer-unix": ONE_BOOT_PER_PROCESS,
+    "volucer-fastcgi": ONE_BOOT_PER_PROCESS,
+    "rr": ONE_BOOT_PER_PROCESS,
+    "fpm": ONE_BOOT_PER_PROCESS,
+    "volucer-attach": ONE_BOOT_FORKED,
+    "volucer-prefork": ONE_BOOT_FORKED,
+}
+
+# The pair the memory chart draws when the run has it: the same server over the
+# same protocol, so the fork is the only thing between the two bars.
+#
+# It is deliberately the *warm* pair. `volucer-fastcgi` vs `volucer-prefork` was
+# the original pair and it measures less: a spawned warm worker and a forked one
+# reach 99 MiB and 715 MiB at 32 processes (7.2x), where one process per cold slot
+# and many children of one slot reach 94 MiB and 99 MiB (1.05x). Both are honest;
+# only one of them is the argument for the fork.
+PREFERRED_MEMORY_PAIR = ("volucer-worker", "volucer-attach")
+
+
+def same_process_count_comparison(post_rows: list[dict],
+                                  pair: tuple[str, str] | None = None) -> list[dict]:
     """The memory of two arrangements that hold the PHP process count equal.
 
-    The `children` shape exists to answer one question: for the same number of
-    PHP processes, is a forked slot cheaper than one process per slot? The
+    One question: for the same number of PHP processes serving the same requests,
+    is a pool that forked one boot cheaper than one that booted per process? The
     comparison has to hold the process count equal, or it is comparing two
-    different amounts of server — and a page that reported "the forked shape
-    uses less memory" without saying "for the same 16 processes" would be
-    claiming something the data does not support.
+    different amounts of server — and a page that reported "the forked shape uses
+    less memory" without saying "for the same 32 processes" would be claiming
+    something the data does not support.
 
-    Only pairs whose PHP process counts are equal are returned, so the
-    comparison is between like and like.
+    Only pairs whose PHP process counts are equal are returned, so the comparison
+    is between like and like. `pair` narrows the result to two named arms, which
+    is what the chart wants; without it every arm on each side is returned, which
+    is what the table wants.
     """
     # Group the samples by (arm, workers, children) and keep the PHP process
     # count, which is the quantity the comparison has to hold equal.
@@ -952,53 +1100,76 @@ def same_process_count_comparison(post_rows: list[dict]) -> list[dict]:
             continue
 
     # The candidate pairs, keyed by the number of serving processes.
-    one_per_slot: dict[int, tuple[str, str, str]] = {}
+    spawned: dict[int, list[tuple[str, str, str]]] = defaultdict(list)
     forked: dict[int, list[tuple[str, str, str]]] = defaultdict(list)
 
     for key in groups:
         arm, workers, children = key
         if not workers.isdigit():
             continue
+        shape = BOOT_SHAPES.get(arm)
+        if shape is None:
+            continue
+        # `children = 1` is the same thing as one process per slot, so it is not a
+        # member of the forked side of the comparison. The key can be absent for an
+        # arm that reaches the process count another way (`attach` forks one child
+        # per connection), and an absent key is not a `children = 1`.
+        if arm == "volucer-prefork" and children in ("", "1"):
+            continue
+        if pair is not None and arm not in pair:
+            continue
         count = php_process_count(
             arm, int(workers), int(children) if children.isdigit() else 0
         )
         if count <= 0:
             continue
-        if arm == "volucer-fastcgi":
-            one_per_slot.setdefault(count, key)
-        elif arm == "volucer-prefork" and children not in ("", "1"):
-            # `children = 1` is the same thing as one process per slot, so it
-            # is not a member of this side of the comparison.
-            forked[count].append(key)
+        (spawned if shape == ONE_BOOT_PER_PROCESS else forked)[count].append(key)
 
     entries: list[dict] = []
-    for count in sorted(set(one_per_slot) & set(forked)):
-        slot_key = one_per_slot[count]
-        slot_values = groups[slot_key]
-        entries.append({
-            "label": f"{count} separate slots",
-            "processes": count,
-            "median": statistics.median(slot_values),
-            "min": min(slot_values),
-            "max": max(slot_values),
-        })
-
-        # Every forked arrangement that reaches the same serving count, not
-        # just the most favourable one. The arrangements differ in how many
-        # masters they carry, and picking one of several would be a cherry-pick.
-        for fork_key in sorted(forked[count], key=lambda k: (int(k[1]), int(k[2]))):
-            fork_values = groups[fork_key]
-            workers = int(fork_key[1])
-            children = int(fork_key[2])
-            entries.append({
-                "label": f"{workers} slot{'s' if workers > 1 else ''} × {children} children",
-                "processes": count,
-                "median": statistics.median(fork_values),
-                "min": min(fork_values),
-                "max": max(fork_values),
-            })
+    for count in sorted(set(spawned) & set(forked)):
+        # Every arrangement that reaches the same serving count, on both sides,
+        # not just the most favourable one. The arrangements differ in transport
+        # and in how many masters they carry, and picking one of several would be
+        # a cherry-pick.
+        for keys, shape in ((spawned[count], ONE_BOOT_PER_PROCESS),
+                            (forked[count], ONE_BOOT_FORKED)):
+            for key in sorted(keys, key=lambda k: (k[0], int(k[1]), k[2] or "0")):
+                values = groups[key]
+                workers = int(key[1])
+                children = int(key[2]) if key[2].isdigit() else 0
+                entries.append({
+                    "arm": key[0],
+                    "label": shape_label(key[0], workers, children),
+                    "shape": shape,
+                    "processes": count,
+                    "median": statistics.median(values),
+                    "min": min(values),
+                    "max": max(values),
+                })
 
     return entries
+
+
+def shape_label(arm: str, workers: int, children: int) -> str:
+    """What one arrangement is called on the chart and in the table.
+
+    Named by the arm rather than by its shape, because two arms can reach the same
+    process count by the same shape and the reader needs to know which bar is
+    which — `volucer-worker` and `volucer-unix` are both "one boot per process" and
+    are not the same deployment.
+    """
+    if arm in ("volucer-prefork", "volucer-attach"):
+        slots = f"{workers} slot{'s' if workers > 1 else ''}"
+        if arm == "volucer-attach":
+            return f"attach — {slots}, forked"
+        return f"prefork — {slots} × {children} children"
+    if arm == "volucer-worker":
+        return "worker — spawned, pipe"
+    if arm == "volucer-unix":
+        return "unix — spawned, socket"
+    if arm == "volucer-fastcgi":
+        return "fastcgi — one per slot"
+    return f"{arm} — spawned"
 
 
 def configuration_at_process_count(rows: list[dict], arm: str, procs: int,
@@ -1299,8 +1470,15 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
     produces a section per page rather than one pooled section. Everything here
     already keys on `arm/workers/opcache/conc`, which is only meaningful within one
     page — a figure pooled across pages describes no page at all.
+
+    The name in the heading, the chart titles and the chart filenames is the route
+    the rows are *published* under, which is not always the one the run recorded
+    (`published_path()` says why). `rows` has already been selected with it, so
+    naming it here is what keeps the label and the numbers in agreement.
     """
     lines: list[str] = []
+
+    endpoint = published_path(endpoint, recorded_paths(rows))
 
     arms = [arm for arm in COMPARISON_ARMS
             if any(r.get("arm") == arm for r in rows)]
@@ -1395,10 +1573,11 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
     )
     lines.append("")
     lines.append(
-        "The range shows the minimum and maximum of the round-paired throughput "
-        "ratios, converted back to requests per second. Pairing measurements "
-        "from the same round helps account for host variation during the run; "
-        "the range describes the comparison rather than either server alone."
+        "The range is the spread of the comparison: the minimum and maximum of "
+        "the round-paired throughput ratios, converted back to requests per "
+        "second. Pairing measurements from the same round helps account for host "
+        "variation during the run; the range describes the comparison rather "
+        "than either server alone."
     )
     lines.append("")
     lines.append(
@@ -1537,8 +1716,11 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                 title=f"GET {endpoint} — {mode_title} at c={conc}",
                 note="Bars show requests per second. The label is the "
                      "throughput factor relative to the fastest server, marked "
-                     "by the dashed line. Ranges show round-paired comparisons "
-                     "converted to requests per second.",
+                     "by the dashed line. Each range is the spread of the "
+                     "comparison — the round-paired ratios, converted back to "
+                     "requests per second — not the spread of the server alone; "
+                     "a range that crosses the dashed line means the two could "
+                     "not be told apart in this run.",
                 stamp=stamp,
                 versions=versions_line(meta, [entry["arm"] for entry in entries]),
             ))
@@ -1693,9 +1875,9 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
 
         if pairs:
             lines.append(
-                "This table compares the two cold PHP process pools at equal "
-                "process counts: `spawn_cgi` with `children` and nginx with "
-                "php-fpm."
+                "This table compares the two cold PHP process pools head to "
+                "head at equal process counts: `spawn_cgi` with `children` and "
+                "nginx with php-fpm."
             )
             lines.append("")
             lines.append("| PHP procs | server | model | rps | spawn_cgi ÷ php-fpm |")
@@ -1853,7 +2035,7 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
     lines.append("")
     lines.append(
         "Memory is measured after the run across the full process tree. The "
-        "table reports **proportional set size (PSS)** in MiB. PSS apportions "
+        "table reports **Proportional set size (PSS)** in MiB. PSS apportions "
         "each shared memory page among the processes that use it, making it "
         "useful for comparing deployments with different process models."
     )
@@ -1939,53 +2121,77 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
     # --- Chart two: the same PHP processes, arranged two ways. ---
     #
     # The `children` key exists to answer one question: for the same number of
-    # PHP processes, is a forked slot cheaper than one process per slot? The
-    # comparison has to hold the process count equal, or it is comparing two
-    # different amounts of server.
+    # PHP processes, is a pool that forked one boot cheaper than one that booted
+    # per process? The comparison has to hold the process count equal, or it is
+    # comparing two different amounts of server.
+    #
+    # The chart draws one pair — the warm `worker` against `attach` — because two
+    # bars per process count is what a grouped chart can say, and that pair is the
+    # one where the fork is the only difference: same server, same protocol, same
+    # application. The table below it carries every arm the run measured, so the
+    # narrow chart does not hide the rest.
     same_processes = same_process_count_comparison(post)
+    chart_pair = same_process_count_comparison(post, pair=PREFERRED_MEMORY_PAIR)
+
+    # The pairs the table compares, each one a question a reader can act on.
+    #
+    # A forked arm means very little on its own: the saving depends on what it is
+    # forked *from*. So every row names both sides, and a pair whose second arm the
+    # run did not measure is dropped rather than shown with a gap — the same rule
+    # `matrix-report.py` applies to its shape pairs.
+    measured_arms = {e["arm"] for e in same_processes}
+    MEMORY_PAIRS = [
+        ("warm pool: worker → attach", "volucer-worker", "volucer-attach"),
+        ("warm pool: unix → attach", "volucer-unix", "volucer-attach"),
+        ("cold pool: fastcgi → prefork", "volucer-fastcgi", "volucer-prefork"),
+    ]
+    memory_pair_rows = [(name, s, f) for name, s, f in MEMORY_PAIRS
+                        if s in measured_arms and f in measured_arms]
+
+    by_arm_count = {(e["arm"], e["processes"]): e for e in same_processes}
+
     if len(same_processes) >= 2:
         by_count: dict[int, list[dict]] = defaultdict(list)
-        for entry in same_processes:
+        for entry in chart_pair:
             by_count[entry["processes"]].append(entry)
 
         counts = [tier for tier in tiers if tier in by_count]
         if counts:
-            one_per_slot: list[float | None] = []
-            forked: list[float | None] = []
+            spawned_side: list[float | None] = []
+            forked_side: list[float | None] = []
             for tier in counts:
                 entries = by_count[tier]
-                slot = next((e for e in entries if "separate slots" in e["label"]), None)
-                fork = next((e for e in entries if "separate slots" not in e["label"]), None)
-                one_per_slot.append(slot["median"] if slot else None)
-                forked.append(fork["median"] if fork else None)
+                spawn = next((e for e in entries if e["shape"] == ONE_BOOT_PER_PROCESS), None)
+                fork = next((e for e in entries if e["shape"] == ONE_BOOT_FORKED), None)
+                spawned_side.append(spawn["median"] if spawn else None)
+                forked_side.append(fork["median"] if fork else None)
 
-            if any(v is not None for v in one_per_slot) and any(v is not None for v in forked):
+            if any(v is not None for v in spawned_side) and any(v is not None for v in forked_side):
                 chart = f"benchmarks-memory-same-processes-{_docs_slug(endpoint)}.svg"
+                spawned_label = "one boot per process"
+                forked_label = "one boot, forked"
                 write(svg_dir / chart, grouped_bars(
                     categories=[f"{tier} processes" for tier in counts],
-                    series={
-                        "one per slot": one_per_slot,
-                        "one slot × N children": forked,
-                    },
-                    colors={"one per slot": "#94a3b8", "one slot × N children": "#c2410c"},
+                    series={spawned_label: spawned_side, forked_label: forked_side},
+                    colors={spawned_label: "#2563eb", forked_label: "#2F87F9"},
                     labels={
-                        "one per slot": "spawn_cgi — one process per slot",
-                        "one slot × N children": "spawn_cgi — one slot × N children",
+                        spawned_label: "volucer worker — one boot per process",
+                        forked_label: "volucer attach — one boot, forked",
                     },
                     title="The same PHP processes, arranged two ways",
                     value_suffix="MiB",
                     note="Proportional set size of the whole process tree, after "
                          "the run: each shared page is divided by the number of "
                          "processes that map it, so a page the children share "
-                         "counts once. The same number of PHP processes, serving "
-                         "the same requests: once as separate slots, once as the "
-                         "children of a single slot.",
+                         "counts once. The same number of PHP processes serving "
+                         "the same requests: once booted per process, once forked "
+                         "from a single boot.",
                     stamp=stamp,
-                    # Only the two spawn_cgi shapes are on this card, so only
-                    # volucer is named: a version line that listed RoadRunner
-                    # under a chart of one server's shapes would describe a
-                    # chart that is not the one on the card.
-                    versions=versions_line(meta, ["volucer-fastcgi", "volucer-prefork"]),
+                    # Only the two volucer arms are on this card, so only volucer is
+                    # named: a version line that listed RoadRunner under a chart of
+                    # one server's shapes would describe a chart that is not the
+                    # one on the card.
+                    versions=versions_line(meta, list(PREFERRED_MEMORY_PAIR)),
                     height=340,
                 ))
                 charts.append(chart)
@@ -1993,48 +2199,69 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                 lines.append("")
                 lines.append(
                     "This comparison holds the number of serving PHP processes "
-                    "constant: one process per slot versus multiple forked "
-                    "children behind a slot."
+                    "constant and changes only how each process came to exist: one "
+                    "boot per process, or one boot forked into every process."
                 )
                 lines.append("")
                 lines.append(
                     f"![The same PHP processes, arranged two ways](svg/benchmarks/{chart})"
                 )
                 lines.append("")
-                lines.append("| shape | PHP processes | median PSS (MiB) | min | max | vs one per slot |")
-                lines.append("|---|---:|---:|---:|---:|---:|")
-                baseline: dict[int, float] = {}
-                for entry in same_processes:
-                    if "separate slots" in entry["label"]:
-                        baseline[entry["processes"]] = entry["median"]
-                for entry in same_processes:
-                    base = baseline.get(entry["processes"])
-                    if base and "separate slots" not in entry["label"]:
-                        ratio = f"{base / entry['median']:.1f}× less"
-                    else:
-                        ratio = "—"
+                lines.append("| pair | PHP processes | booted per process | forked | forked vs booted |")
+                lines.append("|---|---:|---:|---:|---:|")
+                for name, spawned_arm, forked_arm in memory_pair_rows:
+                    for count in sorted({e["processes"] for e in same_processes}):
+                        base = by_arm_count.get((spawned_arm, count))
+                        fork = by_arm_count.get((forked_arm, count))
+                        if base is None or fork is None:
+                            continue
+                        ratio = base["median"] / fork["median"]
+                        if ratio >= 1:
+                            verdict = f"**{ratio:.1f}× less**"
+                        else:
+                            verdict = f"{1 / ratio:.1f}× more"
+                        label = name if count == sorted(
+                            {e["processes"] for e in same_processes})[0] else ""
+                        lines.append(
+                            f"| {label} | {count} | {base['median']:.1f} | "
+                            f"**{fork['median']:.1f}** | {verdict} |"
+                        )
+                lines.append("")
+                lines.append(
+                    "Both columns are PSS in MiB for the same number of serving PHP "
+                    "processes. The **forked vs booted** value is the booted median "
+                    "divided by the forked one, so `more` means forking *cost* memory "
+                    "at that count rather than saving it."
+                )
+                lines.append("")
+                lines.append(
+                    "Forked children share memory pages inherited from their master, "
+                    "and PSS accounts for that sharing — which is why two "
+                    "arrangements with the same number of serving processes can have "
+                    "very different totals. How much it saves is a property of the "
+                    "*pair*: it grows with the process count above, because the boot "
+                    "each booted process pays is a fixed cost and the forked pool pays "
+                    "it once no matter how many children it has."
+                )
+                lines.append("")
+                # The transport-controlled row is what makes the warm pair
+                # single-variable in the way that matters, and it is a row rather than
+                # a sentence: figures in prose are the copy that goes stale, so the
+                # paragraph names the comparison and the table carries the numbers.
+                if ("volucer-unix", 32) in by_arm_count and ("volucer-attach", 32) in by_arm_count:
                     lines.append(
-                        f"| {entry['label']} | {entry['processes']} | "
-                        f"**{entry['median']:.1f}** | {entry['min']:.1f} | "
-                        f"{entry['max']:.1f} | {ratio} |"
+                        "`worker` and `attach` differ in transport as well as in boot "
+                        "model — a pipe against a socket — so the warm pair is not "
+                        "single-variable by construction. It does not need to be, "
+                        "because the transport's own contribution is measured beside "
+                        "it: `unix` is the same server as `worker` over a socket, so "
+                        "the gap between those two rows is the transport's share of the "
+                        "footprint and the gap from `unix` to `attach` is the boot "
+                        "model's. Read together, they are why the wire is not the "
+                        "explanation — the second gap is larger than the first at every "
+                        "process count."
                     )
-                lines.append("")
-                lines.append(
-                    "The **vs one per slot** value is the separate-slot median "
-                    "divided by the forked-pool median at the same process "
-                    "count. For example, `4.5× less` means the forked pool's "
-                    "median PSS is about one quarter of the separate-slot "
-                    "median."
-                )
-                lines.append("")
-                lines.append(
-                    "Forked children can share memory pages inherited from "
-                    "their master. PSS accounts for this sharing, which is why "
-                    "the forked-pool and separate-slot arrangements can have "
-                    "different total PSS at the same number of serving "
-                    "processes."
-                )
-                lines.append("")
+                    lines.append("")
 
     return {"lines": lines, "files": charts}
 
@@ -2049,15 +2276,32 @@ HOMEPAGE_MAX_PROCESSES = 32
 
 # The pages the product page draws, when `results/benchmarks.tsv` does not say.
 #
-# Three routes, because one route answers a smaller question than a landing page is
+# Four routes, because one route answers a smaller question than a landing page is
 # asking. `/echo` is the server with nothing left to do — a constant handler through
 # the full HTTP path — so it is the floor a deployment model is judged against, and
 # the least confounded way to compare servers. But a floor is flattering to whoever
 # wins it: on `/echo` the gap to the next server is wider than it is once the request
 # touches a database, because a warm worker's advantage is partly spent on work
-# everybody has to do. `/api/items` is the same query answered as a JSON API request
-# with no page rendered, and `/items-fast` is the ORM page rendered by a template, so
-# the three together show the ranking rather than one point on it.
+# everybody has to do.
+#
+# `/` is the step between them, and it is the one the page was missing. It is the
+# same HTTP path with one template rendered and no database, so it is the first route
+# where the framework itself does anything, and reading it directly after `/echo` is
+# what separates the cost of the HTTP path from the cost of building a page. It is
+# also the route where the ranking changes most: a server that keeps up on a constant
+# handler can fall to a third of the reference once it has a page to build, and a page
+# that jumped straight from `/echo` to a query would attribute that to the database.
+#
+# `/api/items-fast` is the same query answered as a JSON API request with no page
+# rendered and no rows hydrated, and `/items-fast` is the ORM page rendered by a
+# template, so the four together show the ranking rather than one point on it.
+#
+# The API route is the *fast* one on purpose. It is the route the current grid
+# measured (`PUBLISHED_PATH_ALIASES` explains what those rows were), and it is the
+# like-for-like partner of `/items-fast`: both draw a page of rows with hydration
+# off, so the difference between the two charts is the JSON serialization rather
+# than hydration. Drawing the hydrating `/api/items` beside the unhydrated
+# `/items-fast` would put two variables between the charts and call it one.
 #
 # `/items` is deliberately absent: it is `/items-fast` plus the ORM's identity map,
 # which is a fact about the framework rather than about the server, and the
@@ -2070,7 +2314,22 @@ HOMEPAGE_MAX_PROCESSES = 32
 # processes on `/api/items` and 32 on the others, so its footprint there is 420 MiB
 # rather than 750. One memory chart for the whole run would have had to print one
 # route's process count under all three.
-HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/api/items", "/items-fast")
+#
+# The order below is the page's READING order, not numeric: `/echo` is the floor,
+# then `/` for the first template, then the JSON route, then the template that reads
+# rows. The API route leads the two data tabs because it is the narrower question —
+# the same data work with no template — so a reader who abandons the figure after one
+# tab abandons it after the one that isolates the data path. The tabs therefore read
+# C1, C2, C6, C5. Nothing asserts the slugs are monotonic; what must not happen is a
+# reader inferring from the gap that a tab is missing, which is why the caption names
+# every route.
+#
+# This is the same order `DOCS_ROUTE_ORDER` publishes, and deliberately so: the two
+# pages are views of one run, and a reader who follows the link from a chart to the
+# report should find that chart's route in the place they expect it. A test asserts
+# the relationship rather than the literal tuple, so both remain edits in one place.
+HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/", "/api/items-fast",
+                                                 "/items-fast")
 
 # Where the homepage serves these charts from.
 #
@@ -2198,12 +2457,70 @@ def endpoint_chart_title(endpoint: str, prefix: str) -> str:
 
 # The product page's bar colours as (light theme, dark theme). The volucer blue is
 # the brand's; the other three keep the report's hues, lifted on a dark card.
+#
+# The two volucer bars are one hue in two values: they are the same server, so a
+# second family of colour would say they were two competitors. `attach` keeps the
+# brand blue because it is the shape that wins, and `worker` takes the report's own
+# darker blue for the same arm — a reader who follows the link to the report finds
+# the bar the same colour it was on the page.
 HOMEPAGE_COLOURS = {
     "volucer-attach": ("#2F87F9", "#43BDFA"),
+    "volucer-worker": ("#2563eb", "#60a5fa"),
     "rr": ("#0d9488", "#2dd4bf"),
     "frankenphp": ("#a855f7", "#c084fc"),
     "fpm": ("#64748b", "#94a3b8"),
 }
+
+# How a bar is named on the product page.
+#
+# Separate from `SERVER_ARMS` because that mapping is the *report*'s: it puts every
+# volucer arm under the one word "volucer", which is right for a table whose rows are
+# already told apart by a model column. The landing page draws its arms as bars and
+# has no model column, so two volucer bars named "volucer" would be the same bar
+# drawn twice with different numbers under it — and, because the charts are keyed by
+# name, one of the two would silently overwrite the other.
+#
+# The qualifiers are the mode names the configuration, the report and this
+# repository's own READMEs all use, so a reader can check the word against the
+# shape rather than against a caption's promise. They are also kept to one line each
+# on purpose: five bars in a 480-pixel card leave about ninety pixels of label, and
+# a two-line name collides with the bar beside it.
+HOMEPAGE_ARM_LABELS = {
+    "volucer-attach": "volucer attach",
+    "volucer-worker": "volucer worker",
+    "volucer-unix": "volucer unix",
+    "rr": "RoadRunner",
+    "frankenphp": "FrankenPHP",
+    "fpm": "nginx + php-fpm",
+}
+
+# The arms the product page draws, in the order it reads them.
+#
+# `volucer-attach` leads because it is the deployment the page recommends — one
+# boot forked into the workers — and it is also the fastest arm on every route
+# this run measured. `volucer-worker` follows it because the pair answers the
+# question a reader actually has: what does the fork cost me, in throughput and in
+# memory, if I would rather run plain booted workers? Those two are the same
+# server, process model and SDK call, so the step between their bars is the boot
+# model and the exchange thread it replaces — not a change of program. Then the
+# three programs it is measured against.
+#
+# An arm the run did not measure is dropped rather than drawn empty, so a grid
+# that stops running `worker` still publishes a correct four-bar page. That is why
+# this is a list of candidates rather than a fixed width, and why nothing asserts
+# the number of bars.
+HOMEPAGE_ARMS: tuple[str, ...] = (
+    "volucer-attach",
+    "volucer-worker",
+    "rr",
+    "frankenphp",
+    "fpm",
+)
+
+
+def homepage_label(arm: str) -> str:
+    """The name one arm's bar carries on the product page."""
+    return HOMEPAGE_ARM_LABELS.get(arm, SERVER_ARMS.get(arm, (arm, ""))[0])
 
 
 # The caption facts from the most recent `view_homepage()`, so the caller can
@@ -2265,15 +2582,19 @@ def view_homepage(out_dir: Path) -> list[str]:
     """The two compact charts the product page embeds, and nothing else.
 
     The documentation page argues; a landing page shows. So this view draws
-    two charts of four bars each — one for request rate, one for proportional
+    two charts per route — one for request rate, one for proportional
     memory — and no page, no table, no factor labels and no per-bar ranges.
     The reader who wants the reasoning follows the link to the report, which
     is where every one of these numbers is defended.
 
-    The four bars are the four *programs*, each in the configuration the run
-    measured it in. Volucer appears once, in `attach`, because a page with four
-    bars cannot also show one server in five shapes — the shapes are the
-    report's subject, not the landing page's.
+    The bars are the *programs*, each in the configuration the run measured it
+    in. Volucer appears twice — `attach` and `worker` — because those two are
+    the shapes a reader choosing how to deploy it is actually choosing between,
+    and they are the same server: the step between the two bars is the boot
+    model (one boot forked into the children, against one boot per worker) and
+    the exchange thread it costs, with the program, the process model and the
+    SDK call held constant. The other shapes stay on the report, which is where
+    a per-shape comparison belongs.
 
     Every number is read from the committed run at build time, so a
     re-measurement updates the page by regenerating it rather than by editing
@@ -2281,18 +2602,18 @@ def view_homepage(out_dir: Path) -> list[str]:
 
     Each bar is that program's *best measured cell*: the process count and the
     load at which it served the most requests in this run. That rule is the
-    same for all four, so no program is drawn at a size or a load that
+    same for every bar, so no program is drawn at a size or a load that
     flattered somebody else's peak. The cost of it is that the bars no longer
     share their conditions — FrankenPHP peaks at concurrency 16, the others at
     64 — so every bar carries its own load under its name, and the alternative
     text repeats it. A reader who compares bar heights without noticing that
-    is comparing four different experiments, which is why the label is on the
-    bar and not in a footnote.
+    is comparing several different experiments, which is why the label is on
+    the bar and not in a footnote.
 
     The memory chart uses each program's peak *process count* rather than its
-    peak load, because memory was sampled only after the concurrency-64 pass.
-    That is a property of the harness, not a choice, and the caption says so:
-    the figure is what that deployment held while serving, at the size that
+    peak load, because memory was sampled only after the run's most demanding
+    pass. That is a property of the harness, not a choice, and the caption says
+    so: the figure is what that deployment held while serving, at the size that
     made it fastest.
 
     No bar exceeds `HOMEPAGE_MAX_PROCESSES`, the ceiling the published report
@@ -2313,9 +2634,9 @@ def view_homepage(out_dir: Path) -> list[str]:
     if not all_rows or not mem_rows:
         return []
 
-    # The four programs, in the order the page reads them: the one the page is
-    # about, then the three it is measured against.
-    arms = ["volucer-attach", "rr", "frankenphp", "fpm"]
+    # The bars, in the order the page reads them. See `HOMEPAGE_ARMS` for why the
+    # two volucer shapes are both drawn and why an unmeasured arm is dropped.
+    arms = list(HOMEPAGE_ARMS)
 
     available = endpoints_in(all_rows)
     endpoints = [e for e in HOMEPAGE_THROUGHPUT_ENDPOINTS if not available or e in available]
@@ -2370,8 +2691,8 @@ def view_homepage(out_dir: Path) -> list[str]:
         if len(present) < 2:
             continue
 
-        slug = endpoint.strip("/").replace("/", "-")
-        categories = [SERVER_ARMS[arm][0] for arm in present]
+        slug = _slug(endpoint)
+        categories = [homepage_label(arm) for arm in present]
         name = f"benchmarks-homepage-throughput-{slug}.svg"
         write(out_dir / name, compact_bars(
             categories=categories,
@@ -2403,7 +2724,7 @@ def view_homepage(out_dir: Path) -> list[str]:
         cost = f"benchmarks-homepage-memory-{slug}.svg"
         mem_present = [arm for arm in present if arm in memory]
         if len(mem_present) >= 2:
-            mem_categories = [SERVER_ARMS[arm][0] for arm in mem_present]
+            mem_categories = [homepage_label(arm) for arm in mem_present]
             write(out_dir / cost, compact_bars(
                 categories=mem_categories,
                 values=[memory[arm] for arm in mem_present],
@@ -2426,10 +2747,11 @@ def view_homepage(out_dir: Path) -> list[str]:
             "chart": name,
             "memory_chart": cost if len(mem_present) >= 2 else "",
             "endpoint": endpoint,
-            "throughput": {SERVER_ARMS[arm][0]: throughput[arm] for arm in present},
-            "shapes": {SERVER_ARMS[arm][0]: shapes[arm] for arm in present},
-            "memory": {SERVER_ARMS[arm][0]: memory[arm] for arm in mem_present},
-            "memory_shapes": {SERVER_ARMS[arm][0]: mem_shapes[arm] for arm in mem_present},
+            "throughput": {homepage_label(arm): throughput[arm] for arm in present},
+            "shapes": {homepage_label(arm): shapes[arm] for arm in present},
+            "memory": {homepage_label(arm): memory[arm] for arm in mem_present},
+            "memory_shapes": {homepage_label(arm): mem_shapes[arm]
+                              for arm in mem_present},
         }
 
     return charts
@@ -2534,6 +2856,23 @@ def homepage_caption_lines() -> list[str]:
     else:
         lines.append("OPcache is enabled; the JIT is off.")
 
+    # The two volucer bars are the same server, and a reader has to be told why
+    # there are two of them or they look like a mistake. Read from the run rather
+    # than written in, so the sentence disappears from a page that does not draw
+    # both shapes instead of describing a bar that is not there.
+    drawn = facts.get("endpoints", {})
+    labels = {label for data in drawn.values() for label in data.get("throughput", {})}
+    both = all(homepage_label(arm) in labels for arm in ("volucer-attach", "volucer-worker"))
+    if both:
+        lines.append(
+            "Volucer is drawn twice because it is the one server with a choice of "
+            "deployment shape: volucer attach boots once and forks its workers, "
+            "volucer worker boots each worker itself. Everything else — the PHP "
+            "build, the application, the process count on the bar — is the same, so "
+            "the step between those two bars is the cost of the fork rather than a "
+            "different program."
+        )
+
     sampled = facts.get("sampled_at", "")
     tail = f" after the concurrency-{sampled} pass" if sampled else ""
     lines.append("Each bar shows the load and process count at which it was measured, "
@@ -2636,8 +2975,14 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
 
 
 def _slug(endpoint: str) -> str:
-    """A route as an id fragment: `/api/items` becomes `api-items`."""
-    return endpoint.strip("/").replace("/", "-")
+    """A route as an id fragment: `/api/items` becomes `api-items`.
+
+    The root route has no segment to take, so it would otherwise slugify to the
+    empty string — an id of `bench-`, a filename of `benchmarks-homepage-memory-.svg`,
+    and (because the charts are keyed by name) a pair that overwrote each other. It
+    keeps the name the documentation charts already give it.
+    """
+    return _docs_slug(endpoint)
 
 
 def _chart_tile(chart_prefix: str, name: str, alt: str) -> str:

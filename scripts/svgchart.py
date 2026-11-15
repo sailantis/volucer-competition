@@ -452,7 +452,26 @@ def compact_bars(categories: Sequence[str],
     if sublabels is not None and len(sublabels) != len(categories):
         return ""
 
+    # A card too narrow for its labels is not a smaller chart, it is a chart with
+    # its bar names running into each other: the names are drawn centred under
+    # their bars, so a label wider than its slot overhangs the slot beside it and
+    # two of them collide. So the width is not a constant — it is the wider of the
+    # width asked for and the width the longest label needs, which keeps a caller's
+    # layout and stops a fifth bar from breaking it.
     pad_left, pad_right = 16.0, 16.0
+    widest_label = max(
+        [_approx_text_width(text, 11) for text in categories]
+        + [_approx_text_width(text, 9.5) for text in (sublabels or ())]
+        or [0.0]
+    )
+    # Each slot is `plot_width / n`, and a label has to fit inside its own slot
+    # or it overlaps the next one. The factor is the breathing room left between
+    # two adjacent names, and it is generous on purpose: the approximation above
+    # runs slightly narrow, and two names clearing each other by one character
+    # read as one long name rather than as two bars.
+    needed = (widest_label * 1.22 * max(len(categories), 1)) + pad_left + pad_right
+    width = int(math.ceil(max(width, needed)))
+
     title_y = 24.0
     pad_top = title_y + 26.0
     pad_bottom = 40.0

@@ -3,19 +3,20 @@
 declare(strict_types=1);
 
 /*
- * Is there anything left to remove from /api/items?
+ * What does hydration cost on /api/items, and is the pair worth two routes?
  *
- * The controller already reads
+ * The controller reads
  *
- *     Item::query()->orderBy('id','asc')->limit(20)->select()->toArray()
+ *     Item::query()->orderBy('id','asc')->limit(20)->entities()
  *
- * so it never hydrates: no identity map, no snapshot, no instantiation. The only
- * thing a "/api/items-fast" could drop is model resolution — the model-backed
- * query resolves `items` through Item::source() and builds its column list from
- * metadata, where Query::raw()->table('items') names the table literally.
+ * so it hydrates: every row becomes an `Item` through the identity map, with a
+ * load-time snapshot. `/api/items-fast` is the same request one terminal further
+ * down, `select()->toArray()`, which is `ResultSet::fetchAllAssoc()` —
+ * `PDO::FETCH_ASSOC`, no instantiation, no snapshot.
  *
- * This measures whether that half is worth a route. If it is not, adding one
- * would be a control that measures noise.
+ * This measures the difference, and checks that the two routes differ in nothing
+ * else: same model resolution, same SELECT, same serializer, byte-identical JSON.
+ * A control that also changed the work would not be a control.
  *
  * Usage: php scripts/api-fast-compare.php [iterations]
  */
@@ -44,16 +45,16 @@ function t(string $label, int $n, callable $fn): float
         AppContext::instance()->clearRequestScope();
     }
     $us = (hrtime(true) - $t0) / 1000 / $n;
-    printf("%-56s %8.2f us\n", $label, $us);
+    printf("%-58s %8.2f us\n", $label, $us);
     return $us;
 }
 
-echo "=== what the four shapes cost ===\n";
-$a = t('/api/items as shipped: model -> select()->toArray()', $n, function () {
-    Item::query()->orderBy('id', 'asc')->limit(20)->select()->toArray();
-});
-$b = t('model -> entities()   [what it does NOT do]', $n, function () {
+echo "=== the two published routes, and what is left to remove ===\n";
+$a = t('/api/items      model -> entities()       [hydrates]', $n, function () {
     Item::query()->orderBy('id', 'asc')->limit(20)->entities();
+});
+$b = t('/api/items-fast model -> select()->toArray() [no hydration]', $n, function () {
+    Item::query()->orderBy('id', 'asc')->limit(20)->select()->toArray();
 });
 $c = t('raw -> table->orderBy->limit->select()->toArray()', $n, function () {
     Query::raw()->table('items')->orderBy('id', 'asc')->limit(20)->select()->toArray();
@@ -62,18 +63,24 @@ $d = t('model -> select()->fetchAllAssoc()  [skip ResultSet]', $n, function () {
     Item::query()->orderBy('id', 'asc')->limit(20)->select()->fetchAllAssoc();
 });
 
-printf("\n  hydration it avoids (b - a):        %8.2f us\n", $b - $a);
-printf("  model resolution left (a - c):      %8.2f us  (%.1f%%)\n", $a - $c, ($a - $c) / $a * 100);
-printf("  ResultSet wrapper (a - d):          %8.2f us  (%.1f%%)\n", $a - $d, ($a - $d) / $a * 100);
+printf("\n  hydration (a - b):                  %8.2f us  (%.1f%% of /api/items)\n",
+    $a - $b, ($a - $b) / $a * 100);
+printf("  model resolution left (b - c):      %8.2f us  (%.1f%%)\n", $b - $c, ($b - $c) / $b * 100);
+printf("  ResultSet wrapper (b - d):          %8.2f us  (%.1f%%)\n", $b - $d, ($b - $d) / $b * 100);
 
-echo "\n=== byte identity of every shape ===\n";
-$shipped = json_encode(Item::query()->orderBy('id', 'asc')->limit(20)->select()->toArray());
+echo "\n=== byte identity: the pair may differ only in how rows are fetched ===\n";
+$hydrated = json_encode(array_map(
+    static fn (Item $i): array => [
+        'id' => $i->id, 'title' => $i->title, 'created_at' => $i->created_at,
+    ],
+    Item::query()->orderBy('id', 'asc')->limit(20)->entities(),
+));
+AppContext::instance()->clearRequestScope();
+$assoc = json_encode(Item::query()->orderBy('id', 'asc')->limit(20)->select()->toArray());
 AppContext::instance()->clearRequestScope();
 $raw = json_encode(Query::raw()->table('items')->orderBy('id', 'asc')->limit(20)->select()->toArray());
 AppContext::instance()->clearRequestScope();
-$assoc = json_encode(Item::query()->orderBy('id', 'asc')->limit(20)->select()->fetchAllAssoc());
-AppContext::instance()->clearRequestScope();
 
-printf("  shipped      %5d bytes  md5 %s\n", strlen($shipped), md5($shipped));
-printf("  raw          %5d bytes  md5 %s   %s\n", strlen($raw), md5($raw), $raw === $shipped ? 'IDENTICAL' : 'DIFFERS');
-printf("  fetchAllAssoc %4d bytes  md5 %s   %s\n", strlen($assoc), md5($assoc), $assoc === $shipped ? 'IDENTICAL' : 'DIFFERS');
+printf("  hydrated     %5d bytes  md5 %s\n", strlen($hydrated), md5($hydrated));
+printf("  assoc        %5d bytes  md5 %s   %s\n", strlen($assoc), md5($assoc), $assoc === $hydrated ? 'IDENTICAL' : 'DIFFERS');
+printf("  raw          %5d bytes  md5 %s   %s\n", strlen($raw), md5($raw), $raw === $assoc ? 'IDENTICAL' : 'DIFFERS');

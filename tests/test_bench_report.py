@@ -1117,7 +1117,7 @@ class MemorySectionTest(unittest.TestCase):
             )
 
     def test_the_same_processes_arranged_two_ways_is_published(self):
-        """The prefork argument, with the process count held equal.
+        """The fork argument, with the process count held equal.
 
         The comparison has to hold the process count equal, or it is comparing
         two different amounts of server - which is the whole reason the `children`
@@ -1126,25 +1126,60 @@ class MemorySectionTest(unittest.TestCase):
         The tiers are the ones the run measured, not a constant: a run that
         stops at 32 would otherwise fail a test for not publishing a size it
         never served.
+
+        **The argument does not need `volucer-fastcgi`.** It needs a pair that
+        holds the process count equal and differs in whether each process paid its
+        own boot, and the warm pair (`volucer-worker` -> `volucer-attach`) is the
+        better one: same server, same protocol, same application, so the fork is
+        the only variable - and the saving is 7x at 32 processes rather than the
+        ~1.05x the cold pair shows. Requiring `fastcgi` here was requiring a
+        particular *implementation* of the comparison rather than the comparison
+        itself.
         """
+        post = [r for r in br.matrix_memory(docs_source()[0])
+                if r.get("phase") == "post"]
+        measured = {r.get("arm") for r in post}
+
+        pairs = [(spawned, forked) for spawned, forked in
+                 (("volucer-worker", "volucer-attach"),
+                  ("volucer-unix", "volucer-attach"),
+                  ("volucer-fastcgi", "volucer-prefork"))
+                 if spawned in measured and forked in measured]
+
+        if not pairs:
+            self.assertNotIn(
+                "arranged two ways", self.markdown,
+                "the page compares two arrangements with no equal-process-count "
+                "pair in the run that feeds it",
+            )
+            return
+
         self.assertIn(
             "arranged two ways", self.markdown,
             "the page does not compare the same PHP processes arranged two ways",
         )
-        measured = set()
-        for _, rows in docs_row_sets():
-            for row in rows:
-                workers = row.get("workers", "")
-                if row.get("arm") == "volucer-prefork" and workers.isdigit():
-                    measured.add(int(workers))
-                elif row.get("arm") in ("volucer-fastcgi", "volucer-attach") and workers.isdigit():
-                    measured.add(int(workers))
-        tiers = sorted(t for t in measured if t in set(br.measured_process_counts(docs_rows())))
-        self.assertTrue(tiers, "the run measured no publishable process tier")
-        for tier in tiers:
+
+        # Each published pair names both sides, so a reader can tell what was
+        # forked from what. A row of numbers with no pair label would be the claim
+        # without the comparison.
+        for spawned, forked in pairs:
             self.assertIn(
-                f"1 slot × {tier} children", self.markdown,
-                f"the two-ways table does not publish the {tier}-child row",
+                br.shape_label(spawned, 32, 0).split(" — ")[0],
+                self.markdown,
+                f"the two-ways table does not name {spawned}",
+            )
+            self.assertIn(
+                br.shape_label(forked, 32, 32).split(" — ")[0],
+                self.markdown,
+                f"the two-ways table does not name {forked}",
+            )
+
+        measured_counts = set(br.measured_process_counts(docs_rows()))
+        for count in sorted(c for c in measured_counts if c >= 8):
+            self.assertIn(
+                f"| {count} |",
+                self.markdown,
+                f"the two-ways table does not publish the {count}-process row",
             )
 
     def test_the_memory_section_has_a_chart(self):
@@ -1244,9 +1279,39 @@ class ManifestTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         charts = br.view_homepage(tmp)
         for endpoint in entry["endpoints"].split(","):
-            slug = endpoint.strip().strip("/").replace("/", "-")
+            slug = br._slug(endpoint.strip())
             self.assertIn(f"benchmarks-homepage-throughput-{slug}.svg", charts,
                           f"the manifest declares {endpoint} but no chart was drawn")
+
+    def test_the_two_published_pages_draw_the_same_routes_in_the_same_order(self):
+        """The landing page is a selection of the report, not a different set.
+
+        A reader who follows the link from a chart to the report should find that
+        chart's route where they expect it; two pages disagreeing about which routes
+        were measured is how somebody concludes one of them is out of date.
+
+        Asserted as a relationship rather than as a literal tuple, so the order
+        remains an edit in one place. Both are already required to be a prefix or a
+        subset of the run's measurements by other tests; this pins that they agree
+        with each other.
+        """
+        docs_run, docs_endpoints = docs_source()
+        home_run = br.manifest_entry("homepage", br.MATRIX_DIRS["homepage"],
+                                     ",".join(br.HOMEPAGE_THROUGHPUT_ENDPOINTS))["run"]
+        self.assertEqual(home_run, docs_run,
+                         "the two pages are drawn from different runs, so their "
+                         "charts are not comparable")
+
+        self.assertEqual(tuple(br.HOMEPAGE_THROUGHPUT_ENDPOINTS),
+                         tuple(br.DOCS_ROUTE_ORDER),
+                         "the landing page and the report publish different routes, "
+                         "or the same routes in different orders")
+
+        home = [e.strip() for e in br.manifest_entry(
+            "homepage", br.MATRIX_DIRS["homepage"],
+            ",".join(br.HOMEPAGE_THROUGHPUT_ENDPOINTS))["endpoints"].split(",") if e.strip()]
+        self.assertEqual(home, [e.strip() for e in docs_endpoints],
+                         "the homepage manifest row and the docs row disagree")
 
 
 class EndpointDescriptionTest(unittest.TestCase):
@@ -1356,6 +1421,87 @@ class EndpointDescriptionTest(unittest.TestCase):
         self.assertNotEqual(br.endpoint_chart_title("/items", "X"),
                             br.endpoint_chart_title("/items-fast", "X"))
 
+    def test_the_two_api_competitions_share_a_label_and_differ_by_slug(self):
+        """`/api/items` and `/api/items-fast` are the JSON pair.
+
+        Same reason as the HTML pair: one query through one serializer, hydrating or
+        not. The pair exists because a single route named for the endpoint could not
+        say which of the two it measured, so both are registered and the slug on the
+        tab is what separates them.
+        """
+        self.assertEqual(br.endpoint_label("/api/items"),
+                         br.endpoint_label("/api/items-fast"))
+        self.assertNotEqual(br.endpoint_slug("/api/items"),
+                            br.endpoint_slug("/api/items-fast"))
+        self.assertNotEqual(br.endpoint_chart_title("/api/items", "X"),
+                            br.endpoint_chart_title("/api/items-fast", "X"))
+
+    def test_the_published_path_alias_expires_once_a_run_measures_both(self):
+        """The alias must not outlive the ambiguity it resolves.
+
+        `matrix-jit-5r` recorded `/api/items` while the application answered it
+        without hydrating, so those rows are published as `/api/items-fast`. As soon
+        as a run records *both* routes there is nothing ambiguous left, and mapping
+        `/api/items` then would silently relabel that run's hydrating rows as the
+        unhydrated ones — the exact mistake the pair was introduced to prevent.
+
+        Asserting the expiry rather than only the mapping is what makes the entry
+        safe to leave in place: a fixed mapping would need a human to remember to
+        delete it after the next run, and nothing in the output would show the day
+        they forgot.
+        """
+        historical = {"/echo", "/items-fast", "/api/items"}
+        self.assertEqual("/api/items-fast",
+                         br.published_path("/api/items", historical))
+
+        re_run = {"/echo", "/items-fast", "/api/items", "/api/items-fast"}
+        self.assertEqual("/api/items", br.published_path("/api/items", re_run))
+        self.assertEqual("/api/items-fast",
+                         br.published_path("/api/items-fast", re_run))
+
+        # A route the alias says nothing about is never touched.
+        self.assertEqual("/echo", br.published_path("/echo", historical))
+
+    def test_the_four_data_notes_are_one_two_by_two(self):
+        """The four data routes are a 2x2, and their notes have to read as one.
+
+        The axes are what is rendered (a template or JSON) and whether the rows are
+        hydrated. Stating each cell the same way is what lets a reader who has read
+        one note predict the other three — and these routes are only interesting
+        because they ARE related, so four separately-worded sentences would present
+        four unrelated experiments and hide the design.
+
+        The assertion pairs each axis with its consequence rather than checking the
+        prose in isolation. Hydration and "rows built as entities" are the same fact
+        stated twice, so a flipped half — the hydrating route described as fetching
+        plain data — is a typo that reads perfectly and is only caught by tying the
+        two halves together.
+        """
+        cells = {
+            "/items": ("page", True),
+            "/items-fast": ("page", False),
+            "/api/items": ("api", True),
+            "/api/items-fast": ("api", False),
+        }
+
+        for endpoint, (rendered, hydrated) in cells.items():
+            note = br.endpoint_summary(endpoint)
+            subject = "The ORM page" if rendered == "page" else "The ORM API request"
+            axis = "with row hydration" if hydrated else "without row hydration"
+            shape = "rows built as entities" if hydrated else "rows fetched as plain data"
+            tail = "rendered by a template." if rendered == "page" else "serialized as JSON."
+
+            with self.subTest(endpoint=endpoint):
+                self.assertTrue(
+                    note.startswith(f"{subject} {axis}:"),
+                    f"{endpoint}'s note does not open with its cell of the 2x2: {note!r}")
+                self.assertIn(shape, note,
+                              f"{endpoint} hydrates={hydrated} but does not describe "
+                              f"the rows as {shape!r}: {note!r}")
+                self.assertTrue(note.endswith(tail),
+                                f"{endpoint} renders {rendered} but does not end "
+                                f"with {tail!r}: {note!r}")
+
     def test_a_chart_title_fits_and_names_the_route_only_once(self):
         """A title wider than the chart is clipped under the card edge.
 
@@ -1446,11 +1592,11 @@ class HomepageChartTest(unittest.TestCase):
         return [n for n in self.charts if "throughput" in n]
 
     def chart_for(self, endpoint):
-        slug = endpoint.strip("/").replace("/", "-")
+        slug = br._slug(endpoint)
         return f"benchmarks-homepage-throughput-{slug}.svg"
 
     def memory_for(self, endpoint):
-        slug = endpoint.strip("/").replace("/", "-")
+        slug = br._slug(endpoint)
         return f"benchmarks-homepage-memory-{slug}.svg"
 
     def test_it_draws_a_matched_pair_per_route(self):
@@ -1475,32 +1621,71 @@ class HomepageChartTest(unittest.TestCase):
             self.assertTrue((self.tmp / name).exists(), f"{name} was not written")
 
     def test_it_draws_one_bar_per_program(self):
-        """Four bars, one per program — not one per configuration.
+        """One bar per program the run measured — not one per configuration.
 
         The report's subject is volucer's shapes; the landing page's subject is
         the comparison of programs. A page that drew every arm would be the
         report again, which is what the link underneath it is for.
+
+        Volucer earns two bars, and only two: `attach` and `worker` are the
+        shapes a reader choosing how to deploy it is choosing between, and the
+        step between them is the boot model rather than a change of program. The
+        other shapes stay on the report.
         """
         for name in self.charts:
             data = self.svg(name)
-            bars = re.findall(r'<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" '
-                              r'height="[\d.]+" rx="3" class="bar-\d+"', data)
-            self.assertEqual(len(bars), 4, f"{name} does not draw four bars")
-            for label in ("volucer", "RoadRunner", "FrankenPHP", "nginx + php-fpm"):
+            self.assertGreaterEqual(self._bar_count(data), 2,
+                                    f"{name} draws no comparison")
+            self.assertLessEqual(self._bar_count(data), len(br.HOMEPAGE_ARMS),
+                                 f"{name} draws more bars than the page draws arms")
+            for arm in br.HOMEPAGE_ARMS:
+                # An arm the run did not measure is absent, not empty, so the
+                # label is only required of the arms this run actually drew.
+                if br.homepage_peak(self.rows, arm)["rps"] is None:
+                    continue
+                label = br.homepage_label(arm)
                 self.assertIn(f">{label}</text>", data,
                               f"{name} does not name {label}")
+
+    def _bar_count(self, data: str) -> int:
+        return len(re.findall(r'<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" '
+                              r'height="[\d.]+" rx="3" class="bar-\d+"', data))
+
+    def test_the_two_volucer_bars_are_told_apart(self):
+        """Two bars of the same server must not carry the same name.
+
+        The charts are keyed by the name on the bar, so naming both volucer arms
+        "volucer" did not merely confuse the reader: the second one overwrote the
+        first in the caption facts, and the page published one rate twice.
+        """
+        names = {}
+        for arm in br.HOMEPAGE_ARMS:
+            label = br.homepage_label(arm)
+            self.assertNotIn(label, names,
+                             f"{arm} and {names.get(label)} both read {label!r} on the page")
+            names[label] = arm
+
+        for endpoint in self.endpoints:
+            drawn = [br.homepage_label(arm) for arm in br.HOMEPAGE_ARMS
+                     if br.homepage_peak(br.matrix_rows_from(self.rows, endpoint),
+                                         arm)["rps"] is not None]
+            self.assertEqual(len(drawn), len(set(drawn)),
+                             f"the {endpoint} chart names two bars the same: {drawn}")
+            for name in drawn:
+                self.assertIn(name, br.homepage_caption()["endpoints"][endpoint]["throughput"],
+                              f"the {endpoint} caption facts lost {name!r} to another arm")
 
     def test_every_bar_carries_its_number_as_text(self):
         """The value has to be printed, not left to the bar's length.
 
-        A four-bar chart is read by comparing lengths, and lengths are worth
+        A bar chart is read by comparing lengths, and lengths are worth
         nothing to a reader who wants the actual number or who cannot see the
         bars at all. Checked per route, because each route has its own chart.
         """
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm in ("volucer-attach", "rr", "frankenphp", "fpm"):
+            for arm in br.HOMEPAGE_ARMS:
                 peak = br.homepage_peak(rows, arm)
                 self.assertIsNotNone(peak["rps"], f"{arm} has no measurement on {endpoint}")
                 self.assertIn(f"{peak['rps']:,.0f}", data,
@@ -1516,7 +1701,7 @@ class HomepageChartTest(unittest.TestCase):
         data = self.svg([n for n in self.charts if "throughput" in n][0])
         rects = re.findall(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" '
                            r'height="([\d.]+)" rx="3"', data)
-        self.assertEqual(len(rects), 4)
+        self.assertGreaterEqual(len(rects), 2)
         bottoms = {round(float(y) + float(h), 1) for y, h in rects}
         self.assertEqual(len(bottoms), 1,
                          "the bars do not share a baseline, so their lengths "
@@ -1542,13 +1727,13 @@ class HomepageChartTest(unittest.TestCase):
         Drawing them all at one setting would show a program at a configuration
         it measured worse than it can do, and a chart that handicaps a
         competitor is worth nothing to the reader deciding whether to trust it.
-        The rule is the same for all four, so it stays a comparison of programs.
+        The rule is the same for every bar, so it stays a comparison of programs.
         """
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm, name in (("volucer-attach", "volucer"), ("rr", "RoadRunner"),
-                              ("frankenphp", "FrankenPHP"), ("fpm", "nginx + php-fpm")):
+            for arm in br.HOMEPAGE_ARMS:
+                name = br.homepage_label(arm)
                 peak = br.homepage_peak(rows, arm)
                 self.assertIsNotNone(peak["rps"], f"{arm} has no measurement on {endpoint}")
                 unit = br.proc_unit(arm)
@@ -1565,13 +1750,13 @@ class HomepageChartTest(unittest.TestCase):
 
         With each program at its own best cell, a bar's height encodes both the
         server and the load it ran at. A reader who compares heights without
-        that is comparing four different experiments, so the label has to be
+        that is comparing several different experiments, so the label has to be
         beside the bar rather than in a footnote.
         """
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm in ("volucer-attach", "rr", "frankenphp", "fpm"):
+            for arm in br.HOMEPAGE_ARMS:
                 peak = br.homepage_peak(rows, arm)
                 # The unit comes from the arm: FrankenPHP's number is worker
                 # threads, and a test that demanded "procs" of it would be
@@ -1623,7 +1808,7 @@ class HomepageChartTest(unittest.TestCase):
         """
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
-            for arm in ("volucer-attach", "rr", "frankenphp", "fpm"):
+            for arm in br.HOMEPAGE_ARMS:
                 peak = br.homepage_peak(rows, arm)
                 self.assertLessEqual(peak["workers"], br.HOMEPAGE_MAX_PROCESSES,
                                      f"{arm} is drawn above the published ceiling "
@@ -1726,9 +1911,32 @@ class HomepageChartTest(unittest.TestCase):
 
     def test_no_route_is_drawn_twice(self):
         """Distinct slugs, or one chart would overwrite another silently."""
-        slugs = [e.strip("/").replace("/", "-") for e in self.endpoints]
+        slugs = [br._slug(e) for e in self.endpoints]
         self.assertEqual(len(slugs), len(set(slugs)),
                          f"two routes share a chart filename: {slugs}")
+        for slug in slugs:
+            self.assertTrue(slug, f"a route slugified to nothing: {self.endpoints}")
+            self.assertNotIn("/", slug, f"a slug still contains a path separator: {slug}")
+
+    def test_the_root_route_gets_a_name(self):
+        """`/` has no segment to take, so it needs the name the docs charts use.
+
+        It would otherwise slugify to the empty string, which is not a cosmetic
+        problem: the charts are keyed by name, so a `-` suffixed filename and an
+        empty panel id would collide with whatever came next, and the memory chart
+        and the throughput chart would answer to the same name.
+        """
+        self.assertEqual(br._slug("/"), "root")
+        self.assertEqual(br._docs_slug("/"), "root")
+        # And it agrees with the documentation page, so one route has one filename
+        # across both published pages.
+        self.assertEqual(br._slug("/"), br._docs_slug("/"))
+
+        if "/" in self.endpoints:
+            for kind in ("throughput", "memory"):
+                name = f"benchmarks-homepage-{kind}-root.svg"
+                self.assertIn(name, self.charts,
+                              f"the root route has no {kind} chart at {name}")
 
     def test_the_section_draws_one_tile_per_chart(self):
         """The partial is what the homepage includes, so its tiles are the page."""
@@ -1774,7 +1982,7 @@ class HomepageChartTest(unittest.TestCase):
         self.assertEqual(len(panels), len(self.endpoints),
                          f"expected a panel per route, got {len(panels)}")
         for endpoint in self.endpoints:
-            slug = endpoint.strip("/").replace("/", "-")
+            slug = br._slug(endpoint)
             self.assertIn(f'id="bench-{slug}"', text)
             self.assertIn(f'aria-controls="bench-{slug}"', text)
 
@@ -1957,6 +2165,35 @@ class DataSourceTest(unittest.TestCase):
             self.assertIn(endpoint, measured,
                           f"the docs page draws {endpoint}, which {run} did not "
                           f"measure (it measured {', '.join(measured)})")
+
+    def test_the_page_draws_every_route_the_run_measured(self):
+        """Every measured route, not a selection of them, and in work order.
+
+        The docs page is the reference rather than a highlight: it is where a reader
+        checks a number the landing page only draws. So a route the run measured and
+        the page omits is a measurement nobody can look up — the opposite failure from
+        drawing a route that was not measured, and equally silent.
+
+        The order is asserted because it carries the argument. `/echo` is the HTTP
+        path with nothing behind it; `/` is that same path with one rendered template
+        and no database; the two data routes add the query. Reading them out of order
+        hides the step each one takes, and `/` in particular is the route where the
+        ranking changes most, so burying it after a data route would lose the point.
+        """
+        run, endpoints = docs_source()
+        measured = br.endpoints_of_run(run)
+        self.assertEqual(
+            sorted(endpoints), sorted(measured),
+            f"the docs page draws {', '.join(endpoints)} but {run} measured "
+            f"{', '.join(measured)}",
+        )
+
+        # The work order, for the routes this run and this page both have. Compared
+        # as a subsequence so a future run that drops a route still passes: what must
+        # not happen is two present routes swapping places.
+        order = [e for e in br.DOCS_ROUTE_ORDER if e in measured]
+        self.assertEqual([e for e in endpoints if e in order], order,
+                         "the docs page publishes its routes out of work order")
 
     def test_the_superseded_scale_passes_are_still_in_the_repository(self):
         """The artefact the first pass carried has to stay inspectable.

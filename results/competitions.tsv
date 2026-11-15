@@ -27,9 +27,39 @@
 # different route through the ORM, so they are one competition measured two ways: only
 # the slug and the route tell them apart, and putting the route in the label would be
 # repeating what the chart title already says.
+#
+# `/api/items` and `/api/items-fast` are the same pair for the JSON endpoints, and they
+# carry one label for the same reason. The pair exists because leaving hydration out of
+# the API route made it incomparable: five of the six applications hydrate there, so a
+# single route named for the endpoint could not say which of the two it measured. Both
+# return byte-identical JSON, so the slug and the route are again the only difference.
+#
+# THE FOUR DATA ROUTES ARE ONE 2x2, AND THE NOTES SAY SO.
+#
+#   C4  ORM page,  row hydration        `The ORM page with row hydration:`
+#   C5  ORM page,  without              `The ORM page without row hydration:`
+#   C3  API,       row hydration        `The ORM API request with row hydration:`
+#   C6  API,       without              `The ORM API request without row hydration:`
+#
+# Two axes — what is rendered (a template or JSON) and whether the rows are hydrated —
+# and every data note opens with the cell it occupies. A reader who has read one note
+# can predict the other three, which is the point: four sentences that rhymed only by
+# accident read as four unrelated experiments, and the whole reason these routes are
+# pairs is that they are NOT unrelated. Keep the two halves in this order and keep the
+# opening identical, because the pattern is the information.
+#
+# "Row hydration" is the axis name rather than "the identity map" because they are not
+# the same thing: hydration is instantiation, the per-column gate and the load-time
+# snapshot, and the identity map is one of its consequences. `/items-fast` skips all of
+# it, so naming only the identity map understated what the control removes.
+#
+# No note claims "one query": the page routes run the page's SELECT *and* a COUNT for
+# the pagination total, so that phrase was wrong. A note describes the shape of the
+# work, not its query count.
 endpoint	slug	label	note
 /echo	C1	Echo	A constant handler through the full HTTP path.
 /	C2	Home	The landing page, rendered by a template, with no database access.
-/items-fast	C5	HTML Items	The ORM page with the identity map removed: one SQLite query, rendered by a template.
-/api/items	C3	API Items	ORM API request serialized to JSON.
-/items	C4	HTML Items	The ORM page: one SQLite query through the ORM's identity map, rendered by a template.
+/items-fast	C5	HTML Items	The ORM page without row hydration: rows fetched as plain data, rendered by a template.
+/api/items	C3	API Items	The ORM API request with row hydration: rows built as entities, serialized as JSON.
+/items	C4	HTML Items	The ORM page with row hydration: rows built as entities, rendered by a template.
+/api/items-fast	C6	API Items	The ORM API request without row hydration: rows fetched as plain data, serialized as JSON.

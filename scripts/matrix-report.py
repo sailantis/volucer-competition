@@ -107,7 +107,7 @@ def path_of(row):
     return str(row.get("path", "") or "").strip() or "<unrecorded>"
 
 
-PATH_ORDER = ["/echo", "/", "/api/items", "/items", "/items-fast"]
+PATH_ORDER = ["/echo", "/", "/api/items", "/api/items-fast", "/items", "/items-fast"]
 
 
 def path_sort(paths):
@@ -673,11 +673,21 @@ def table_shape_pairs(rows, mem_rows, concurrency):
     pss = {k: med(v) for k, v in mem.items()}
 
     workers = ordered({r["workers"] for r in rows})
-    pairs = [
+    # Only the pairs whose two arms are BOTH in this run. A control arm that the run
+    # did not measure is not a "missing comparison" -- it is a comparison this run
+    # never set up, and printing a row of empty cells for it reads as a failure.
+    #
+    # `children=1 vs plain spawn_cgi` is the case that matters: it compares `prefork`
+    # against `volucer-fastcgi`, and `fastcgi` was dropped from the published arm list
+    # (the reason is in `run-full-matrix.sh`). Left unconditional, every published
+    # run would carry a permanently blank pair.
+    measured = {r["arm"] for r in rows}
+    candidate_pairs = [
         ("transport: unix vs pipe", "volucer-unix", "", "volucer-worker", ""),
         ("memory model: attach vs pipe", "volucer-attach", "", "volucer-worker", ""),
         ("control: children=1 vs plain spawn_cgi", "volucer-prefork", "1", "volucer-fastcgi", ""),
     ]
+    pairs = [p for p in candidate_pairs if p[1] in measured and p[3] in measured]
     for ch in sorted({child_of(r) for r in rows
                       if r["arm"] == "volucer-prefork" and child_of(r)},
                      key=lambda x: int(x) if x.isdigit() else 0):

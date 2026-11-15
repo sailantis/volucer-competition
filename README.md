@@ -30,28 +30,46 @@ arm. Ratios survive a host change; absolute figures do not.
 | `volucer-attach` | volucer `attach` | warm — booted once | unix relay + fork |
 | `volucer-worker` | volucer `worker` | warm — booted once | pipe |
 | `volucer-unix` | volucer `worker` | warm — booted once | unix socket |
-| `volucer-fastcgi` | volucer `spawn_cgi` | cold — booted per request | unix, 1 process per slot |
 | `volucer-prefork` | volucer `spawn_cgi` | cold — booted per request | unix, `children` per slot |
 | `volucer-external` | volucer `external` | no PHP of its own | a real php-fpm pool |
 | `rr` | RoadRunner `worker` | warm — booted once | pipe |
 | `frankenphp` | FrankenPHP | warm — **PHP embedded** | in-process |
 | `fpm` | nginx + php-fpm | cold — booted per request | unix socket |
 
+Two arms the earlier grid measured are gone, and the reasons are different:
+
+- **`volucer-tcp`** — the loopback-port transport, replaced by `volucer-unix`. `tcp`
+  exists because it is the only warm shape that also runs on Windows, where a pipe is
+  not available; on Linux, which is what every published run measured, it is a
+  transport nobody deploys. The socket transport a Linux deployment actually gets is
+  `unix`, and it is the arm that pairs with `worker`.
+- **`volucer-fastcgi`** — `spawn_cgi` at one process per slot. `volucer-prefork` is the
+  same cold path with `children`, which is the shape it is deployed in and the one that
+  competes; `fastcgi` was spending ~20 minutes on a configuration the report draws no
+  throughput conclusion from. It is also not needed for the *memory* argument, which is
+  where the cold pair used to earn its place: the page compares `worker` → `attach`
+  there instead, and the two pairs answer the same question about equally well — both
+  show roughly 3x / 5x / 7x at 8 / 16 / 32 processes. The warm pair is preferred
+  because `unix` → `attach` holds the transport constant and isolates the boot model,
+  where `worker` → `attach` changes both.
+
 Eight arms is not eight questions. Each pair isolates one variable, and only a pair
 answers anything:
 
 - **`volucer-worker` vs `volucer-unix`** — the transport. Same server, same model,
-  same SAPI. A difference here is the transport and nothing else.
+  same SAPI, same SDK call. A difference here is the transport and nothing else — and
+  it is not small: see [`scripts/diag-transport.sh`](scripts/diag-transport.sh), which
+  attributes it to a fixed per-round-trip cost in PHP's socket stream wrapper rather
+  than to the Rust front-end.
 - **`volucer-attach` vs `volucer-worker`** — the fork shape. One booted master with N
   inherited children, against N spawned processes that each pay their own boot and
-  their own OPcache.
-- **`volucer-fastcgi` vs `volucer-prefork`** — the same fork question on the cold path,
-  and it is where the answer is largest: `children` buys concurrency out of one slot,
-  so 16 PHP processes cost ~4.5x less memory forked than as 16 separate slots.
+  their own OPcache. This pair mixes the wire with the memory model, so it cannot
+  alone say which of the two `attach`'s lead comes from; `worker` vs `unix` is the
+  transport half of it, and the memory section is the other.
 - **warm vs cold** — what the framework boot costs when it is paid per request instead
   of once.
-- **`fpm` vs `volucer-fastcgi`** — the server implementation at the same cold model,
-  same SAPI, same transport.
+- **`fpm` vs `volucer-prefork`** — the server implementation at the same cold model,
+  same SAPI, same transport, same process count.
 - **`rr` vs `volucer-worker`** — the server implementation at the same warm model.
 - **`frankenphp` vs the rest** — embedding against spawning. It is the only server here
   that runs PHP inside its own process. It is the alternative volucer rejects on
@@ -97,36 +115,84 @@ And the same grid on the landing page, `results/run85-scale-root`:
 | `volucer-prefork` | 2.67x | w=1, c=64 |
 | `volucer-fastcgi` | 3.23x | w=16, c=64 |
 
-The multi-endpoint run, `results/matrix-jit-5r` — five rounds, JIT on, c=32/64/96,
-which is a different configuration and therefore **not comparable in absolute terms**
-with the two tables above (every arm is about 1.6x faster there). The ratios are what
-it is for:
+The multi-endpoint run, `results/matrix-warm-modes` — five rounds, JIT on, c=32/64/96,
+8 arms, 1440 cells with 4 failed (`frankenphp` at w=32, its own documented
+oversubscription). JIT and c=32..96 make it **not comparable in absolute terms** with
+the two tables above — `attach` reads ~2.5x its `/items` rate there, because the older
+grid measured no JIT — and the ratios are what it is for:
 
-| arm | `/echo` | `/` | `/api/items` | `/items-fast` |
+| arm | `/echo` | `/` | `/api/items-fast` | `/items-fast` |
 |---|---:|---:|---:|---:|
 | `volucer-attach` | **1.00x** | **1.00x** | **1.00x** | **1.00x** |
-| `volucer-tcp` | 1.26x | 1.30x | 1.34x | 1.29x |
-| `rr` | 1.48x | 1.70x | 1.58x | 1.59x |
-| `frankenphp` | 1.50x | 3.12x | **1.15x** | 2.16x |
-| `fpm` | 2.65x | 3.18x | 4.86x | 4.16x |
-| `volucer-external` | 2.94x | 3.37x | 4.92x | 4.21x |
-| `volucer-prefork` | 3.25x | 3.67x | 5.65x | 4.78x |
-| `volucer-fastcgi` | 3.60x | 4.00x | 5.67x | 4.95x |
+| `volucer-worker` | 1.14x | 1.16x | 1.15x | 1.11x |
+| `volucer-unix` | 1.27x | 1.28x | 1.30x | 1.25x |
+| `rr` | 1.48x | 1.62x | 1.51x | 1.54x |
+| `frankenphp` | 1.56x | 3.07x | **1.17x** | 2.09x |
+| `fpm` | 2.64x | 3.05x | 4.66x | 4.03x |
+| `volucer-external` | 2.93x | 3.19x | 4.77x | 4.05x |
+| `volucer-prefork` | 3.39x | 3.73x | 5.46x | 4.59x |
+
+`attach` wins every route at w=32, and the three warm shapes rank
+`attach` < `worker` < `unix` on all four — the ordering the 2×2 below predicts, and the
+reason `worker` is in the grid at all. The previous run (`results/matrix-jit-5r`) could
+not show it: it measured `tcp` instead of `unix` and `fastcgi` instead of `worker`, so
+the only warm comparison in it was `attach` against a transport nobody deploys.
 
 What those ratios say, and what they do not:
 
 - **The cold/cold gap widens with the work the request does.** Against `fpm`,
-  `attach` is 2.65x on a handler that returns a constant and 4.95x on the ORM page.
+  `attach` is 2.64x on a handler that returns a constant and 4.03x on the ORM page.
   What a cold SAPI pays is the framework boot, so the cost scales with the framework,
   not with the response size.
-- **The warm arms cluster within ~8% of each other**, and the transport is not what
-  separates them: `worker` (pipe) and `unix` (socket) land on top of each other on
-  `/items`. A transport claim has to come from that pair, not from warm-vs-cold.
-- **`frankenphp` inverts.** It is the second-fastest arm on `/api/items` at 1.15x and
-  nearly the slowest on `/` at 3.12x. It is also non-monotonic in workers: a single OS
+- **The warm arms do not cluster, and there are two separate effects in them.**
+  `worker` (pipe) and `unix` (socket) are the same server, the same process model and
+  the same SDK call, and the socket is **8–14% behind the pipe** at w=32 over the
+  published grid's c=32/64/96, on every one of the four routes — consistently, in every
+  round. `attach` is a further 8–20% ahead of `worker`, and it uses the *socket*. So
+  one number cannot describe the warm arms at all; the three of them form a 2×2 that
+  has to be read as two axes:
+
+  | arm | transport | interpreter/OPcache | PHP CPU per request |
+  |---|---|---|---:|
+  | `volucer-worker` | pipe | one per worker | 46.2 µs |
+  | `volucer-unix` | unix socket | one per worker | **56.8 µs** |
+  | `volucer-attach` | unix socket | **one, forked** | **35.0 µs** |
+
+  Reading down each column gives one effect each:
+
+  * **the transport is worth ~10.6 µs per request** (`worker` vs `unix`, memory model
+    held equal). Reproduced in isolation, off the server entirely, as a *fixed* cost
+    — 5.6 µs per round trip at every payload size from 160 B to 4 KiB
+    (`scripts/diag-transport.sh`). A fixed cost is a round trip rather than a copy, and
+    the syscall counts say which: PHP's socket wrapper calls `poll` before each read,
+    so a socket request makes three kernel calls where a pipe makes two.
+  * **the memory model is worth ~21.8 µs per request** (`unix` vs `attach`, transport
+    held equal — both are sockets). This is the larger of the two and it is not
+    obvious from the throughput alone: 32 separately booted workers each map and fault
+    their own copy of the interpreter and of the OPcache segment (621 MiB PSS at boot,
+    716 MiB under load), where the forked pool holds one of each (81 MiB, 100 MiB).
+    The bill for that is paid in cache misses on the request path.
+
+  The consequence for the earlier reading of this grid: "the transport is not what
+  separates the warm arms" was half right. The transport is *a* real cost, and it is
+  the *smaller* half — `attach` is the fastest arm despite using the slower transport,
+  which is exactly what the 2×2 predicts and what the previous three-arm comparison,
+  missing `worker`, could not show.
+
+  The worker-CPU column is `scripts/diag-transport.sh` at w=32/c=96: summed
+  `utime + stime` over the arm's whole process tree between two samples, divided by the
+  requests `wrk` served in the same window. It is a *proportion* of one host's
+  per-request cost, not a constant — the ratios are what survive a host change, and
+  they are the reason the two rows above can be attributed at all.
+- **`frankenphp` inverts.** It is the second-fastest arm on the API route at 1.17x
+  and nearly the slowest on `/` at 3.07x. It is also non-monotonic in workers: a single OS
   process at every setting whose `num` is worker *threads*, so above 12 it
-  oversubscribes this host, and its best config is w=16/c=16 on one endpoint and
-  w=64/c=8 on another. A single "FrankenPHP factor" would be a fiction.
+  oversubscribes this host, and its best config is w=8 here and w=16 or w=64 in earlier
+  runs. A single "FrankenPHP factor" would be a fiction — and the arm is genuinely
+  unstable at w=32, where 4 of its 96 cells returned zero requests and one more quoted a
+  median only one of five rounds supported. That instability is the arm's own measured
+  property, not noise in the harness: p50/p99 stay flat across the collapsing rounds, so
+  fewer requests were issued rather than answered more slowly.
 - **`volucer-external` sits with `fpm`, not with the warm arms**, which is the point of
   it: it owns no PHP, so it pays the cold boot too. It is a decomposition — what the
   front-end costs when PHP is held constant — not a candidate deployment.
@@ -136,20 +202,55 @@ section — is `12-BENCHMARKS.md` in the volucer repository, generated from thos
 rows by `scripts/bench-report.py`. It is the only place the figures live: a table
 copied into this file is a second copy, and the second copy is the one that goes stale.
 
-The **landing page** draws three of those four routes — `/echo`, `/api/items` and
-`/items-fast` — as a pair of charts each: throughput beside the memory of the same
-deployment, and a switch above them showing one route at a time. Three routes rather
+That page draws **all four** routes the grid measured, one section each, in the order
+`/echo`, `/`, `/api/items-fast`, `/items-fast`. The order is the amount of application
+work behind the request: a constant handler through the full HTTP path, then one
+rendered template with no database, then the same two data routes the landing page
+draws. `/` sits second because it is the first route where the framework does anything
+— reading it straight after `/echo` is what separates the cost of the HTTP path from
+the cost of building a page — and because it is the route where the ranking changes
+most, which the column for it above shows and a single-route page could not.
+
+The **landing page** draws the same four routes — `/echo`, `/`, `/items-fast` and
+`/api/items-fast` — as a pair of charts each: throughput beside the memory of the same
+deployment, and a switch above them showing one route at a time. Four routes rather
 than one because the servers do not rank the same way on all of them: the gap is
-widest on a constant handler and narrows to 1.15x on `/api/items`, and publishing only
-the wide end would be choosing the flattering number over the representative one.
-`/items` is left to the documentation page, where the framework's own cost is the
-subject.
+widest on a constant handler, narrows once a template has to be rendered, and narrows
+again once the request touches a database, and publishing only the wide end would be
+choosing the flattering number over the representative one. `HOMEPAGE_THROUGHPUT_ENDPOINTS`
+carries the same order as `DOCS_ROUTE_ORDER`, so a reader following the link from a
+landing-page chart to the report finds that route in the place they expect it.
+`/items` and `/api/items` are left to the documentation page, where the framework's
+own cost is the subject.
+
+The data routes on the landing page are the *unhydrated* ones, and that is deliberate:
+hydration is a property of the framework, not of the server, so drawing a hydrating
+route beside an unhydrated one would put a second variable between two charts that are
+supposed to compare servers. `/api/items-fast` and `/items-fast` differ only in JSON
+serialization versus a template.
 
 The pair is the unit rather than one memory chart for the whole run, because the
 footprint to report depends on where that server peaked *on that route*: RoadRunner
-peaks at 16 processes on `/api/items` and 32 on the others, so its figure there is
-420 MiB rather than 750. One chart for all three routes had to pick one route's
-process count and print it under the other two.
+peaks at 16 processes on the API route and 32 on the others, so its figure there is
+420 MiB rather than 750. One chart for all four routes had to pick one route's
+process count and print it under the other three.
+
+Each chart draws five bars: `volucer-attach`, `volucer-worker`, RoadRunner,
+FrankenPHP and `nginx + php-fpm`. Volucer earns two of them, and only two. The page's
+job is to help somebody choose a deployment, and those are the two shapes that choice
+is between — one boot forked into the workers, or one boot per worker. Because they
+share a program, an SDK call and a process model, the step between the two bars is
+the fork and the exchange thread it costs rather than a different piece of software,
+which is exactly the question a reader arriving from the report's transport finding
+has. The remaining shapes (`unix`, `prefork`, `external`) are the report's subject,
+and drawing all six arms would be the report again with its argument removed.
+
+The bars are named apart on the page — `volucer attach` and `volucer worker` — even
+though the report's tables put every arm under the one word "volucer". A table has a
+model column to tell its rows apart; a bar chart does not, and because the charts are
+keyed by the name on the bar, two bars called "volucer" would silently collapse into
+one in the caption facts. An arm the run did not measure is dropped rather than drawn
+empty, so a grid that stops running `worker` still publishes a correct four-bar page.
 
 The section works without JS. Every panel is rendered visible and only script hides
 one, so a failed bundle leaves the routes stacked — the layout the page had before the
@@ -169,11 +270,24 @@ because it stands alone — it used to be a lowercase clause interpolated mid-se
 and the punctuation is asserted rather than applied in CSS, since `text-transform`
 would capitalise every word and would leave the copyable text lowercase regardless.
 
-`/items` and `/items-fast` share one label on purpose. They are the same page from
-the same query through the same template, producing the same result by a slightly
-different route through the ORM, so they are one competition measured two ways — the
-label does not pretend otherwise. What tells a reader which chart is which is the slug
-on the tab (`C4` vs `C5`) and the route on the title, both of which stay.
+`/items` and `/items-fast` share one label on purpose, and so do `/api/items` and
+`/api/items-fast`. Each pair is the same page from the same query through the same
+template (or the same JSON serializer), producing the same result by a slightly
+different route through the ORM, so each pair is one competition measured two ways —
+the label does not pretend otherwise. What tells a reader which chart is which is the
+slug on the tab (`C3` vs `C6`, `C4` vs `C5`) and the route on the title, both of which
+stay.
+
+The API pair exists because the single route was ambiguous. Five of the six
+applications hydrate on their JSON list endpoint, Azera did not, and one route name
+could not say which of the two it had measured. So the hydrating route kept the name
+(`/api/items`, `C3`) and the unhydrated path became a route of its own
+(`/api/items-fast`, `C6`). Both return byte-identical JSON; only the row shape differs.
+The `matrix-jit-5r` grid was measured before the split, so its `/api/items` rows *are*
+the unhydrated path — `PUBLISHED_PATH_ALIASES` in `scripts/bench-report.py` publishes
+them as `C6`, and the alias expires on its own once a run records both routes. The
+current run, `matrix-warm-modes`, records `/api/items-fast` directly, so it publishes
+under its own name and the alias no longer applies to it.
 
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
 the only change between them was four micro-optimizations whose own measurements
@@ -221,6 +335,34 @@ the largest finding here was made: a 10% throughput gap between two servers was 
 difference in *server* CPU per request, invisible in wall clock, and fixing it moved
 the result more than any configuration change in the history of the harness.
 
+### What this harness does *not* vary: the runtime thread count
+
+Every published figure here was measured with Volucer's default, which is **one runtime
+worker thread per core** — 12 on the reference host, for every arm, in every run. No
+script in this repository sets `TOKIO_WORKER_THREADS`.
+
+That default was measured against a smaller count in the operations guide's
+[Sizing the runtime](https://github.com/sailantis/volucer/blob/main/docs/11-OPERATIONS.md#sizing-the-runtime)
+section, and the result is backend-shaped: with 96 `php-fpm` children in front of an
+`external` backend, 4 threads beat 12 by 8.7% at c=12 and 1.9% at c=400 for ~10% less
+front-end CPU; with a fast `upstream` origin, 8 beat 12 and 4 already lost 17% of
+throughput at c=100. Two threads is a cliff either way.
+
+So the omission is **not a fairness problem** — every arm got the same default, and the
+grid tops out at c=64/96, where the measured gain is smallest. It does mean the numbers
+here are not each arm's *best* configuration, and a Volucer row is therefore if anything
+understated. The sweep is not folded into the matrix on purpose: a thread dimension would
+multiply every cell by four to resolve a factor that moves by low single digits at these
+concurrencies, and the measurement already exists in the guide.
+
+Two further caveats worth stating rather than leaving to be discovered. **There is one
+runtime per listener**, so `TOKIO_WORKER_THREADS=4` on a deployment with `http` and
+`https` together is eight front-end threads, and the per-pool runtimes (`attach`, socket
+transport) are sized 2–4 from their slot count regardless of the variable. And the
+`volucer-attach` arm — the fastest in every table here — is precisely the shape where
+shrinking the runtime was measured *harmful*, because that front-end is CPU-bound rather
+than waiting.
+
 ## Layout
 
 ```
@@ -253,11 +395,21 @@ The harness, in the order a reader needs it:
 nothing else. `attach`, `prefork`, `external` and `frankenphp` are `matrix.sh` arms, so
 a claim about any of them comes from the matrix, not from `bench.sh`.
 
+Two of the warm shapes are no longer in the published grid, and the reason is worth
+keeping straight because the arms still exist and old runs still contain them:
+`volucer-tcp` is the loopback-port transport, which is meaningful only on Windows —
+where a socket is the default and a pipe is not available — and `volucer-fastcgi` is
+`spawn_cgi` at one process per slot, which `volucer-prefork` supersedes on the published
+page. Both remain runnable and both remain in `SERVER_ARMS` in `bench-report.py`, so a
+run that measured them still renders; `run-full-matrix.sh` says why the current grid
+does not.
+
 Diagnostics, kept because each one settled a question that was otherwise argued:
 
 | script | the question it answers |
 |---|---|
 | `diag-split.sh` | server CPU versus PHP-worker CPU, per arm |
+| `diag-transport.sh` | what the socket transport costs, and whether it is a round trip or a copy |
 | `diag-profile.sh` | `perf record` on the server process, flat symbol report |
 | `diag-slots.sh` | the pool's own slot-wait histogram against the client's p99 |
 | `diag-checksum.sh` | what the checksum cost, in CPU per request, across three builds |
@@ -317,10 +469,11 @@ python3 scripts/compare_runs.py results/raw-ddaada7.tsv results/raw.tsv
 
 | path | what it is |
 |---|---|
-| `results/run85-scale-items-2/` | **the published run**: 8 arms x 16/32/64 processes, `/items`, c=8-64 |
+| `results/matrix-warm-modes/` | **the current multi-endpoint run**: `attach`/`worker`/`unix` + 5 others, `/echo`, `/`, `/api/items-fast`, `/items-fast`, 5 rounds, JIT on |
+| `results/run85-scale-items-2/` | the earlier single-endpoint grid: 8 arms x 16/32/64 processes, `/items`, c=8-64, no JIT |
 | `results/run85-scale-items/` | the first pass of that grid, kept because its artefact is why the second exists |
 | `results/run85-scale-root/` | the same grid on the landing page `/` |
-| `results/matrix-jit-5r/` | the multi-endpoint run: `/echo`, `/`, `/api/items`, `/items-fast`, 5 rounds, JIT on |
+| `results/matrix-jit-5r/` | the previous multi-endpoint run: `/echo`, `/`, `/api/items`, `/items-fast`, 5 rounds, JIT on. Superseded by `matrix-warm-modes`, which replaces its `tcp` and `fastcgi` arms with `worker` and `unix` |
 | `results/matrix85/` | the 8.5 grid: which arms, how many workers, on one interpreter |
 | `results/matrix85-volucer-modes/` | one server in five shapes |
 | `results/matrix85-opcache/` | opcache on/off, and the wrk thread count as a variable |

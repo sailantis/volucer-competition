@@ -88,6 +88,9 @@ if (($argv[1] ?? '') === '--prefork') {
         exit(1);
     }
 
+    // The long form on purpose: `--prefork unix:/path` must win over the environment, because a
+    // benchmark's two arms are told apart by their own configuration rather than by a variable in
+    // the operator's shell. `serve($handler)` is the shape a deployment uses.
     Volucer\Supervisor::serve($relay, static function (Volucer\Request $request) use ($app): Volucer\Response {
         $result = $app->dispatch($request->method, $request->uri);
         // Drop this request's scope, or the next one inherits it. In a supervisor this matters

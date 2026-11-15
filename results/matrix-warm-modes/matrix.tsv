@@ -1,0 +1,1441 @@
+path	arm	workers	opcache	conc	round	threads	rps	p50	p99	errors	children	proc_kind
+/echo	volucer-attach	8	on	32	1	12	60175.63	372.00us	1.03ms	0		connections
+/echo	volucer-attach	8	on	64	1	12	59742.29	0.99ms	3.52ms	0		connections
+/echo	volucer-attach	8	on	96	1	12	58725.31	1.63ms	6.20ms	0		connections
+/	volucer-attach	8	on	32	1	12	49271.21	462.00us	1.22ms	0		connections
+/	volucer-attach	8	on	64	1	12	50985.87	1.16ms	4.11ms	0		connections
+/	volucer-attach	8	on	96	1	12	53325.15	1.80ms	6.96ms	0		connections
+/api/items-fast	volucer-attach	8	on	32	1	12	43118.70	529.00us	1.41ms	0		connections
+/api/items-fast	volucer-attach	8	on	64	1	12	42525.80	1.40ms	4.72ms	0		connections
+/api/items-fast	volucer-attach	8	on	96	1	12	43860.52	2.20ms	7.95ms	0		connections
+/items-fast	volucer-attach	8	on	32	1	12	32351.48	708.00us	1.87ms	0		connections
+/items-fast	volucer-attach	8	on	64	1	12	32562.39	1.83ms	6.04ms	0		connections
+/items-fast	volucer-attach	8	on	96	1	12	32741.31	2.94ms	10.25ms	0		connections
+/echo	volucer-attach	16	on	32	1	12	75681.11	290.00us	818.00us	0		connections
+/echo	volucer-attach	16	on	64	1	12	84818.55	666.00us	1.87ms	0		connections
+/echo	volucer-attach	16	on	96	1	12	84342.88	1.09ms	3.32ms	0		connections
+/	volucer-attach	16	on	32	1	12	64221.86	341.00us	0.94ms	0		connections
+/	volucer-attach	16	on	64	1	12	72507.06	777.00us	2.19ms	0		connections
+/	volucer-attach	16	on	96	1	12	74001.77	1.25ms	3.72ms	0		connections
+/api/items-fast	volucer-attach	16	on	32	1	12	50608.98	443.00us	1.04ms	0		connections
+/api/items-fast	volucer-attach	16	on	64	1	12	55448.31	1.04ms	2.65ms	0		connections
+/api/items-fast	volucer-attach	16	on	96	1	12	54892.53	1.71ms	4.86ms	0		connections
+/items-fast	volucer-attach	16	on	32	1	12	38579.98	583.00us	1.34ms	0		connections
+/items-fast	volucer-attach	16	on	64	1	12	41489.38	1.39ms	3.47ms	0		connections
+/items-fast	volucer-attach	16	on	96	1	12	41668.96	2.27ms	6.21ms	0		connections
+/echo	volucer-attach	32	on	32	1	12	78450.77	281.00us	754.00us	0		connections
+/echo	volucer-attach	32	on	64	1	12	106425.86	521.00us	1.42ms	0		connections
+/echo	volucer-attach	32	on	96	1	12	110814.22	815.00us	2.06ms	0		connections
+/	volucer-attach	32	on	32	1	12	68981.16	323.00us	799.00us	0		connections
+/	volucer-attach	32	on	64	1	12	91540.09	606.00us	1.65ms	0		connections
+/	volucer-attach	32	on	96	1	12	96183.83	0.94ms	2.39ms	0		connections
+/api/items-fast	volucer-attach	32	on	32	1	12	52955.82	421.00us	1.00ms	0		connections
+/api/items-fast	volucer-attach	32	on	64	1	12	67255.22	826.00us	2.19ms	0		connections
+/api/items-fast	volucer-attach	32	on	96	1	12	72279.52	1.25ms	3.14ms	0		connections
+/items-fast	volucer-attach	32	on	32	1	12	38954.64	580.00us	1.26ms	0		connections
+/items-fast	volucer-attach	32	on	64	1	12	48530.03	1.16ms	2.71ms	0		connections
+/items-fast	volucer-attach	32	on	96	1	12	50731.37	1.80ms	4.20ms	0		connections
+/echo	volucer-worker	8	on	32	1	12	69209.66	314.00us	1.02ms	0		processes
+/echo	volucer-worker	8	on	64	1	12	74042.13	776.00us	2.97ms	0		processes
+/echo	volucer-worker	8	on	96	1	12	78285.11	1.19ms	4.90ms	0		processes
+/	volucer-worker	8	on	32	1	12	61421.41	357.00us	1.09ms	0		processes
+/	volucer-worker	8	on	64	1	12	58407.03	1.00ms	3.94ms	0		processes
+/	volucer-worker	8	on	96	1	12	66540.00	1.41ms	5.77ms	0		processes
+/api/items-fast	volucer-worker	8	on	32	1	12	47332.25	475.00us	1.33ms	0		processes
+/api/items-fast	volucer-worker	8	on	64	1	12	50795.85	1.15ms	4.51ms	0		processes
+/api/items-fast	volucer-worker	8	on	96	1	12	47899.16	2.02ms	8.52ms	0		processes
+/items-fast	volucer-worker	8	on	32	1	12	35377.29	646.00us	1.77ms	0		processes
+/items-fast	volucer-worker	8	on	64	1	12	33174.17	1.80ms	6.58ms	0		processes
+/items-fast	volucer-worker	8	on	96	1	12	34273.98	2.83ms	11.15ms	0		processes
+/echo	volucer-worker	16	on	32	1	12	73269.66	291.00us	1.06ms	0		processes
+/echo	volucer-worker	16	on	64	1	12	90458.11	603.00us	2.11ms	0		processes
+/echo	volucer-worker	16	on	96	1	12	97838.68	0.91ms	3.27ms	0		processes
+/	volucer-worker	16	on	32	1	12	63213.74	339.00us	1.14ms	0		processes
+/	volucer-worker	16	on	64	1	12	76748.42	721.00us	2.46ms	0		processes
+/	volucer-worker	16	on	96	1	12	85722.35	1.04ms	3.68ms	0		processes
+/api/items-fast	volucer-worker	16	on	32	1	12	50585.01	436.00us	1.14ms	0		processes
+/api/items-fast	volucer-worker	16	on	64	1	12	59898.99	0.93ms	2.93ms	0		processes
+/api/items-fast	volucer-worker	16	on	96	1	12	63330.19	1.43ms	4.96ms	0		processes
+/items-fast	volucer-worker	16	on	32	1	12	38473.60	585.00us	1.36ms	0		processes
+/items-fast	volucer-worker	16	on	64	1	12	43927.95	1.29ms	3.82ms	0		processes
+/items-fast	volucer-worker	16	on	96	1	12	45293.90	2.07ms	7.04ms	0		processes
+/echo	volucer-worker	32	on	32	1	12	71324.31	299.00us	1.07ms	0		processes
+/echo	volucer-worker	32	on	64	1	12	94203.26	568.00us	2.13ms	0		processes
+/echo	volucer-worker	32	on	96	1	12	103995.88	833.00us	3.05ms	0		processes
+/	volucer-worker	32	on	32	1	12	62966.36	340.00us	1.13ms	0		processes
+/	volucer-worker	32	on	64	1	12	79579.81	676.00us	2.39ms	0		processes
+/	volucer-worker	32	on	96	1	12	88156.19	0.99ms	3.47ms	0		processes
+/api/items-fast	volucer-worker	32	on	32	1	12	47653.84	467.00us	1.24ms	0		processes
+/api/items-fast	volucer-worker	32	on	64	1	12	59313.45	0.94ms	2.73ms	0		processes
+/api/items-fast	volucer-worker	32	on	96	1	12	65055.99	1.37ms	4.02ms	0		processes
+/items-fast	volucer-worker	32	on	32	1	12	35688.37	630.00us	1.46ms	0		processes
+/items-fast	volucer-worker	32	on	64	1	12	42061.89	1.34ms	3.23ms	0		processes
+/items-fast	volucer-worker	32	on	96	1	12	44298.20	2.05ms	5.18ms	0		processes
+/echo	volucer-unix	8	on	32	1	12	54778.15	411.00us	1.13ms	0		processes
+/echo	volucer-unix	8	on	64	1	12	54159.75	1.10ms	3.86ms	0		processes
+/echo	volucer-unix	8	on	96	1	12	55381.04	1.75ms	6.60ms	0		processes
+/	volucer-unix	8	on	32	1	12	50239.62	439.00us	1.77ms	0		processes
+/	volucer-unix	8	on	64	1	12	46051.53	1.29ms	4.52ms	0		processes
+/	volucer-unix	8	on	96	1	12	46065.77	2.10ms	7.84ms	0		processes
+/api/items-fast	volucer-unix	8	on	32	1	12	36930.01	618.00us	1.68ms	0		processes
+/api/items-fast	volucer-unix	8	on	64	1	12	40110.13	1.48ms	4.96ms	0		processes
+/api/items-fast	volucer-unix	8	on	96	1	12	40512.87	2.39ms	8.56ms	0		processes
+/items-fast	volucer-unix	8	on	32	1	12	27979.58	820.00us	2.12ms	0		processes
+/items-fast	volucer-unix	8	on	64	1	12	29843.86	1.99ms	6.45ms	0		processes
+/items-fast	volucer-unix	8	on	96	1	12	29993.67	3.21ms	11.17ms	0		processes
+/echo	volucer-unix	16	on	32	1	12	65136.46	337.00us	0.96ms	0		processes
+/echo	volucer-unix	16	on	64	1	12	73393.35	774.00us	2.12ms	0		processes
+/echo	volucer-unix	16	on	96	1	12	73235.37	1.28ms	3.84ms	0		processes
+/	volucer-unix	16	on	32	1	12	55495.30	399.00us	1.05ms	0		processes
+/	volucer-unix	16	on	64	1	12	61449.37	0.93ms	2.50ms	0		processes
+/	volucer-unix	16	on	96	1	12	61661.79	1.52ms	4.47ms	0		processes
+/api/items-fast	volucer-unix	16	on	32	1	12	43001.56	524.00us	1.23ms	0		processes
+/api/items-fast	volucer-unix	16	on	64	1	12	46792.84	1.24ms	3.10ms	0		processes
+/api/items-fast	volucer-unix	16	on	96	1	12	47223.89	2.01ms	5.59ms	0		processes
+/items-fast	volucer-unix	16	on	32	1	12	32942.39	690.00us	1.51ms	0		processes
+/items-fast	volucer-unix	16	on	64	1	12	34610.41	1.69ms	4.02ms	0		processes
+/items-fast	volucer-unix	16	on	96	1	12	36732.02	2.59ms	6.98ms	0		processes
+/echo	volucer-unix	32	on	32	1	12	65351.34	338.00us	0.93ms	0		processes
+/echo	volucer-unix	32	on	64	1	12	85476.60	654.00us	1.81ms	0		processes
+/echo	volucer-unix	32	on	96	1	12	89076.88	1.02ms	2.62ms	0		processes
+/	volucer-unix	32	on	32	1	12	53831.09	414.00us	1.07ms	0		processes
+/	volucer-unix	32	on	64	1	12	71558.09	780.00us	2.13ms	0		processes
+/	volucer-unix	32	on	96	1	12	75927.68	1.19ms	3.01ms	0		processes
+/api/items-fast	volucer-unix	32	on	32	1	12	41435.03	542.00us	1.33ms	0		processes
+/api/items-fast	volucer-unix	32	on	64	1	12	52765.44	1.07ms	2.59ms	0		processes
+/api/items-fast	volucer-unix	32	on	96	1	12	54856.89	1.67ms	3.93ms	0		processes
+/items-fast	volucer-unix	32	on	32	1	12	32273.32	701.00us	1.55ms	0		processes
+/items-fast	volucer-unix	32	on	64	1	12	39439.97	1.44ms	3.22ms	0		processes
+/items-fast	volucer-unix	32	on	96	1	12	39976.08	2.31ms	5.10ms	0		processes
+/echo	volucer-prefork	1	on	32	1	12	25628.81	0.90ms	2.13ms	0	8	slots+children
+/echo	volucer-prefork	1	on	64	1	12	26685.69	2.21ms	6.46ms	0	8	slots+children
+/echo	volucer-prefork	1	on	96	1	12	27151.59	3.50ms	10.77ms	0	8	slots+children
+/	volucer-prefork	1	on	32	1	12	20681.17	1.11ms	2.68ms	0	8	slots+children
+/	volucer-prefork	1	on	64	1	12	21321.50	2.77ms	8.13ms	0	8	slots+children
+/	volucer-prefork	1	on	96	1	12	20837.07	4.55ms	13.97ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	32	1	12	9389.24	2.45ms	5.70ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	64	1	12	9445.35	6.30ms	17.07ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	96	1	12	9345.85	10.22ms	29.33ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	32	1	12	8300.27	2.81ms	6.36ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	64	1	12	8341.54	7.14ms	19.31ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	96	1	12	8241.37	11.62ms	32.65ms	0	8	slots+children
+/echo	volucer-prefork	1	on	32	1	12	31802.52	714.00us	1.53ms	0	16	slots+children
+/echo	volucer-prefork	1	on	64	1	12	33003.33	1.78ms	4.13ms	0	16	slots+children
+/echo	volucer-prefork	1	on	96	1	12	34042.65	2.80ms	7.21ms	0	16	slots+children
+/	volucer-prefork	1	on	32	1	12	24581.86	0.93ms	1.94ms	0	16	slots+children
+/	volucer-prefork	1	on	64	1	12	26449.73	2.22ms	5.25ms	0	16	slots+children
+/	volucer-prefork	1	on	96	1	12	26988.74	3.52ms	9.18ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	32	1	12	12440.63	1.84ms	3.95ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	64	1	12	12633.70	4.65ms	11.55ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	96	1	12	12700.40	7.49ms	19.52ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	32	1	12	10539.71	2.17ms	4.80ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	64	1	12	10571.68	5.57ms	13.17ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	96	1	12	10609.90	8.97ms	23.53ms	0	16	slots+children
+/echo	volucer-prefork	1	on	32	1	12	30576.24	740.00us	1.59ms	0	32	slots+children
+/echo	volucer-prefork	1	on	64	1	12	39046.73	1.47ms	3.00ms	0	32	slots+children
+/echo	volucer-prefork	1	on	96	1	12	40089.06	2.32ms	4.85ms	0	32	slots+children
+/	volucer-prefork	1	on	32	1	12	23652.98	0.95ms	2.03ms	0	32	slots+children
+/	volucer-prefork	1	on	64	1	12	30053.51	1.92ms	3.74ms	0	32	slots+children
+/	volucer-prefork	1	on	96	1	12	30686.46	3.05ms	6.20ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	32	1	12	12394.99	1.81ms	4.05ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	64	1	12	15057.18	3.87ms	7.22ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	96	1	12	15263.37	6.18ms	12.39ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	32	1	12	10404.50	2.17ms	4.90ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	64	1	12	12429.71	4.74ms	8.71ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	96	1	12	12233.15	7.71ms	16.19ms	0	32	slots+children
+/echo	volucer-external	8	on	32	1	12	25485.44	1.04ms	2.01ms	0		fpm-children
+/echo	volucer-external	8	on	64	1	12	25160.77	3.31ms	5.20ms	0		fpm-children
+/echo	volucer-external	8	on	96	1	12	25277.57	5.12ms	8.34ms	0		fpm-children
+/	volucer-external	8	on	32	1	12	20517.25	1.30ms	2.51ms	0		fpm-children
+/	volucer-external	8	on	64	1	12	20388.42	3.92ms	6.54ms	0		fpm-children
+/	volucer-external	8	on	96	1	12	20054.24	5.37ms	10.72ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	32	1	12	9058.59	1.12ms	6.62ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	64	1	12	9147.32	7.27ms	17.15ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	96	1	12	9258.00	11.56ms	26.07ms	0		fpm-children
+/items-fast	volucer-external	8	on	32	1	12	8085.82	1.17ms	7.91ms	0		fpm-children
+/items-fast	volucer-external	8	on	64	1	12	8089.36	8.44ms	20.11ms	0		fpm-children
+/items-fast	volucer-external	8	on	96	1	12	8195.35	13.79ms	31.67ms	0		fpm-children
+/echo	volucer-external	16	on	32	1	12	30216.26	752.00us	1.64ms	0		fpm-children
+/echo	volucer-external	16	on	64	1	12	32462.98	2.25ms	3.84ms	0		fpm-children
+/echo	volucer-external	16	on	96	1	12	32341.28	4.03ms	6.19ms	0		fpm-children
+/	volucer-external	16	on	32	1	12	24190.94	0.94ms	1.97ms	0		fpm-children
+/	volucer-external	16	on	64	1	12	24914.97	3.02ms	4.70ms	0		fpm-children
+/	volucer-external	16	on	96	1	12	25538.71	5.21ms	7.41ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	32	1	12	12412.42	1.89ms	4.01ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	64	1	12	12547.04	6.22ms	9.14ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	96	1	12	12558.68	10.89ms	14.37ms	0		fpm-children
+/items-fast	volucer-external	16	on	32	1	12	10490.17	2.25ms	4.63ms	0		fpm-children
+/items-fast	volucer-external	16	on	64	1	12	10564.57	7.42ms	10.70ms	0		fpm-children
+/items-fast	volucer-external	16	on	96	1	12	10537.71	12.99ms	17.22ms	0		fpm-children
+/echo	volucer-external	32	on	32	1	12	27689.40	807.00us	1.86ms	0		fpm-children
+/echo	volucer-external	32	on	64	1	12	37478.25	1.56ms	3.55ms	0		fpm-children
+/echo	volucer-external	32	on	96	1	12	37652.59	2.90ms	5.19ms	0		fpm-children
+/	volucer-external	32	on	32	1	12	21757.42	1.03ms	2.33ms	0		fpm-children
+/	volucer-external	32	on	64	1	12	29019.53	2.04ms	4.23ms	0		fpm-children
+/	volucer-external	32	on	96	1	12	29203.45	3.84ms	6.46ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	32	1	12	11830.91	1.88ms	4.56ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	64	1	12	14520.05	4.33ms	7.47ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	96	1	12	14446.74	8.15ms	11.79ms	0		fpm-children
+/items-fast	volucer-external	32	on	32	1	12	10027.28	2.23ms	5.24ms	0		fpm-children
+/items-fast	volucer-external	32	on	64	1	12	12154.08	5.22ms	9.24ms	0		fpm-children
+/items-fast	volucer-external	32	on	96	1	12	11986.82	9.87ms	14.10ms	0		fpm-children
+/echo	rr	8	on	32	1	12	51650.15	435.00us	1.04ms	0		processes
+/echo	rr	8	on	64	1	12	51925.43	1.11ms	1.95ms	0		processes
+/echo	rr	8	on	96	1	12	51494.16	1.78ms	3.07ms	0		processes
+/	rr	8	on	32	1	12	42781.27	515.00us	1.26ms	0		processes
+/	rr	8	on	64	1	12	43365.07	1.30ms	2.31ms	0		processes
+/	rr	8	on	96	1	12	43600.69	2.08ms	3.49ms	0		processes
+/api/items-fast	rr	8	on	32	1	12	37412.62	600.00us	1.30ms	0		processes
+/api/items-fast	rr	8	on	64	1	12	37294.54	1.54ms	2.60ms	0		processes
+/api/items-fast	rr	8	on	96	1	12	38076.39	2.43ms	3.88ms	0		processes
+/items-fast	rr	8	on	32	1	12	26035.37	0.87ms	1.80ms	0		processes
+/items-fast	rr	8	on	64	1	12	26338.68	2.20ms	3.50ms	0		processes
+/items-fast	rr	8	on	96	1	12	26156.42	3.58ms	5.25ms	0		processes
+/echo	rr	16	on	32	1	12	66344.34	314.00us	1.23ms	0		processes
+/echo	rr	16	on	64	1	12	67726.56	821.00us	1.98ms	0		processes
+/echo	rr	16	on	96	1	12	68861.40	1.30ms	2.73ms	0		processes
+/	rr	16	on	32	1	12	54009.43	381.00us	1.52ms	0		processes
+/	rr	16	on	64	1	12	54086.37	1.02ms	2.36ms	0		processes
+/	rr	16	on	96	1	12	53074.59	1.68ms	3.48ms	0		processes
+/api/items-fast	rr	16	on	32	1	12	44955.87	471.00us	1.64ms	0		processes
+/api/items-fast	rr	16	on	64	1	12	45405.18	1.24ms	2.58ms	0		processes
+/api/items-fast	rr	16	on	96	1	12	45852.10	1.98ms	3.71ms	0		processes
+/items-fast	rr	16	on	32	1	12	31075.85	685.00us	2.19ms	0		processes
+/items-fast	rr	16	on	64	1	12	31123.39	1.83ms	3.55ms	0		processes
+/items-fast	rr	16	on	96	1	12	30713.08	3.00ms	5.16ms	0		processes
+/echo	rr	32	on	32	1	12	57954.85	367.00us	1.22ms	0		processes
+/echo	rr	32	on	64	1	12	74163.37	697.00us	3.11ms	0		processes
+/echo	rr	32	on	96	1	12	73666.28	1.16ms	3.72ms	0		processes
+/	rr	32	on	32	1	12	46814.14	450.00us	1.55ms	0		processes
+/	rr	32	on	64	1	12	57221.65	0.91ms	3.59ms	0		processes
+/	rr	32	on	96	1	12	56643.00	1.52ms	4.43ms	0		processes
+/api/items-fast	rr	32	on	32	1	12	38533.93	553.00us	1.73ms	0		processes
+/api/items-fast	rr	32	on	64	1	12	45430.55	1.20ms	3.77ms	0		processes
+/api/items-fast	rr	32	on	96	1	12	45266.89	1.98ms	4.81ms	0		processes
+/items-fast	rr	32	on	32	1	12	27054.60	784.00us	2.40ms	0		processes
+/items-fast	rr	32	on	64	1	12	32197.77	1.71ms	4.77ms	0		processes
+/items-fast	rr	32	on	96	1	12	31697.97	2.84ms	6.55ms	0		processes
+/echo	frankenphp	8	on	32	1	12	62871.30	311.00us	1.50ms	0		threads
+/echo	frankenphp	8	on	64	1	12	69027.30	749.00us	2.99ms	0		threads
+/echo	frankenphp	8	on	96	1	12	73141.06	1.17ms	4.32ms	0		threads
+/	frankenphp	8	on	32	1	12	29637.44	693.00us	2.26ms	0		threads
+/	frankenphp	8	on	64	1	12	30047.28	1.84ms	3.91ms	0		threads
+/	frankenphp	8	on	96	1	12	30987.51	2.90ms	5.25ms	0		threads
+/api/items-fast	frankenphp	8	on	32	1	12	51999.81	373.00us	1.74ms	0		threads
+/api/items-fast	frankenphp	8	on	64	1	12	59496.54	0.86ms	3.34ms	0		threads
+/api/items-fast	frankenphp	8	on	96	1	12	61797.45	1.37ms	4.86ms	0		threads
+/items-fast	frankenphp	8	on	32	1	12	23100.47	0.95ms	2.30ms	0		threads
+/items-fast	frankenphp	8	on	64	1	12	23341.02	2.43ms	4.43ms	0		threads
+/items-fast	frankenphp	8	on	96	1	12	23374.31	3.94ms	6.31ms	0		threads
+/echo	frankenphp	16	on	32	1	12	52739.78	367.00us	2.38ms	0		threads
+/echo	frankenphp	16	on	64	1	12	49418.34	1.11ms	3.73ms	0		threads
+/echo	frankenphp	16	on	96	1	12	50386.86	1.78ms	5.49ms	0		threads
+/	frankenphp	16	on	32	1	12	24231.65	832.00us	4.05ms	0		threads
+/	frankenphp	16	on	64	1	12	25369.91	2.15ms	5.49ms	0		threads
+/	frankenphp	16	on	96	1	12	25175.87	3.56ms	7.02ms	0		threads
+/api/items-fast	frankenphp	16	on	32	1	12	40077.14	512.00us	2.12ms	0		threads
+/api/items-fast	frankenphp	16	on	64	1	12	38986.69	1.43ms	4.58ms	0		threads
+/api/items-fast	frankenphp	16	on	96	1	12	40559.87	2.24ms	6.53ms	0		threads
+/items-fast	frankenphp	16	on	32	1	12	18222.01	1.14ms	4.51ms	0		threads
+/items-fast	frankenphp	16	on	64	1	12	18842.00	2.94ms	6.81ms	0		threads
+/items-fast	frankenphp	16	on	96	1	12	16218.29	4.83ms	8.70ms	0		threads
+/echo	frankenphp	32	on	32	1	12	49486.93	380.00us	2.62ms	0		threads
+/echo	frankenphp	32	on	64	1	12	42788.54	1.23ms	5.14ms	0		threads
+/echo	frankenphp	32	on	96	1	12	44656.08	1.93ms	5.93ms	0		threads
+/	frankenphp	32	on	32	1	12	17764.59	1.04ms	4.65ms	0		threads
+/	frankenphp	32	on	64	1	12	FAIL	?	?	0		threads
+/	frankenphp	32	on	96	1	12	8886.04	3.53ms	10.24ms	1		threads
+/api/items-fast	frankenphp	32	on	32	1	12	38956.67	519.00us	2.29ms	0		threads
+/api/items-fast	frankenphp	32	on	64	1	12	31896.73	1.68ms	6.03ms	0		threads
+/api/items-fast	frankenphp	32	on	96	1	12	22606.10	2.46ms	7.25ms	0		threads
+/items-fast	frankenphp	32	on	32	1	12	FAIL	?	?	0		threads
+/items-fast	frankenphp	32	on	64	1	12	10081.64	2.88ms	11.07ms	1		threads
+/items-fast	frankenphp	32	on	96	1	12	18039.24	4.89ms	13.25ms	0		threads
+/echo	fpm	8	on	32	1	12	32797.35	711.00us	1.04ms	0		fpm-children
+/echo	fpm	8	on	64	1	12	33713.56	1.75ms	2.25ms	0		fpm-children
+/echo	fpm	8	on	96	1	12	33015.64	2.87ms	3.66ms	0		fpm-children
+/	fpm	8	on	32	1	12	23010.63	1.01ms	1.45ms	0		fpm-children
+/	fpm	8	on	64	1	12	23089.12	2.56ms	3.27ms	0		fpm-children
+/	fpm	8	on	96	1	12	22765.59	4.17ms	5.32ms	0		fpm-children
+/api/items-fast	fpm	8	on	32	1	12	9385.32	2.43ms	3.98ms	0		fpm-children
+/api/items-fast	fpm	8	on	64	1	12	9463.56	6.23ms	7.78ms	0		fpm-children
+/api/items-fast	fpm	8	on	96	1	12	9563.94	9.96ms	11.85ms	0		fpm-children
+/items-fast	fpm	8	on	32	1	12	8323.24	2.80ms	4.15ms	0		fpm-children
+/items-fast	fpm	8	on	64	1	12	8257.09	7.22ms	8.74ms	0		fpm-children
+/items-fast	fpm	8	on	96	1	12	8298.13	11.54ms	13.47ms	0		fpm-children
+/echo	fpm	16	on	32	1	12	37663.37	602.00us	1.26ms	0		fpm-children
+/echo	fpm	16	on	64	1	12	37254.03	1.57ms	2.30ms	0		fpm-children
+/echo	fpm	16	on	96	1	12	37511.28	2.53ms	3.32ms	0		fpm-children
+/	fpm	16	on	32	1	12	27590.23	824.00us	1.62ms	0		fpm-children
+/	fpm	16	on	64	1	12	27072.75	2.17ms	3.08ms	0		fpm-children
+/	fpm	16	on	96	1	12	26817.85	3.52ms	4.55ms	0		fpm-children
+/api/items-fast	fpm	16	on	32	1	12	12900.79	1.76ms	3.41ms	0		fpm-children
+/api/items-fast	fpm	16	on	64	1	12	12885.05	4.55ms	6.29ms	0		fpm-children
+/api/items-fast	fpm	16	on	96	1	12	12905.56	7.36ms	9.27ms	0		fpm-children
+/items-fast	fpm	16	on	32	1	12	10791.35	2.14ms	3.86ms	0		fpm-children
+/items-fast	fpm	16	on	64	1	12	10701.86	5.51ms	7.52ms	0		fpm-children
+/items-fast	fpm	16	on	96	1	12	10777.83	8.82ms	10.87ms	0		fpm-children
+/echo	fpm	32	on	32	1	12	35350.66	619.00us	1.75ms	0		fpm-children
+/echo	fpm	32	on	64	1	12	41485.50	1.35ms	3.40ms	0		fpm-children
+/echo	fpm	32	on	96	1	12	40275.82	2.28ms	4.22ms	0		fpm-children
+/	fpm	32	on	32	1	12	26304.78	830.00us	2.23ms	0		fpm-children
+/	fpm	32	on	64	1	12	30071.78	1.88ms	3.95ms	0		fpm-children
+/	fpm	32	on	96	1	12	30403.71	3.04ms	5.11ms	0		fpm-children
+/api/items-fast	fpm	32	on	32	1	12	13454.89	1.63ms	4.42ms	0		fpm-children
+/api/items-fast	fpm	32	on	64	1	12	14767.12	3.91ms	6.51ms	0		fpm-children
+/api/items-fast	fpm	32	on	96	1	12	14696.96	6.39ms	9.09ms	0		fpm-children
+/items-fast	fpm	32	on	32	1	12	11299.04	1.95ms	4.93ms	0		fpm-children
+/items-fast	fpm	32	on	64	1	12	12173.11	4.74ms	7.63ms	0		fpm-children
+/items-fast	fpm	32	on	96	1	12	12104.80	7.77ms	10.77ms	0		fpm-children
+/echo	volucer-attach	16	on	32	2	12	76367.29	287.00us	792.00us	0		connections
+/echo	volucer-attach	16	on	64	2	12	86368.50	659.00us	1.79ms	0		connections
+/echo	volucer-attach	16	on	96	2	12	86462.74	1.07ms	3.25ms	0		connections
+/	volucer-attach	16	on	32	2	12	65865.91	336.00us	0.88ms	0		connections
+/	volucer-attach	16	on	64	2	12	73217.03	768.00us	2.13ms	0		connections
+/	volucer-attach	16	on	96	2	12	73704.25	1.26ms	3.75ms	0		connections
+/api/items-fast	volucer-attach	16	on	32	2	12	51347.81	435.00us	1.03ms	0		connections
+/api/items-fast	volucer-attach	16	on	64	2	12	56058.45	1.02ms	2.61ms	0		connections
+/api/items-fast	volucer-attach	16	on	96	2	12	56398.14	1.66ms	4.72ms	0		connections
+/items-fast	volucer-attach	16	on	32	2	12	38234.98	590.00us	1.32ms	0		connections
+/items-fast	volucer-attach	16	on	64	2	12	41819.83	1.38ms	3.45ms	0		connections
+/items-fast	volucer-attach	16	on	96	2	12	40220.92	2.36ms	6.40ms	0		connections
+/echo	volucer-attach	32	on	32	2	12	78179.57	280.00us	776.00us	0		connections
+/echo	volucer-attach	32	on	64	2	12	105207.56	525.00us	1.48ms	0		connections
+/echo	volucer-attach	32	on	96	2	12	110482.49	819.00us	2.10ms	0		connections
+/	volucer-attach	32	on	32	2	12	69349.90	323.00us	758.00us	0		connections
+/	volucer-attach	32	on	64	2	12	94144.68	596.00us	1.49ms	0		connections
+/	volucer-attach	32	on	96	2	12	97644.28	0.93ms	2.26ms	0		connections
+/api/items-fast	volucer-attach	32	on	32	2	12	53503.33	420.00us	0.95ms	0		connections
+/api/items-fast	volucer-attach	32	on	64	2	12	68346.15	818.00us	2.11ms	0		connections
+/api/items-fast	volucer-attach	32	on	96	2	12	72942.22	1.25ms	3.07ms	0		connections
+/items-fast	volucer-attach	32	on	32	2	12	38939.70	579.00us	1.26ms	0		connections
+/items-fast	volucer-attach	32	on	64	2	12	49133.73	1.15ms	2.70ms	0		connections
+/items-fast	volucer-attach	32	on	96	2	12	51334.17	1.78ms	4.13ms	0		connections
+/echo	volucer-worker	8	on	32	2	12	67396.26	326.00us	0.99ms	0		processes
+/echo	volucer-worker	8	on	64	2	12	71768.08	802.00us	3.04ms	0		processes
+/echo	volucer-worker	8	on	96	2	12	77724.68	1.20ms	4.90ms	0		processes
+/	volucer-worker	8	on	32	2	12	60925.70	360.00us	1.10ms	0		processes
+/	volucer-worker	8	on	64	2	12	62722.53	0.92ms	3.56ms	0		processes
+/	volucer-worker	8	on	96	2	12	65077.06	1.46ms	6.02ms	0		processes
+/api/items-fast	volucer-worker	8	on	32	2	12	47973.25	466.00us	1.33ms	0		processes
+/api/items-fast	volucer-worker	8	on	64	2	12	48846.65	1.21ms	4.72ms	0		processes
+/api/items-fast	volucer-worker	8	on	96	2	12	47395.13	2.06ms	8.62ms	0		processes
+/items-fast	volucer-worker	8	on	32	2	12	33779.50	677.00us	1.87ms	0		processes
+/items-fast	volucer-worker	8	on	64	2	12	34969.67	1.70ms	6.33ms	0		processes
+/items-fast	volucer-worker	8	on	96	2	12	34101.40	2.84ms	11.24ms	0		processes
+/echo	volucer-worker	16	on	32	2	12	72005.25	296.00us	1.02ms	0		processes
+/echo	volucer-worker	16	on	64	2	12	89641.48	609.00us	2.14ms	0		processes
+/echo	volucer-worker	16	on	96	2	12	97368.60	0.92ms	3.29ms	0		processes
+/	volucer-worker	16	on	32	2	12	63338.52	338.00us	1.16ms	0		processes
+/	volucer-worker	16	on	64	2	12	77119.96	719.00us	2.39ms	0		processes
+/	volucer-worker	16	on	96	2	12	83999.27	1.07ms	3.72ms	0		processes
+/api/items-fast	volucer-worker	16	on	32	2	12	51158.53	430.00us	1.15ms	0		processes
+/api/items-fast	volucer-worker	16	on	64	2	12	59236.37	0.94ms	2.95ms	0		processes
+/api/items-fast	volucer-worker	16	on	96	2	12	61672.34	1.49ms	5.18ms	0		processes
+/items-fast	volucer-worker	16	on	32	2	12	38773.59	580.00us	1.34ms	0		processes
+/items-fast	volucer-worker	16	on	64	2	12	43802.64	1.30ms	3.83ms	0		processes
+/items-fast	volucer-worker	16	on	96	2	12	45364.81	2.06ms	6.98ms	0		processes
+/echo	volucer-worker	32	on	32	2	12	69553.38	308.00us	1.12ms	0		processes
+/echo	volucer-worker	32	on	64	2	12	93992.70	569.00us	2.17ms	0		processes
+/echo	volucer-worker	32	on	96	2	12	105107.50	822.00us	3.07ms	0		processes
+/	volucer-worker	32	on	32	2	12	61926.46	348.00us	1.14ms	0		processes
+/	volucer-worker	32	on	64	2	12	79661.13	676.00us	2.42ms	0		processes
+/	volucer-worker	32	on	96	2	12	88134.17	0.99ms	3.44ms	0		processes
+/api/items-fast	volucer-worker	32	on	32	2	12	47012.83	474.00us	1.23ms	0		processes
+/api/items-fast	volucer-worker	32	on	64	2	12	58056.41	0.96ms	2.74ms	0		processes
+/api/items-fast	volucer-worker	32	on	96	2	12	63032.67	1.41ms	4.06ms	0		processes
+/items-fast	volucer-worker	32	on	32	2	12	35381.20	637.00us	1.46ms	0		processes
+/items-fast	volucer-worker	32	on	64	2	12	41824.77	1.35ms	3.23ms	0		processes
+/items-fast	volucer-worker	32	on	96	2	12	44010.89	2.06ms	5.20ms	0		processes
+/echo	volucer-unix	8	on	32	2	12	53611.22	422.00us	1.13ms	0		processes
+/echo	volucer-unix	8	on	64	2	12	52761.03	1.13ms	3.90ms	0		processes
+/echo	volucer-unix	8	on	96	2	12	56412.18	1.72ms	6.52ms	0		processes
+/	volucer-unix	8	on	32	2	12	47503.48	476.00us	1.30ms	0		processes
+/	volucer-unix	8	on	64	2	12	49344.34	1.20ms	4.29ms	0		processes
+/	volucer-unix	8	on	96	2	12	49013.57	1.96ms	7.45ms	0		processes
+/api/items-fast	volucer-unix	8	on	32	2	12	39060.31	580.00us	1.56ms	0		processes
+/api/items-fast	volucer-unix	8	on	64	2	12	38189.32	1.56ms	5.16ms	0		processes
+/api/items-fast	volucer-unix	8	on	96	2	12	38830.51	2.49ms	8.79ms	0		processes
+/items-fast	volucer-unix	8	on	32	2	12	28371.05	809.00us	2.09ms	0		processes
+/items-fast	volucer-unix	8	on	64	2	12	30810.99	1.92ms	6.40ms	0		processes
+/items-fast	volucer-unix	8	on	96	2	12	31346.63	3.06ms	10.74ms	0		processes
+/echo	volucer-unix	16	on	32	2	12	65539.96	335.00us	0.94ms	0		processes
+/echo	volucer-unix	16	on	64	2	12	72509.84	786.00us	2.12ms	0		processes
+/echo	volucer-unix	16	on	96	2	12	73352.70	1.28ms	3.82ms	0		processes
+/	volucer-unix	16	on	32	2	12	54885.26	404.00us	1.05ms	0		processes
+/	volucer-unix	16	on	64	2	12	61555.58	0.93ms	2.53ms	0		processes
+/	volucer-unix	16	on	96	2	12	62644.89	1.50ms	4.38ms	0		processes
+/api/items-fast	volucer-unix	16	on	32	2	12	43926.68	511.00us	1.22ms	0		processes
+/api/items-fast	volucer-unix	16	on	64	2	12	46477.47	1.25ms	3.11ms	0		processes
+/api/items-fast	volucer-unix	16	on	96	2	12	46678.94	2.03ms	5.63ms	0		processes
+/items-fast	volucer-unix	16	on	32	2	12	32498.93	697.00us	1.55ms	0		processes
+/items-fast	volucer-unix	16	on	64	2	12	35343.55	1.66ms	3.99ms	0		processes
+/items-fast	volucer-unix	16	on	96	2	12	35861.73	2.65ms	7.10ms	0		processes
+/echo	volucer-unix	32	on	32	2	12	65067.49	339.00us	0.94ms	0		processes
+/echo	volucer-unix	32	on	64	2	12	84622.92	661.00us	1.79ms	0		processes
+/echo	volucer-unix	32	on	96	2	12	88774.32	1.02ms	2.59ms	0		processes
+/	volucer-unix	32	on	32	2	12	55064.50	402.00us	1.09ms	0		processes
+/	volucer-unix	32	on	64	2	12	72499.72	774.00us	1.99ms	0		processes
+/	volucer-unix	32	on	96	2	12	75525.66	1.20ms	3.07ms	0		processes
+/api/items-fast	volucer-unix	32	on	32	2	12	41145.08	543.00us	1.35ms	0		processes
+/api/items-fast	volucer-unix	32	on	64	2	12	51181.01	1.10ms	2.86ms	0		processes
+/api/items-fast	volucer-unix	32	on	96	2	12	53350.51	1.72ms	4.06ms	0		processes
+/items-fast	volucer-unix	32	on	32	2	12	31873.27	708.00us	1.59ms	0		processes
+/items-fast	volucer-unix	32	on	64	2	12	38601.78	1.48ms	3.26ms	0		processes
+/items-fast	volucer-unix	32	on	96	2	12	39255.18	2.35ms	5.29ms	0		processes
+/echo	volucer-prefork	1	on	32	2	12	25328.96	0.91ms	2.13ms	0	8	slots+children
+/echo	volucer-prefork	1	on	64	2	12	26111.57	2.25ms	6.51ms	0	8	slots+children
+/echo	volucer-prefork	1	on	96	2	12	25432.46	3.73ms	11.31ms	0	8	slots+children
+/	volucer-prefork	1	on	32	2	12	20195.35	1.13ms	2.75ms	0	8	slots+children
+/	volucer-prefork	1	on	64	2	12	20096.86	2.91ms	8.52ms	0	8	slots+children
+/	volucer-prefork	1	on	96	2	12	20551.12	4.60ms	14.02ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	32	2	12	9218.16	2.52ms	5.84ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	64	2	12	9141.72	6.52ms	17.65ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	96	2	12	9262.75	10.31ms	29.25ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	32	2	12	8239.50	2.81ms	6.36ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	64	2	12	8207.59	7.25ms	18.42ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	96	2	12	8210.94	11.65ms	32.73ms	0	8	slots+children
+/echo	volucer-prefork	1	on	32	2	12	30622.96	741.00us	1.59ms	0	16	slots+children
+/echo	volucer-prefork	1	on	64	2	12	32515.99	1.81ms	4.22ms	0	16	slots+children
+/echo	volucer-prefork	1	on	96	2	12	32721.86	2.91ms	7.52ms	0	16	slots+children
+/	volucer-prefork	1	on	32	2	12	24659.10	0.92ms	1.93ms	0	16	slots+children
+/	volucer-prefork	1	on	64	2	12	26136.74	2.25ms	5.27ms	0	16	slots+children
+/	volucer-prefork	1	on	96	2	12	26768.73	3.56ms	9.30ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	32	2	12	12295.10	1.87ms	4.01ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	64	2	12	12488.30	4.71ms	11.23ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	96	2	12	12467.18	7.64ms	19.84ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	32	2	12	10411.15	2.21ms	4.64ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	64	2	12	10573.93	5.57ms	13.28ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	96	2	12	10563.78	9.02ms	23.52ms	0	16	slots+children
+/echo	volucer-prefork	1	on	32	2	12	30797.78	734.00us	1.56ms	0	32	slots+children
+/echo	volucer-prefork	1	on	64	2	12	39253.22	1.46ms	2.98ms	0	32	slots+children
+/echo	volucer-prefork	1	on	96	2	12	40203.45	2.32ms	4.86ms	0	32	slots+children
+/	volucer-prefork	1	on	32	2	12	23647.96	0.95ms	2.02ms	0	32	slots+children
+/	volucer-prefork	1	on	64	2	12	30165.59	1.91ms	3.75ms	0	32	slots+children
+/	volucer-prefork	1	on	96	2	12	30567.00	3.05ms	6.26ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	32	2	12	12528.72	1.80ms	4.06ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	64	2	12	15520.16	3.78ms	7.10ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	96	2	12	15371.98	6.14ms	13.09ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	32	2	12	10471.51	2.15ms	4.78ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	64	2	12	12664.36	4.65ms	8.57ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	96	2	12	12570.42	7.53ms	14.79ms	0	32	slots+children
+/echo	volucer-external	8	on	32	2	12	25953.83	1.03ms	1.96ms	0		fpm-children
+/echo	volucer-external	8	on	64	2	12	25707.71	3.27ms	5.09ms	0		fpm-children
+/echo	volucer-external	8	on	96	2	12	25320.89	5.20ms	8.17ms	0		fpm-children
+/	volucer-external	8	on	32	2	12	20922.89	1.28ms	2.49ms	0		fpm-children
+/	volucer-external	8	on	64	2	12	20944.48	3.65ms	6.41ms	0		fpm-children
+/	volucer-external	8	on	96	2	12	20511.17	5.35ms	10.44ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	32	2	12	9350.16	1.07ms	6.47ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	64	2	12	9386.68	7.14ms	16.43ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	96	2	12	9277.17	11.50ms	25.86ms	0		fpm-children
+/items-fast	volucer-external	8	on	32	2	12	8113.45	1.18ms	7.82ms	0		fpm-children
+/items-fast	volucer-external	8	on	64	2	12	8068.13	8.42ms	20.18ms	0		fpm-children
+/items-fast	volucer-external	8	on	96	2	12	8109.49	13.82ms	31.82ms	0		fpm-children
+/echo	volucer-external	16	on	32	2	12	30476.84	746.00us	1.62ms	0		fpm-children
+/echo	volucer-external	16	on	64	2	12	32591.14	2.23ms	3.81ms	0		fpm-children
+/echo	volucer-external	16	on	96	2	12	32589.82	4.00ms	6.22ms	0		fpm-children
+/	volucer-external	16	on	32	2	12	24776.66	0.92ms	1.95ms	0		fpm-children
+/	volucer-external	16	on	64	2	12	25554.52	2.93ms	4.62ms	0		fpm-children
+/	volucer-external	16	on	96	2	12	25772.12	5.21ms	7.39ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	32	2	12	12258.79	1.90ms	3.90ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	64	2	12	12526.60	6.24ms	9.08ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	96	2	12	12472.33	10.99ms	14.53ms	0		fpm-children
+/items-fast	volucer-external	16	on	32	2	12	10334.05	2.29ms	4.62ms	0		fpm-children
+/items-fast	volucer-external	16	on	64	2	12	10332.95	7.49ms	11.23ms	0		fpm-children
+/items-fast	volucer-external	16	on	96	2	12	10513.55	13.05ms	17.04ms	0		fpm-children
+/echo	volucer-external	32	on	32	2	12	27365.04	815.00us	1.89ms	0		fpm-children
+/echo	volucer-external	32	on	64	2	12	36515.72	1.60ms	3.65ms	0		fpm-children
+/echo	volucer-external	32	on	96	2	12	36896.65	2.98ms	5.36ms	0		fpm-children
+/	volucer-external	32	on	32	2	12	21523.90	1.03ms	2.35ms	0		fpm-children
+/	volucer-external	32	on	64	2	12	28828.39	2.05ms	4.30ms	0		fpm-children
+/	volucer-external	32	on	96	2	12	28861.50	3.91ms	6.52ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	32	2	12	11834.28	1.88ms	4.48ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	64	2	12	14522.37	4.32ms	7.72ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	96	2	12	14309.17	8.25ms	11.82ms	0		fpm-children
+/items-fast	volucer-external	32	on	32	2	12	10016.25	2.23ms	5.28ms	0		fpm-children
+/items-fast	volucer-external	32	on	64	2	12	12036.09	5.25ms	8.92ms	0		fpm-children
+/items-fast	volucer-external	32	on	96	2	12	12003.19	9.84ms	14.02ms	0		fpm-children
+/echo	rr	8	on	32	2	12	51481.75	437.00us	1.05ms	0		processes
+/echo	rr	8	on	64	2	12	52004.05	1.10ms	1.97ms	0		processes
+/echo	rr	8	on	96	2	12	52438.44	1.75ms	3.02ms	0		processes
+/	rr	8	on	32	2	12	43327.47	508.00us	1.25ms	0		processes
+/	rr	8	on	64	2	12	44135.56	1.28ms	2.28ms	0		processes
+/	rr	8	on	96	2	12	43973.96	2.06ms	3.47ms	0		processes
+/api/items-fast	rr	8	on	32	2	12	37942.57	592.00us	1.29ms	0		processes
+/api/items-fast	rr	8	on	64	2	12	37515.66	1.53ms	2.57ms	0		processes
+/api/items-fast	rr	8	on	96	2	12	37702.16	2.45ms	3.91ms	0		processes
+/items-fast	rr	8	on	32	2	12	26687.47	844.00us	1.75ms	0		processes
+/items-fast	rr	8	on	64	2	12	27044.93	2.14ms	3.43ms	0		processes
+/items-fast	rr	8	on	96	2	12	26993.19	3.46ms	5.08ms	0		processes
+/echo	rr	16	on	32	2	12	67837.16	307.00us	1.21ms	0		processes
+/echo	rr	16	on	64	2	12	68866.75	808.00us	1.94ms	0		processes
+/echo	rr	16	on	96	2	12	69958.71	1.28ms	2.72ms	0		processes
+/	rr	16	on	32	2	12	55121.39	372.00us	1.52ms	0		processes
+/	rr	16	on	64	2	12	54857.22	1.01ms	2.37ms	0		processes
+/	rr	16	on	96	2	12	54364.82	1.64ms	3.38ms	0		processes
+/api/items-fast	rr	16	on	32	2	12	45323.08	466.00us	1.60ms	0		processes
+/api/items-fast	rr	16	on	64	2	12	45499.26	1.24ms	2.60ms	0		processes
+/api/items-fast	rr	16	on	96	2	12	46052.47	1.97ms	3.75ms	0		processes
+/items-fast	rr	16	on	32	2	12	31232.56	683.00us	2.18ms	0		processes
+/items-fast	rr	16	on	64	2	12	31168.74	1.83ms	3.55ms	0		processes
+/items-fast	rr	16	on	96	2	12	30704.02	2.98ms	5.15ms	0		processes
+/echo	rr	32	on	32	2	12	57620.53	369.00us	1.22ms	0		processes
+/echo	rr	32	on	64	2	12	72951.77	702.00us	3.29ms	0		processes
+/echo	rr	32	on	96	2	12	74493.71	1.15ms	3.67ms	0		processes
+/	rr	32	on	32	2	12	45922.20	460.00us	1.54ms	0		processes
+/	rr	32	on	64	2	12	57487.79	0.90ms	3.60ms	0		processes
+/	rr	32	on	96	2	12	56905.06	1.52ms	4.43ms	0		processes
+/api/items-fast	rr	32	on	32	2	12	38073.20	559.00us	1.72ms	0		processes
+/api/items-fast	rr	32	on	64	2	12	45696.47	1.19ms	3.72ms	0		processes
+/api/items-fast	rr	32	on	96	2	12	45589.38	1.97ms	4.67ms	0		processes
+/items-fast	rr	32	on	32	2	12	27415.81	779.00us	2.34ms	0		processes
+/items-fast	rr	32	on	64	2	12	31791.15	1.73ms	4.90ms	0		processes
+/items-fast	rr	32	on	96	2	12	31558.71	2.87ms	6.45ms	0		processes
+/echo	frankenphp	8	on	32	2	12	63258.70	309.00us	1.51ms	0		threads
+/echo	frankenphp	8	on	64	2	12	70580.06	734.00us	2.94ms	0		threads
+/echo	frankenphp	8	on	96	2	12	73457.99	1.16ms	4.32ms	0		threads
+/	frankenphp	8	on	32	2	12	29488.02	697.00us	2.29ms	0		threads
+/	frankenphp	8	on	64	2	12	30233.35	1.82ms	3.89ms	0		threads
+/	frankenphp	8	on	96	2	12	31050.19	2.90ms	5.28ms	0		threads
+/api/items-fast	frankenphp	8	on	32	2	12	52306.11	369.00us	1.72ms	0		threads
+/api/items-fast	frankenphp	8	on	64	2	12	58611.12	0.85ms	3.43ms	0		threads
+/api/items-fast	frankenphp	8	on	96	2	12	62708.12	1.35ms	4.75ms	0		threads
+/items-fast	frankenphp	8	on	32	2	12	22980.29	0.96ms	2.30ms	0		threads
+/items-fast	frankenphp	8	on	64	2	12	23526.60	2.41ms	4.43ms	0		threads
+/items-fast	frankenphp	8	on	96	2	12	23528.69	3.90ms	6.24ms	0		threads
+/echo	frankenphp	16	on	32	2	12	52766.15	367.00us	2.43ms	0		threads
+/echo	frankenphp	16	on	64	2	12	49525.20	1.11ms	3.83ms	0		threads
+/echo	frankenphp	16	on	96	2	12	50756.67	1.77ms	5.40ms	0		threads
+/	frankenphp	16	on	32	2	12	24448.70	824.00us	4.12ms	0		threads
+/	frankenphp	16	on	64	2	12	25648.67	2.11ms	5.41ms	0		threads
+/	frankenphp	16	on	96	2	12	26102.61	3.43ms	6.81ms	0		threads
+/api/items-fast	frankenphp	16	on	32	2	12	40568.54	506.00us	2.09ms	0		threads
+/api/items-fast	frankenphp	16	on	64	2	12	39944.46	1.40ms	4.47ms	0		threads
+/api/items-fast	frankenphp	16	on	96	2	12	41100.22	2.22ms	6.42ms	0		threads
+/items-fast	frankenphp	16	on	32	2	12	18344.80	1.13ms	4.54ms	0		threads
+/items-fast	frankenphp	16	on	64	2	12	19202.80	2.90ms	6.54ms	0		threads
+/items-fast	frankenphp	16	on	96	2	12	19128.08	4.77ms	8.63ms	0		threads
+/echo	frankenphp	32	on	32	2	12	49041.77	382.00us	2.75ms	0		threads
+/echo	frankenphp	32	on	64	2	12	42755.62	1.24ms	5.02ms	0		threads
+/echo	frankenphp	32	on	96	2	12	44952.01	1.92ms	5.90ms	0		threads
+/	frankenphp	32	on	32	2	12	21119.79	1.04ms	4.60ms	0		threads
+/	frankenphp	32	on	64	2	12	24517.63	2.19ms	8.75ms	0		threads
+/	frankenphp	32	on	96	2	12	24738.09	3.54ms	10.03ms	0		threads
+/api/items-fast	frankenphp	32	on	32	2	12	39420.95	513.00us	2.26ms	0		threads
+/api/items-fast	frankenphp	32	on	64	2	12	32256.99	1.66ms	5.91ms	0		threads
+/api/items-fast	frankenphp	32	on	96	2	12	1999.32	2.46ms	7.30ms	0		threads
+/items-fast	frankenphp	32	on	32	2	12	FAIL	?	?	0		threads
+/items-fast	frankenphp	32	on	64	2	12	18284.92	2.96ms	11.17ms	0		threads
+/items-fast	frankenphp	32	on	96	2	12	18258.29	4.83ms	13.05ms	0		threads
+/echo	fpm	8	on	32	2	12	33510.79	694.00us	1.03ms	0		fpm-children
+/echo	fpm	8	on	64	2	12	33758.90	1.75ms	2.30ms	0		fpm-children
+/echo	fpm	8	on	96	2	12	33944.30	2.79ms	3.51ms	0		fpm-children
+/	fpm	8	on	32	2	12	23477.30	1.00ms	1.40ms	0		fpm-children
+/	fpm	8	on	64	2	12	23362.75	2.54ms	3.19ms	0		fpm-children
+/	fpm	8	on	96	2	12	23219.25	4.08ms	5.19ms	0		fpm-children
+/api/items-fast	fpm	8	on	32	2	12	9723.40	2.38ms	3.77ms	0		fpm-children
+/api/items-fast	fpm	8	on	64	2	12	9738.28	6.09ms	7.56ms	0		fpm-children
+/api/items-fast	fpm	8	on	96	2	12	9587.81	9.93ms	11.92ms	0		fpm-children
+/items-fast	fpm	8	on	32	2	12	8328.37	2.80ms	4.13ms	0		fpm-children
+/items-fast	fpm	8	on	64	2	12	8275.39	7.15ms	9.16ms	0		fpm-children
+/items-fast	fpm	8	on	96	2	12	8271.16	11.57ms	13.40ms	0		fpm-children
+/echo	fpm	16	on	32	2	12	38765.62	583.00us	1.23ms	0		fpm-children
+/echo	fpm	16	on	64	2	12	38026.69	1.54ms	2.24ms	0		fpm-children
+/echo	fpm	16	on	96	2	12	37496.74	2.52ms	3.34ms	0		fpm-children
+/	fpm	16	on	32	2	12	27421.85	829.00us	1.64ms	0		fpm-children
+/	fpm	16	on	64	2	12	26801.56	2.20ms	3.11ms	0		fpm-children
+/	fpm	16	on	96	2	12	26521.66	3.58ms	4.65ms	0		fpm-children
+/api/items-fast	fpm	16	on	32	2	12	12823.66	1.79ms	3.54ms	0		fpm-children
+/api/items-fast	fpm	16	on	64	2	12	12725.78	4.62ms	6.51ms	0		fpm-children
+/api/items-fast	fpm	16	on	96	2	12	12787.30	7.39ms	9.61ms	0		fpm-children
+/items-fast	fpm	16	on	32	2	12	10631.57	2.18ms	3.94ms	0		fpm-children
+/items-fast	fpm	16	on	64	2	12	10608.36	5.57ms	7.45ms	0		fpm-children
+/items-fast	fpm	16	on	96	2	12	10688.90	8.90ms	10.97ms	0		fpm-children
+/echo	fpm	32	on	32	2	12	35232.78	623.00us	1.74ms	0		fpm-children
+/echo	fpm	32	on	64	2	12	40587.07	1.38ms	3.36ms	0		fpm-children
+/echo	fpm	32	on	96	2	12	40573.99	2.27ms	4.20ms	0		fpm-children
+/	fpm	32	on	32	2	12	26232.90	836.00us	2.30ms	0		fpm-children
+/	fpm	32	on	64	2	12	30346.18	1.87ms	3.89ms	0		fpm-children
+/	fpm	32	on	96	2	12	30117.48	3.07ms	5.14ms	0		fpm-children
+/api/items-fast	fpm	32	on	32	2	12	13225.35	1.67ms	4.38ms	0		fpm-children
+/api/items-fast	fpm	32	on	64	2	12	14807.34	3.90ms	6.43ms	0		fpm-children
+/api/items-fast	fpm	32	on	96	2	12	14800.82	6.34ms	8.98ms	0		fpm-children
+/items-fast	fpm	32	on	32	2	12	11020.53	2.01ms	5.06ms	0		fpm-children
+/items-fast	fpm	32	on	64	2	12	12114.71	4.78ms	7.86ms	0		fpm-children
+/items-fast	fpm	32	on	96	2	12	12008.77	7.82ms	10.89ms	0		fpm-children
+/echo	volucer-attach	8	on	32	2	12	59071.82	382.00us	1.03ms	0		connections
+/echo	volucer-attach	8	on	64	2	12	58941.99	1.00ms	3.56ms	0		connections
+/echo	volucer-attach	8	on	96	2	12	58512.14	1.64ms	6.20ms	0		connections
+/	volucer-attach	8	on	32	2	12	50077.88	452.00us	1.22ms	0		connections
+/	volucer-attach	8	on	64	2	12	50598.09	1.17ms	4.15ms	0		connections
+/	volucer-attach	8	on	96	2	12	53446.56	1.80ms	7.01ms	0		connections
+/api/items-fast	volucer-attach	8	on	32	2	12	42195.03	537.00us	1.44ms	0		connections
+/api/items-fast	volucer-attach	8	on	64	2	12	44011.03	1.35ms	4.58ms	0		connections
+/api/items-fast	volucer-attach	8	on	96	2	12	41261.80	2.35ms	8.36ms	0		connections
+/items-fast	volucer-attach	8	on	32	2	12	31547.06	725.00us	1.89ms	0		connections
+/items-fast	volucer-attach	8	on	64	2	12	31202.91	1.91ms	6.29ms	0		connections
+/items-fast	volucer-attach	8	on	96	2	12	32333.01	2.97ms	10.43ms	0		connections
+/echo	volucer-attach	32	on	32	3	12	78036.38	283.00us	729.00us	0		connections
+/echo	volucer-attach	32	on	64	3	12	108493.94	519.00us	1.27ms	0		connections
+/echo	volucer-attach	32	on	96	3	12	111094.50	817.00us	1.97ms	0		connections
+/	volucer-attach	32	on	32	3	12	68949.19	326.00us	745.00us	0		connections
+/	volucer-attach	32	on	64	3	12	91430.38	612.00us	1.56ms	0		connections
+/	volucer-attach	32	on	96	3	12	95460.03	0.95ms	2.40ms	0		connections
+/api/items-fast	volucer-attach	32	on	32	3	12	52062.59	432.00us	0.98ms	0		connections
+/api/items-fast	volucer-attach	32	on	64	3	12	66650.61	840.00us	2.09ms	0		connections
+/api/items-fast	volucer-attach	32	on	96	3	12	71033.19	1.27ms	3.12ms	0		connections
+/items-fast	volucer-attach	32	on	32	3	12	38236.44	590.00us	1.28ms	0		connections
+/items-fast	volucer-attach	32	on	64	3	12	48203.77	1.17ms	2.78ms	0		connections
+/items-fast	volucer-attach	32	on	96	3	12	50870.40	1.80ms	4.18ms	0		connections
+/echo	volucer-worker	8	on	32	3	12	69444.37	313.00us	1.03ms	0		processes
+/echo	volucer-worker	8	on	64	3	12	72723.17	788.00us	2.98ms	0		processes
+/echo	volucer-worker	8	on	96	3	12	73897.77	1.27ms	5.28ms	0		processes
+/	volucer-worker	8	on	32	3	12	60739.17	362.00us	1.09ms	0		processes
+/	volucer-worker	8	on	64	3	12	62814.91	0.92ms	3.50ms	0		processes
+/	volucer-worker	8	on	96	3	12	65745.26	1.44ms	5.80ms	0		processes
+/api/items-fast	volucer-worker	8	on	32	3	12	50089.83	445.00us	1.27ms	0		processes
+/api/items-fast	volucer-worker	8	on	64	3	12	47650.06	1.24ms	4.85ms	0		processes
+/api/items-fast	volucer-worker	8	on	96	3	12	47275.80	2.04ms	8.60ms	0		processes
+/items-fast	volucer-worker	8	on	32	3	12	34370.73	666.00us	1.84ms	0		processes
+/items-fast	volucer-worker	8	on	64	3	12	34294.74	1.74ms	6.44ms	0		processes
+/items-fast	volucer-worker	8	on	96	3	12	33810.29	2.88ms	11.27ms	0		processes
+/echo	volucer-worker	16	on	32	3	12	72498.25	294.00us	1.02ms	0		processes
+/echo	volucer-worker	16	on	64	3	12	88005.24	619.00us	2.16ms	0		processes
+/echo	volucer-worker	16	on	96	3	12	96712.35	0.92ms	3.34ms	0		processes
+/	volucer-worker	16	on	32	3	12	62626.62	342.00us	1.12ms	0		processes
+/	volucer-worker	16	on	64	3	12	75676.00	733.00us	2.44ms	0		processes
+/	volucer-worker	16	on	96	3	12	86756.52	1.03ms	3.63ms	0		processes
+/api/items-fast	volucer-worker	16	on	32	3	12	50748.99	433.00us	1.14ms	0		processes
+/api/items-fast	volucer-worker	16	on	64	3	12	60280.98	0.92ms	2.94ms	0		processes
+/api/items-fast	volucer-worker	16	on	96	3	12	64260.44	1.40ms	4.88ms	0		processes
+/items-fast	volucer-worker	16	on	32	3	12	38829.04	579.00us	1.35ms	0		processes
+/items-fast	volucer-worker	16	on	64	3	12	44223.88	1.29ms	3.78ms	0		processes
+/items-fast	volucer-worker	16	on	96	3	12	43991.13	2.12ms	7.21ms	0		processes
+/echo	volucer-worker	32	on	32	3	12	70314.21	303.00us	1.11ms	0		processes
+/echo	volucer-worker	32	on	64	3	12	95632.18	556.00us	2.17ms	0		processes
+/echo	volucer-worker	32	on	96	3	12	103594.14	837.00us	3.07ms	0		processes
+/	volucer-worker	32	on	32	3	12	61126.83	353.00us	1.16ms	0		processes
+/	volucer-worker	32	on	64	3	12	79534.21	676.00us	2.53ms	0		processes
+/	volucer-worker	32	on	96	3	12	85170.10	1.02ms	3.52ms	0		processes
+/api/items-fast	volucer-worker	32	on	32	3	12	46827.69	474.00us	1.27ms	0		processes
+/api/items-fast	volucer-worker	32	on	64	3	12	58836.34	0.94ms	2.83ms	0		processes
+/api/items-fast	volucer-worker	32	on	96	3	12	63378.17	1.40ms	4.08ms	0		processes
+/items-fast	volucer-worker	32	on	32	3	12	34852.49	647.00us	1.48ms	0		processes
+/items-fast	volucer-worker	32	on	64	3	12	41295.52	1.37ms	3.26ms	0		processes
+/items-fast	volucer-worker	32	on	96	3	12	43995.17	2.06ms	5.23ms	0		processes
+/echo	volucer-unix	8	on	32	3	12	53417.69	423.00us	1.13ms	0		processes
+/echo	volucer-unix	8	on	64	3	12	51226.67	1.16ms	4.01ms	0		processes
+/echo	volucer-unix	8	on	96	3	12	53641.09	1.79ms	6.69ms	0		processes
+/	volucer-unix	8	on	32	3	12	46890.19	480.00us	1.32ms	0		processes
+/	volucer-unix	8	on	64	3	12	46780.29	1.27ms	4.47ms	0		processes
+/	volucer-unix	8	on	96	3	12	46213.76	2.10ms	7.78ms	0		processes
+/api/items-fast	volucer-unix	8	on	32	3	12	38345.36	590.00us	1.60ms	0		processes
+/api/items-fast	volucer-unix	8	on	64	3	12	37945.75	1.57ms	5.18ms	0		processes
+/api/items-fast	volucer-unix	8	on	96	3	12	38071.46	2.57ms	8.84ms	0		processes
+/items-fast	volucer-unix	8	on	32	3	12	29428.41	776.00us	2.05ms	0		processes
+/items-fast	volucer-unix	8	on	64	3	12	31187.91	1.90ms	6.33ms	0		processes
+/items-fast	volucer-unix	8	on	96	3	12	31715.73	3.03ms	10.64ms	0		processes
+/echo	volucer-unix	16	on	32	3	12	64700.85	342.00us	0.91ms	0		processes
+/echo	volucer-unix	16	on	64	3	12	71777.73	796.00us	2.13ms	0		processes
+/echo	volucer-unix	16	on	96	3	12	73125.08	1.28ms	3.83ms	0		processes
+/	volucer-unix	16	on	32	3	12	55208.08	401.00us	1.05ms	0		processes
+/	volucer-unix	16	on	64	3	12	61176.98	0.93ms	2.48ms	0		processes
+/	volucer-unix	16	on	96	3	12	62276.70	1.50ms	4.38ms	0		processes
+/api/items-fast	volucer-unix	16	on	32	3	12	43164.26	522.00us	1.21ms	0		processes
+/api/items-fast	volucer-unix	16	on	64	3	12	48741.90	1.18ms	3.06ms	0		processes
+/api/items-fast	volucer-unix	16	on	96	3	12	47391.75	2.00ms	5.60ms	0		processes
+/items-fast	volucer-unix	16	on	32	3	12	33412.06	677.00us	1.52ms	0		processes
+/items-fast	volucer-unix	16	on	64	3	12	36024.94	1.62ms	3.98ms	0		processes
+/items-fast	volucer-unix	16	on	96	3	12	36128.94	2.62ms	7.06ms	0		processes
+/echo	volucer-unix	32	on	32	3	12	64883.53	341.00us	0.92ms	0		processes
+/echo	volucer-unix	32	on	64	3	12	84235.47	661.00us	1.88ms	0		processes
+/echo	volucer-unix	32	on	96	3	12	88743.83	1.03ms	2.58ms	0		processes
+/	volucer-unix	32	on	32	3	12	54517.12	408.00us	1.05ms	0		processes
+/	volucer-unix	32	on	64	3	12	72477.93	773.00us	2.07ms	0		processes
+/	volucer-unix	32	on	96	3	12	75192.40	1.21ms	3.04ms	0		processes
+/api/items-fast	volucer-unix	32	on	32	3	12	42544.42	527.00us	1.30ms	0		processes
+/api/items-fast	volucer-unix	32	on	64	3	12	52562.41	1.07ms	2.66ms	0		processes
+/api/items-fast	volucer-unix	32	on	96	3	12	54729.22	1.68ms	3.92ms	0		processes
+/items-fast	volucer-unix	32	on	32	3	12	31723.98	712.00us	1.58ms	0		processes
+/items-fast	volucer-unix	32	on	64	3	12	39247.82	1.45ms	3.22ms	0		processes
+/items-fast	volucer-unix	32	on	96	3	12	40596.22	2.27ms	5.02ms	0		processes
+/echo	volucer-prefork	1	on	32	3	12	26235.14	0.88ms	2.08ms	0	8	slots+children
+/echo	volucer-prefork	1	on	64	3	12	25915.31	2.28ms	6.54ms	0	8	slots+children
+/echo	volucer-prefork	1	on	96	3	12	26539.69	3.59ms	10.95ms	0	8	slots+children
+/	volucer-prefork	1	on	32	3	12	20591.50	1.12ms	2.68ms	0	8	slots+children
+/	volucer-prefork	1	on	64	3	12	21374.98	2.77ms	8.08ms	0	8	slots+children
+/	volucer-prefork	1	on	96	3	12	20845.28	4.56ms	13.98ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	32	3	12	9342.35	2.47ms	6.14ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	64	3	12	9435.95	6.30ms	17.19ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	96	3	12	9445.12	10.13ms	28.68ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	32	3	12	8369.25	2.77ms	6.46ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	64	3	12	8406.79	7.09ms	19.26ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	96	3	12	8396.88	11.42ms	32.38ms	0	8	slots+children
+/echo	volucer-prefork	1	on	32	3	12	31686.25	717.00us	1.54ms	0	16	slots+children
+/echo	volucer-prefork	1	on	64	3	12	32941.28	1.79ms	4.12ms	0	16	slots+children
+/echo	volucer-prefork	1	on	96	3	12	33898.60	2.81ms	7.26ms	0	16	slots+children
+/	volucer-prefork	1	on	32	3	12	24848.00	0.92ms	1.92ms	0	16	slots+children
+/	volucer-prefork	1	on	64	3	12	26637.68	2.20ms	5.14ms	0	16	slots+children
+/	volucer-prefork	1	on	96	3	12	27307.55	3.48ms	9.06ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	32	3	12	12627.44	1.81ms	3.97ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	64	3	12	12809.12	4.60ms	10.86ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	96	3	12	12722.56	7.48ms	19.35ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	32	3	12	10492.96	2.18ms	4.76ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	64	3	12	10668.84	5.51ms	13.63ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	96	3	12	10615.14	8.95ms	23.89ms	0	16	slots+children
+/echo	volucer-prefork	1	on	32	3	12	30690.02	734.00us	1.58ms	0	32	slots+children
+/echo	volucer-prefork	1	on	64	3	12	39125.61	1.47ms	3.00ms	0	32	slots+children
+/echo	volucer-prefork	1	on	96	3	12	39991.08	2.33ms	4.87ms	0	32	slots+children
+/	volucer-prefork	1	on	32	3	12	23671.13	0.95ms	2.03ms	0	32	slots+children
+/	volucer-prefork	1	on	64	3	12	30447.48	1.91ms	3.74ms	0	32	slots+children
+/	volucer-prefork	1	on	96	3	12	30968.63	3.04ms	6.21ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	32	3	12	12610.54	1.78ms	4.01ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	64	3	12	15413.28	3.81ms	7.03ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	96	3	12	15360.08	6.15ms	12.81ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	32	3	12	10604.58	2.12ms	4.69ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	64	3	12	12516.83	4.69ms	8.94ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	96	3	12	12672.16	7.46ms	15.13ms	0	32	slots+children
+/echo	volucer-external	8	on	32	3	12	26302.45	1.01ms	1.92ms	0		fpm-children
+/echo	volucer-external	8	on	64	3	12	26403.90	3.19ms	4.92ms	0		fpm-children
+/echo	volucer-external	8	on	96	3	12	25831.71	4.67ms	8.11ms	0		fpm-children
+/	volucer-external	8	on	32	3	12	20826.87	1.27ms	2.48ms	0		fpm-children
+/	volucer-external	8	on	64	3	12	20745.91	3.96ms	6.47ms	0		fpm-children
+/	volucer-external	8	on	96	3	12	20811.13	5.12ms	10.25ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	32	3	12	9337.95	1.08ms	6.68ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	64	3	12	9214.55	7.25ms	17.18ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	96	3	12	9366.36	11.61ms	26.30ms	0		fpm-children
+/items-fast	volucer-external	8	on	32	3	12	8013.37	1.17ms	9.32ms	0		fpm-children
+/items-fast	volucer-external	8	on	64	3	12	8072.98	8.40ms	21.05ms	0		fpm-children
+/items-fast	volucer-external	8	on	96	3	12	8133.53	14.03ms	31.99ms	0		fpm-children
+/echo	volucer-external	16	on	32	3	12	30465.29	747.00us	1.62ms	0		fpm-children
+/echo	volucer-external	16	on	64	3	12	32486.08	2.24ms	3.85ms	0		fpm-children
+/echo	volucer-external	16	on	96	3	12	31368.87	4.12ms	6.39ms	0		fpm-children
+/	volucer-external	16	on	32	3	12	23919.55	0.96ms	2.06ms	0		fpm-children
+/	volucer-external	16	on	64	3	12	24562.66	3.03ms	4.85ms	0		fpm-children
+/	volucer-external	16	on	96	3	12	24699.21	5.35ms	7.75ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	32	3	12	12128.83	1.94ms	4.00ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	64	3	12	12224.41	6.42ms	9.32ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	96	3	12	11937.63	11.44ms	15.17ms	0		fpm-children
+/items-fast	volucer-external	16	on	32	3	12	10216.00	2.31ms	4.62ms	0		fpm-children
+/items-fast	volucer-external	16	on	64	3	12	10321.50	7.60ms	10.99ms	0		fpm-children
+/items-fast	volucer-external	16	on	96	3	12	10395.80	13.27ms	17.23ms	0		fpm-children
+/echo	volucer-external	32	on	32	3	12	26321.39	847.00us	1.95ms	0		fpm-children
+/echo	volucer-external	32	on	64	3	12	35704.71	1.65ms	3.79ms	0		fpm-children
+/echo	volucer-external	32	on	96	3	12	36665.20	2.99ms	5.33ms	0		fpm-children
+/	volucer-external	32	on	32	3	12	21205.49	1.05ms	2.38ms	0		fpm-children
+/	volucer-external	32	on	64	3	12	28276.85	2.11ms	4.38ms	0		fpm-children
+/	volucer-external	32	on	96	3	12	28420.42	3.98ms	6.61ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	32	3	12	11581.18	1.92ms	4.89ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	64	3	12	14251.15	4.41ms	7.62ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	96	3	12	14339.66	8.27ms	11.99ms	0		fpm-children
+/items-fast	volucer-external	32	on	32	3	12	9793.20	2.29ms	5.36ms	0		fpm-children
+/items-fast	volucer-external	32	on	64	3	12	11971.32	5.29ms	8.89ms	0		fpm-children
+/items-fast	volucer-external	32	on	96	3	12	11990.43	9.88ms	14.04ms	0		fpm-children
+/echo	rr	8	on	32	3	12	51693.37	434.00us	1.04ms	0		processes
+/echo	rr	8	on	64	3	12	51366.78	1.12ms	1.99ms	0		processes
+/echo	rr	8	on	96	3	12	51949.14	1.76ms	3.08ms	0		processes
+/	rr	8	on	32	3	12	43104.34	509.00us	1.27ms	0		processes
+/	rr	8	on	64	3	12	43784.83	1.29ms	2.31ms	0		processes
+/	rr	8	on	96	3	12	43439.62	2.09ms	3.54ms	0		processes
+/api/items-fast	rr	8	on	32	3	12	37331.27	602.00us	1.31ms	0		processes
+/api/items-fast	rr	8	on	64	3	12	37936.86	1.51ms	2.54ms	0		processes
+/api/items-fast	rr	8	on	96	3	12	37560.34	2.46ms	3.93ms	0		processes
+/items-fast	rr	8	on	32	3	12	26651.70	842.00us	1.77ms	0		processes
+/items-fast	rr	8	on	64	3	12	26703.04	2.17ms	3.49ms	0		processes
+/items-fast	rr	8	on	96	3	12	26368.52	3.55ms	5.20ms	0		processes
+/echo	rr	16	on	32	3	12	67782.69	307.00us	1.21ms	0		processes
+/echo	rr	16	on	64	3	12	69168.25	801.00us	1.95ms	0		processes
+/echo	rr	16	on	96	3	12	68566.02	1.31ms	2.79ms	0		processes
+/	rr	16	on	32	3	12	53684.44	384.00us	1.51ms	0		processes
+/	rr	16	on	64	3	12	53923.24	1.02ms	2.40ms	0		processes
+/	rr	16	on	96	3	12	53588.88	1.66ms	3.44ms	0		processes
+/api/items-fast	rr	16	on	32	3	12	44644.13	474.00us	1.63ms	0		processes
+/api/items-fast	rr	16	on	64	3	12	45091.42	1.25ms	2.63ms	0		processes
+/api/items-fast	rr	16	on	96	3	12	44683.48	2.04ms	3.84ms	0		processes
+/items-fast	rr	16	on	32	3	12	30397.11	700.00us	2.23ms	0		processes
+/items-fast	rr	16	on	64	3	12	30563.50	1.86ms	3.59ms	0		processes
+/items-fast	rr	16	on	96	3	12	30693.27	3.00ms	5.17ms	0		processes
+/echo	rr	32	on	32	3	12	57703.05	370.00us	1.21ms	0		processes
+/echo	rr	32	on	64	3	12	72356.71	716.00us	3.19ms	0		processes
+/echo	rr	32	on	96	3	12	74210.41	1.15ms	3.65ms	0		processes
+/	rr	32	on	32	3	12	46222.94	456.00us	1.55ms	0		processes
+/	rr	32	on	64	3	12	56967.67	0.91ms	3.59ms	0		processes
+/	rr	32	on	96	3	12	57183.51	1.50ms	4.47ms	0		processes
+/api/items-fast	rr	32	on	32	3	12	37730.07	566.00us	1.74ms	0		processes
+/api/items-fast	rr	32	on	64	3	12	45638.89	1.20ms	3.75ms	0		processes
+/api/items-fast	rr	32	on	96	3	12	45119.37	1.98ms	4.79ms	0		processes
+/items-fast	rr	32	on	32	3	12	27122.18	787.00us	2.37ms	0		processes
+/items-fast	rr	32	on	64	3	12	31424.03	1.75ms	4.95ms	0		processes
+/items-fast	rr	32	on	96	3	12	30844.23	2.92ms	6.66ms	0		processes
+/echo	frankenphp	8	on	32	3	12	62428.34	311.00us	1.52ms	0		threads
+/echo	frankenphp	8	on	64	3	12	69253.74	749.00us	3.04ms	0		threads
+/echo	frankenphp	8	on	96	3	12	73501.58	1.16ms	4.26ms	0		threads
+/	frankenphp	8	on	32	3	12	29146.45	708.00us	2.27ms	0		threads
+/	frankenphp	8	on	64	3	12	29726.98	1.86ms	3.94ms	0		threads
+/	frankenphp	8	on	96	3	12	30086.02	2.99ms	5.38ms	0		threads
+/api/items-fast	frankenphp	8	on	32	3	12	52082.92	372.00us	1.73ms	0		threads
+/api/items-fast	frankenphp	8	on	64	3	12	58612.75	0.86ms	3.40ms	0		threads
+/api/items-fast	frankenphp	8	on	96	3	12	61900.37	1.37ms	4.80ms	0		threads
+/items-fast	frankenphp	8	on	32	3	12	22621.52	0.98ms	2.34ms	0		threads
+/items-fast	frankenphp	8	on	64	3	12	23187.05	2.44ms	4.49ms	0		threads
+/items-fast	frankenphp	8	on	96	3	12	23206.96	3.96ms	6.38ms	0		threads
+/echo	frankenphp	16	on	32	3	12	53163.06	366.00us	2.07ms	0		threads
+/echo	frankenphp	16	on	64	3	12	49511.52	1.11ms	3.70ms	0		threads
+/echo	frankenphp	16	on	96	3	12	51127.93	1.76ms	5.20ms	0		threads
+/	frankenphp	16	on	32	3	12	24500.47	820.00us	4.00ms	0		threads
+/	frankenphp	16	on	64	3	12	25194.55	2.16ms	5.54ms	0		threads
+/	frankenphp	16	on	96	3	12	25694.34	3.47ms	6.93ms	0		threads
+/api/items-fast	frankenphp	16	on	32	3	12	40346.77	510.00us	2.07ms	0		threads
+/api/items-fast	frankenphp	16	on	64	3	12	39443.45	1.42ms	4.54ms	0		threads
+/api/items-fast	frankenphp	16	on	96	3	12	40768.91	2.23ms	6.50ms	0		threads
+/items-fast	frankenphp	16	on	32	3	12	17968.99	1.16ms	4.62ms	0		threads
+/items-fast	frankenphp	16	on	64	3	12	18944.10	2.94ms	6.66ms	0		threads
+/items-fast	frankenphp	16	on	96	3	12	18887.19	4.82ms	8.74ms	0		threads
+/echo	frankenphp	32	on	32	3	12	48364.66	388.00us	2.84ms	0		threads
+/echo	frankenphp	32	on	64	3	12	42305.85	1.25ms	5.04ms	0		threads
+/echo	frankenphp	32	on	96	3	12	44832.90	1.92ms	5.87ms	0		threads
+/	frankenphp	32	on	32	3	12	20957.63	1.05ms	4.62ms	0		threads
+/	frankenphp	32	on	64	3	12	24050.50	2.24ms	8.88ms	0		threads
+/	frankenphp	32	on	96	3	12	24346.91	3.59ms	10.14ms	0		threads
+/api/items-fast	frankenphp	32	on	32	3	12	38775.25	523.00us	2.31ms	0		threads
+/api/items-fast	frankenphp	32	on	64	3	12	31847.57	1.68ms	6.03ms	0		threads
+/api/items-fast	frankenphp	32	on	96	3	12	33978.75	2.56ms	7.39ms	0		threads
+/items-fast	frankenphp	32	on	32	3	12	16431.75	1.33ms	5.46ms	0		threads
+/items-fast	frankenphp	32	on	64	3	12	17885.99	3.01ms	11.50ms	0		threads
+/items-fast	frankenphp	32	on	96	3	12	17976.75	4.90ms	13.50ms	0		threads
+/echo	fpm	8	on	32	3	12	32989.64	708.00us	1.02ms	0		fpm-children
+/echo	fpm	8	on	64	3	12	32838.74	1.80ms	2.35ms	0		fpm-children
+/echo	fpm	8	on	96	3	12	32931.54	2.87ms	3.64ms	0		fpm-children
+/	fpm	8	on	32	3	12	22985.35	1.02ms	1.43ms	0		fpm-children
+/	fpm	8	on	64	3	12	22882.34	2.60ms	3.28ms	0		fpm-children
+/	fpm	8	on	96	3	12	22972.27	4.12ms	5.44ms	0		fpm-children
+/api/items-fast	fpm	8	on	32	3	12	9487.31	2.44ms	3.83ms	0		fpm-children
+/api/items-fast	fpm	8	on	64	3	12	9436.37	6.25ms	7.89ms	0		fpm-children
+/api/items-fast	fpm	8	on	96	3	12	9520.72	9.99ms	11.99ms	0		fpm-children
+/items-fast	fpm	8	on	32	3	12	8315.85	2.81ms	4.09ms	0		fpm-children
+/items-fast	fpm	8	on	64	3	12	8311.98	7.17ms	8.67ms	0		fpm-children
+/items-fast	fpm	8	on	96	3	12	8300.27	11.45ms	13.55ms	0		fpm-children
+/echo	fpm	16	on	32	3	12	38372.06	589.00us	1.25ms	0		fpm-children
+/echo	fpm	16	on	64	3	12	37273.73	1.57ms	2.31ms	0		fpm-children
+/echo	fpm	16	on	96	3	12	37694.36	2.51ms	3.32ms	0		fpm-children
+/	fpm	16	on	32	3	12	27403.76	831.00us	1.63ms	0		fpm-children
+/	fpm	16	on	64	3	12	26812.92	2.20ms	3.11ms	0		fpm-children
+/	fpm	16	on	96	3	12	26481.82	3.57ms	4.64ms	0		fpm-children
+/api/items-fast	fpm	16	on	32	3	12	12718.32	1.81ms	3.46ms	0		fpm-children
+/api/items-fast	fpm	16	on	64	3	12	12764.94	4.62ms	6.39ms	0		fpm-children
+/api/items-fast	fpm	16	on	96	3	12	12754.48	7.45ms	9.33ms	0		fpm-children
+/items-fast	fpm	16	on	32	3	12	10676.76	2.17ms	3.97ms	0		fpm-children
+/items-fast	fpm	16	on	64	3	12	10759.29	5.50ms	7.34ms	0		fpm-children
+/items-fast	fpm	16	on	96	3	12	10516.65	9.02ms	11.30ms	0		fpm-children
+/echo	fpm	32	on	32	3	12	35160.58	619.00us	1.77ms	0		fpm-children
+/echo	fpm	32	on	64	3	12	41677.24	1.34ms	3.36ms	0		fpm-children
+/echo	fpm	32	on	96	3	12	41211.19	2.23ms	4.17ms	0		fpm-children
+/	fpm	32	on	32	3	12	26241.99	835.00us	2.21ms	0		fpm-children
+/	fpm	32	on	64	3	12	30523.98	1.86ms	3.88ms	0		fpm-children
+/	fpm	32	on	96	3	12	30179.96	3.07ms	5.10ms	0		fpm-children
+/api/items-fast	fpm	32	on	32	3	12	13331.53	1.65ms	4.32ms	0		fpm-children
+/api/items-fast	fpm	32	on	64	3	12	14704.09	3.91ms	6.45ms	0		fpm-children
+/api/items-fast	fpm	32	on	96	3	12	14734.82	6.36ms	9.25ms	0		fpm-children
+/items-fast	fpm	32	on	32	3	12	11109.09	1.99ms	5.12ms	0		fpm-children
+/items-fast	fpm	32	on	64	3	12	12034.44	4.82ms	7.73ms	0		fpm-children
+/items-fast	fpm	32	on	96	3	12	12123.27	7.73ms	10.95ms	0		fpm-children
+/echo	volucer-attach	8	on	32	3	12	59047.16	381.00us	1.04ms	0		connections
+/echo	volucer-attach	8	on	64	3	12	58242.61	1.02ms	3.59ms	0		connections
+/echo	volucer-attach	8	on	96	3	12	58797.91	1.63ms	6.17ms	0		connections
+/	volucer-attach	8	on	32	3	12	50635.52	448.00us	1.20ms	0		connections
+/	volucer-attach	8	on	64	3	12	53296.56	1.11ms	4.00ms	0		connections
+/	volucer-attach	8	on	96	3	12	50588.52	1.90ms	7.21ms	0		connections
+/api/items-fast	volucer-attach	8	on	32	3	12	39805.86	578.00us	1.48ms	0		connections
+/api/items-fast	volucer-attach	8	on	64	3	12	40660.30	1.47ms	4.86ms	0		connections
+/api/items-fast	volucer-attach	8	on	96	3	12	42711.61	2.26ms	8.15ms	0		connections
+/items-fast	volucer-attach	8	on	32	3	12	29708.20	777.00us	1.96ms	0		connections
+/items-fast	volucer-attach	8	on	64	3	12	31999.86	1.85ms	6.18ms	0		connections
+/items-fast	volucer-attach	8	on	96	3	12	33061.89	2.90ms	10.42ms	0		connections
+/echo	volucer-attach	16	on	32	3	12	75233.40	292.00us	815.00us	0		connections
+/echo	volucer-attach	16	on	64	3	12	84198.25	670.00us	1.88ms	0		connections
+/echo	volucer-attach	16	on	96	3	12	85060.62	1.09ms	3.30ms	0		connections
+/	volucer-attach	16	on	32	3	12	65677.61	338.00us	0.87ms	0		connections
+/	volucer-attach	16	on	64	3	12	72808.29	778.00us	2.12ms	0		connections
+/	volucer-attach	16	on	96	3	12	74550.85	1.25ms	3.79ms	0		connections
+/api/items-fast	volucer-attach	16	on	32	3	12	49996.87	447.00us	1.06ms	0		connections
+/api/items-fast	volucer-attach	16	on	64	3	12	54867.76	1.04ms	2.69ms	0		connections
+/api/items-fast	volucer-attach	16	on	96	3	12	54773.01	1.71ms	4.85ms	0		connections
+/items-fast	volucer-attach	16	on	32	3	12	36730.35	616.00us	1.36ms	0		connections
+/items-fast	volucer-attach	16	on	64	3	12	39851.60	1.46ms	3.59ms	0		connections
+/items-fast	volucer-attach	16	on	96	3	12	41287.86	2.29ms	6.26ms	0		connections
+/echo	volucer-worker	8	on	32	4	12	68669.56	316.00us	1.02ms	0		processes
+/echo	volucer-worker	8	on	64	4	12	70610.48	817.00us	3.13ms	0		processes
+/echo	volucer-worker	8	on	96	4	12	74377.07	1.26ms	5.18ms	0		processes
+/	volucer-worker	8	on	32	4	12	59476.89	369.00us	1.11ms	0		processes
+/	volucer-worker	8	on	64	4	12	63011.27	0.91ms	3.54ms	0		processes
+/	volucer-worker	8	on	96	4	12	61256.49	1.56ms	6.49ms	0		processes
+/api/items-fast	volucer-worker	8	on	32	4	12	47452.57	472.00us	1.34ms	0		processes
+/api/items-fast	volucer-worker	8	on	64	4	12	48589.58	1.21ms	4.77ms	0		processes
+/api/items-fast	volucer-worker	8	on	96	4	12	47572.56	2.04ms	8.64ms	0		processes
+/items-fast	volucer-worker	8	on	32	4	12	33689.73	679.00us	1.86ms	0		processes
+/items-fast	volucer-worker	8	on	64	4	12	33082.21	1.80ms	6.62ms	0		processes
+/items-fast	volucer-worker	8	on	96	4	12	32613.71	2.98ms	11.76ms	0		processes
+/echo	volucer-worker	16	on	32	4	12	70574.49	303.00us	1.04ms	0		processes
+/echo	volucer-worker	16	on	64	4	12	88102.73	619.00us	2.21ms	0		processes
+/echo	volucer-worker	16	on	96	4	12	91909.23	0.97ms	3.44ms	0		processes
+/	volucer-worker	16	on	32	4	12	62389.01	344.00us	1.15ms	0		processes
+/	volucer-worker	16	on	64	4	12	75902.14	726.00us	2.50ms	0		processes
+/	volucer-worker	16	on	96	4	12	82888.91	1.08ms	3.78ms	0		processes
+/api/items-fast	volucer-worker	16	on	32	4	12	49479.19	447.00us	1.16ms	0		processes
+/api/items-fast	volucer-worker	16	on	64	4	12	58878.70	0.94ms	3.01ms	0		processes
+/api/items-fast	volucer-worker	16	on	96	4	12	61170.19	1.49ms	5.18ms	0		processes
+/items-fast	volucer-worker	16	on	32	4	12	37309.42	605.00us	1.39ms	0		processes
+/items-fast	volucer-worker	16	on	64	4	12	42785.59	1.33ms	3.87ms	0		processes
+/items-fast	volucer-worker	16	on	96	4	12	43216.96	2.17ms	7.33ms	0		processes
+/echo	volucer-worker	32	on	32	4	12	68785.54	312.00us	1.09ms	0		processes
+/echo	volucer-worker	32	on	64	4	12	92241.83	581.00us	2.27ms	0		processes
+/echo	volucer-worker	32	on	96	4	12	102699.36	0.85ms	3.08ms	0		processes
+/	volucer-worker	32	on	32	4	12	60624.32	354.00us	1.15ms	0		processes
+/	volucer-worker	32	on	64	4	12	79154.52	679.00us	2.49ms	0		processes
+/	volucer-worker	32	on	96	4	12	86094.35	1.01ms	3.55ms	0		processes
+/api/items-fast	volucer-worker	32	on	32	4	12	46592.89	478.00us	1.26ms	0		processes
+/api/items-fast	volucer-worker	32	on	64	4	12	58731.96	0.94ms	2.76ms	0		processes
+/api/items-fast	volucer-worker	32	on	96	4	12	61528.30	1.46ms	4.14ms	0		processes
+/items-fast	volucer-worker	32	on	32	4	12	34511.40	654.00us	1.49ms	0		processes
+/items-fast	volucer-worker	32	on	64	4	12	40783.77	1.40ms	3.31ms	0		processes
+/items-fast	volucer-worker	32	on	96	4	12	42962.42	2.11ms	5.35ms	0		processes
+/echo	volucer-unix	8	on	32	4	12	54389.21	413.00us	1.13ms	0		processes
+/echo	volucer-unix	8	on	64	4	12	53850.60	1.10ms	3.88ms	0		processes
+/echo	volucer-unix	8	on	96	4	12	51859.01	1.86ms	6.90ms	0		processes
+/	volucer-unix	8	on	32	4	12	42162.92	543.00us	1.43ms	0		processes
+/	volucer-unix	8	on	64	4	12	45298.83	1.31ms	4.56ms	0		processes
+/	volucer-unix	8	on	96	4	12	49065.64	1.97ms	7.48ms	0		processes
+/api/items-fast	volucer-unix	8	on	32	4	12	36051.49	635.00us	1.65ms	0		processes
+/api/items-fast	volucer-unix	8	on	64	4	12	40996.22	1.44ms	4.96ms	0		processes
+/api/items-fast	volucer-unix	8	on	96	4	12	42180.00	2.27ms	8.28ms	0		processes
+/items-fast	volucer-unix	8	on	32	4	12	28224.85	812.00us	2.10ms	0		processes
+/items-fast	volucer-unix	8	on	64	4	12	29798.99	2.00ms	6.51ms	0		processes
+/items-fast	volucer-unix	8	on	96	4	12	30241.10	3.20ms	10.89ms	0		processes
+/echo	volucer-unix	16	on	32	4	12	64858.89	339.00us	0.93ms	0		processes
+/echo	volucer-unix	16	on	64	4	12	72890.36	780.00us	2.13ms	0		processes
+/echo	volucer-unix	16	on	96	4	12	72751.20	1.29ms	3.83ms	0		processes
+/	volucer-unix	16	on	32	4	12	55149.36	400.00us	1.13ms	0		processes
+/	volucer-unix	16	on	64	4	12	62372.93	0.92ms	2.47ms	0		processes
+/	volucer-unix	16	on	96	4	12	62876.61	1.49ms	4.39ms	0		processes
+/api/items-fast	volucer-unix	16	on	32	4	12	43860.67	510.00us	1.27ms	0		processes
+/api/items-fast	volucer-unix	16	on	64	4	12	45123.34	1.29ms	3.19ms	0		processes
+/api/items-fast	volucer-unix	16	on	96	4	12	48265.74	1.96ms	5.58ms	0		processes
+/items-fast	volucer-unix	16	on	32	4	12	33480.50	676.00us	1.52ms	0		processes
+/items-fast	volucer-unix	16	on	64	4	12	36086.81	1.61ms	3.97ms	0		processes
+/items-fast	volucer-unix	16	on	96	4	12	35358.61	2.69ms	7.22ms	0		processes
+/echo	volucer-unix	32	on	32	4	12	64119.62	344.00us	0.94ms	0		processes
+/echo	volucer-unix	32	on	64	4	12	84147.22	662.00us	1.87ms	0		processes
+/echo	volucer-unix	32	on	96	4	12	87478.05	1.04ms	2.68ms	0		processes
+/	volucer-unix	32	on	32	4	12	54416.73	409.00us	1.05ms	0		processes
+/	volucer-unix	32	on	64	4	12	72078.10	778.00us	2.09ms	0		processes
+/	volucer-unix	32	on	96	4	12	75541.76	1.21ms	2.99ms	0		processes
+/api/items-fast	volucer-unix	32	on	32	4	12	41786.57	536.00us	1.33ms	0		processes
+/api/items-fast	volucer-unix	32	on	64	4	12	52506.95	1.07ms	2.61ms	0		processes
+/api/items-fast	volucer-unix	32	on	96	4	12	55112.29	1.66ms	3.93ms	0		processes
+/items-fast	volucer-unix	32	on	32	4	12	32467.95	695.00us	1.54ms	0		processes
+/items-fast	volucer-unix	32	on	64	4	12	39141.25	1.45ms	3.20ms	0		processes
+/items-fast	volucer-unix	32	on	96	4	12	40247.19	2.31ms	5.09ms	0		processes
+/echo	volucer-prefork	1	on	32	4	12	25323.77	0.92ms	2.13ms	0	8	slots+children
+/echo	volucer-prefork	1	on	64	4	12	25824.50	2.29ms	6.58ms	0	8	slots+children
+/echo	volucer-prefork	1	on	96	4	12	26344.54	3.60ms	11.20ms	0	8	slots+children
+/	volucer-prefork	1	on	32	4	12	20086.12	1.14ms	2.74ms	0	8	slots+children
+/	volucer-prefork	1	on	64	4	12	20893.25	2.82ms	8.15ms	0	8	slots+children
+/	volucer-prefork	1	on	96	4	12	21248.55	4.47ms	13.53ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	32	4	12	9432.35	2.44ms	5.64ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	64	4	12	9371.21	6.30ms	17.02ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	96	4	12	9395.01	10.15ms	29.18ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	32	4	12	8437.20	2.76ms	6.33ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	64	4	12	8356.25	7.11ms	19.25ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	96	4	12	8345.12	11.49ms	30.96ms	0	8	slots+children
+/echo	volucer-prefork	1	on	32	4	12	32483.39	700.00us	1.50ms	0	16	slots+children
+/echo	volucer-prefork	1	on	64	4	12	32541.68	1.81ms	4.15ms	0	16	slots+children
+/echo	volucer-prefork	1	on	96	4	12	34454.36	2.76ms	7.15ms	0	16	slots+children
+/	volucer-prefork	1	on	32	4	12	24616.77	0.93ms	1.93ms	0	16	slots+children
+/	volucer-prefork	1	on	64	4	12	26707.18	2.20ms	5.16ms	0	16	slots+children
+/	volucer-prefork	1	on	96	4	12	26723.97	3.55ms	9.30ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	32	4	12	12494.86	1.84ms	3.95ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	64	4	12	12683.06	4.63ms	11.29ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	96	4	12	12631.75	7.51ms	20.04ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	32	4	12	10571.41	2.17ms	4.55ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	64	4	12	10658.12	5.53ms	13.07ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	96	4	12	10674.22	8.92ms	23.20ms	0	16	slots+children
+/echo	volucer-prefork	1	on	32	4	12	30196.57	745.00us	1.59ms	0	32	slots+children
+/echo	volucer-prefork	1	on	64	4	12	39120.65	1.46ms	3.05ms	0	32	slots+children
+/echo	volucer-prefork	1	on	96	4	12	40060.64	2.32ms	4.89ms	0	32	slots+children
+/	volucer-prefork	1	on	32	4	12	23670.57	0.96ms	2.05ms	0	32	slots+children
+/	volucer-prefork	1	on	64	4	12	30141.61	1.91ms	3.76ms	0	32	slots+children
+/	volucer-prefork	1	on	96	4	12	30962.16	3.02ms	6.21ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	32	4	12	12696.93	1.77ms	4.01ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	64	4	12	15338.00	3.80ms	7.39ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	96	4	12	15469.21	6.11ms	12.19ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	32	4	12	10631.56	2.11ms	4.68ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	64	4	12	12776.21	4.61ms	8.51ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	96	4	12	12782.29	7.41ms	14.63ms	0	32	slots+children
+/echo	volucer-external	8	on	32	4	12	26159.18	1.02ms	1.95ms	0		fpm-children
+/echo	volucer-external	8	on	64	4	12	25969.16	3.20ms	5.06ms	0		fpm-children
+/echo	volucer-external	8	on	96	4	12	25864.36	4.56ms	8.09ms	0		fpm-children
+/	volucer-external	8	on	32	4	12	21095.28	1.26ms	2.44ms	0		fpm-children
+/	volucer-external	8	on	64	4	12	21223.02	3.88ms	6.26ms	0		fpm-children
+/	volucer-external	8	on	96	4	12	21038.04	5.16ms	10.19ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	32	4	12	9382.63	1.10ms	6.35ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	64	4	12	9422.61	7.11ms	16.37ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	96	4	12	9435.36	11.56ms	25.74ms	0		fpm-children
+/items-fast	volucer-external	8	on	32	4	12	8195.88	1.14ms	7.91ms	0		fpm-children
+/items-fast	volucer-external	8	on	64	4	12	8216.49	8.33ms	20.17ms	0		fpm-children
+/items-fast	volucer-external	8	on	96	4	12	8152.66	13.92ms	31.40ms	0		fpm-children
+/echo	volucer-external	16	on	32	4	12	30757.52	740.00us	1.61ms	0		fpm-children
+/echo	volucer-external	16	on	64	4	12	33020.04	2.20ms	3.78ms	0		fpm-children
+/echo	volucer-external	16	on	96	4	12	32969.76	3.94ms	6.15ms	0		fpm-children
+/	volucer-external	16	on	32	4	12	24962.46	0.92ms	1.91ms	0		fpm-children
+/	volucer-external	16	on	64	4	12	25871.72	2.92ms	4.52ms	0		fpm-children
+/	volucer-external	16	on	96	4	12	25698.40	5.19ms	7.42ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	32	4	12	12598.44	1.87ms	3.85ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	64	4	12	12745.86	6.15ms	8.88ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	96	4	12	12641.92	10.86ms	14.35ms	0		fpm-children
+/items-fast	volucer-external	16	on	32	4	12	10610.58	2.23ms	4.43ms	0		fpm-children
+/items-fast	volucer-external	16	on	64	4	12	10654.69	7.36ms	10.69ms	0		fpm-children
+/items-fast	volucer-external	16	on	96	4	12	10606.34	12.87ms	17.20ms	0		fpm-children
+/echo	volucer-external	32	on	32	4	12	27455.76	813.00us	1.88ms	0		fpm-children
+/echo	volucer-external	32	on	64	4	12	37316.36	1.58ms	3.59ms	0		fpm-children
+/echo	volucer-external	32	on	96	4	12	37595.67	2.92ms	5.21ms	0		fpm-children
+/	volucer-external	32	on	32	4	12	21701.83	1.02ms	2.32ms	0		fpm-children
+/	volucer-external	32	on	64	4	12	29022.94	2.04ms	4.26ms	0		fpm-children
+/	volucer-external	32	on	96	4	12	29180.84	3.89ms	6.46ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	32	4	12	11943.50	1.87ms	4.47ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	64	4	12	14748.33	4.25ms	7.45ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	96	4	12	14785.88	8.04ms	11.51ms	0		fpm-children
+/items-fast	volucer-external	32	on	32	4	12	9983.57	2.24ms	5.22ms	0		fpm-children
+/items-fast	volucer-external	32	on	64	4	12	12038.96	5.24ms	9.30ms	0		fpm-children
+/items-fast	volucer-external	32	on	96	4	12	12104.00	9.81ms	13.98ms	0		fpm-children
+/echo	rr	8	on	32	4	12	52374.59	429.00us	1.03ms	0		processes
+/echo	rr	8	on	64	4	12	52493.91	1.09ms	1.91ms	0		processes
+/echo	rr	8	on	96	4	12	52487.26	1.75ms	2.97ms	0		processes
+/	rr	8	on	32	4	12	43419.48	507.00us	1.25ms	0		processes
+/	rr	8	on	64	4	12	43769.03	1.29ms	2.28ms	0		processes
+/	rr	8	on	96	4	12	44193.98	2.05ms	3.47ms	0		processes
+/api/items-fast	rr	8	on	32	4	12	37811.75	595.00us	1.30ms	0		processes
+/api/items-fast	rr	8	on	64	4	12	38190.05	1.51ms	2.53ms	0		processes
+/api/items-fast	rr	8	on	96	4	12	38310.15	2.41ms	3.80ms	0		processes
+/items-fast	rr	8	on	32	4	12	26475.18	0.85ms	1.78ms	0		processes
+/items-fast	rr	8	on	64	4	12	27185.82	2.13ms	3.40ms	0		processes
+/items-fast	rr	8	on	96	4	12	26926.64	3.47ms	5.09ms	0		processes
+/echo	rr	16	on	32	4	12	68169.76	304.00us	1.22ms	0		processes
+/echo	rr	16	on	64	4	12	69254.90	801.00us	1.95ms	0		processes
+/echo	rr	16	on	96	4	12	69225.88	1.29ms	2.79ms	0		processes
+/	rr	16	on	32	4	12	54531.79	376.00us	1.51ms	0		processes
+/	rr	16	on	64	4	12	55267.92	1.00ms	2.33ms	0		processes
+/	rr	16	on	96	4	12	54480.47	1.63ms	3.38ms	0		processes
+/api/items-fast	rr	16	on	32	4	12	44612.55	474.00us	1.66ms	0		processes
+/api/items-fast	rr	16	on	64	4	12	44997.05	1.25ms	2.62ms	0		processes
+/api/items-fast	rr	16	on	96	4	12	45727.76	1.99ms	3.75ms	0		processes
+/items-fast	rr	16	on	32	4	12	31243.02	680.00us	2.19ms	0		processes
+/items-fast	rr	16	on	64	4	12	31433.96	1.81ms	3.50ms	0		processes
+/items-fast	rr	16	on	96	4	12	31292.51	2.94ms	5.09ms	0		processes
+/echo	rr	32	on	32	4	12	57528.50	370.00us	1.23ms	0		processes
+/echo	rr	32	on	64	4	12	73028.14	703.00us	3.11ms	0		processes
+/echo	rr	32	on	96	4	12	72494.29	1.18ms	3.73ms	0		processes
+/	rr	32	on	32	4	12	45638.97	461.00us	1.58ms	0		processes
+/	rr	32	on	64	4	12	56927.52	0.91ms	3.67ms	0		processes
+/	rr	32	on	96	4	12	56203.57	1.53ms	4.53ms	0		processes
+/api/items-fast	rr	32	on	32	4	12	38255.36	560.00us	1.73ms	0		processes
+/api/items-fast	rr	32	on	64	4	12	45004.05	1.22ms	3.78ms	0		processes
+/api/items-fast	rr	32	on	96	4	12	44972.53	1.99ms	4.64ms	0		processes
+/items-fast	rr	32	on	32	4	12	27372.52	777.00us	2.34ms	0		processes
+/items-fast	rr	32	on	64	4	12	31529.92	1.75ms	4.84ms	0		processes
+/items-fast	rr	32	on	96	4	12	31264.68	2.88ms	6.53ms	0		processes
+/echo	frankenphp	8	on	32	4	12	62205.53	314.00us	1.52ms	0		threads
+/echo	frankenphp	8	on	64	4	12	68801.91	755.00us	2.98ms	0		threads
+/echo	frankenphp	8	on	96	4	12	72549.45	1.17ms	4.36ms	0		threads
+/	frankenphp	8	on	32	4	12	28623.36	721.00us	2.31ms	0		threads
+/	frankenphp	8	on	64	4	12	29276.28	1.88ms	3.99ms	0		threads
+/	frankenphp	8	on	96	4	12	29968.39	3.01ms	5.49ms	0		threads
+/api/items-fast	frankenphp	8	on	32	4	12	50895.29	381.00us	1.78ms	0		threads
+/api/items-fast	frankenphp	8	on	64	4	12	57484.11	0.88ms	3.46ms	0		threads
+/api/items-fast	frankenphp	8	on	96	4	12	60511.32	1.39ms	4.96ms	0		threads
+/items-fast	frankenphp	8	on	32	4	12	22080.90	1.00ms	2.35ms	0		threads
+/items-fast	frankenphp	8	on	64	4	12	22843.91	2.49ms	4.52ms	0		threads
+/items-fast	frankenphp	8	on	96	4	12	23082.44	3.99ms	6.37ms	0		threads
+/echo	frankenphp	16	on	32	4	12	51845.76	373.00us	4.04ms	0		threads
+/echo	frankenphp	16	on	64	4	12	48941.82	1.12ms	3.73ms	0		threads
+/echo	frankenphp	16	on	96	4	12	50454.07	1.78ms	5.25ms	0		threads
+/	frankenphp	16	on	32	4	12	24227.64	832.00us	4.04ms	0		threads
+/	frankenphp	16	on	64	4	12	25411.24	2.14ms	5.41ms	0		threads
+/	frankenphp	16	on	96	4	12	25535.81	3.51ms	6.94ms	0		threads
+/api/items-fast	frankenphp	16	on	32	4	12	39882.23	515.00us	2.13ms	0		threads
+/api/items-fast	frankenphp	16	on	64	4	12	39635.89	1.40ms	4.50ms	0		threads
+/api/items-fast	frankenphp	16	on	96	4	12	41166.04	2.19ms	6.51ms	0		threads
+/items-fast	frankenphp	16	on	32	4	12	18533.89	1.13ms	4.51ms	0		threads
+/items-fast	frankenphp	16	on	64	4	12	19143.18	2.91ms	6.54ms	0		threads
+/items-fast	frankenphp	16	on	96	4	12	19140.31	4.77ms	8.61ms	0		threads
+/echo	frankenphp	32	on	32	4	12	154.87	429.00us	2.59ms	0		threads
+/echo	frankenphp	32	on	64	4	12	FAIL	?	?	0		threads
+/echo	frankenphp	32	on	96	4	12	45230.30	1.91ms	5.86ms	0		threads
+/	frankenphp	32	on	32	4	12	21216.57	1.04ms	4.61ms	0		threads
+/	frankenphp	32	on	64	4	12	24396.98	2.20ms	8.94ms	0		threads
+/	frankenphp	32	on	96	4	12	24617.40	3.56ms	10.19ms	0		threads
+/api/items-fast	frankenphp	32	on	32	4	12	38751.23	520.00us	2.32ms	0		threads
+/api/items-fast	frankenphp	32	on	64	4	12	31992.11	1.67ms	6.04ms	0		threads
+/api/items-fast	frankenphp	32	on	96	4	12	34322.92	2.54ms	7.33ms	0		threads
+/items-fast	frankenphp	32	on	32	4	12	16552.21	1.34ms	5.45ms	0		threads
+/items-fast	frankenphp	32	on	64	4	12	17080.83	3.13ms	12.05ms	0		threads
+/items-fast	frankenphp	32	on	96	4	12	18128.78	4.85ms	13.51ms	0		threads
+/echo	fpm	8	on	32	4	12	33329.80	697.00us	1.05ms	0		fpm-children
+/echo	fpm	8	on	64	4	12	33810.86	1.75ms	2.24ms	0		fpm-children
+/echo	fpm	8	on	96	4	12	33354.83	2.85ms	3.70ms	0		fpm-children
+/	fpm	8	on	32	4	12	23555.40	0.99ms	1.42ms	0		fpm-children
+/	fpm	8	on	64	4	12	23755.18	2.49ms	3.18ms	0		fpm-children
+/	fpm	8	on	96	4	12	23586.13	4.03ms	5.03ms	0		fpm-children
+/api/items-fast	fpm	8	on	32	4	12	9633.79	2.38ms	3.77ms	0		fpm-children
+/api/items-fast	fpm	8	on	64	4	12	9592.91	6.16ms	7.64ms	0		fpm-children
+/api/items-fast	fpm	8	on	96	4	12	9625.97	9.89ms	11.60ms	0		fpm-children
+/items-fast	fpm	8	on	32	4	12	8322.95	2.80ms	4.08ms	0		fpm-children
+/items-fast	fpm	8	on	64	4	12	8314.43	7.16ms	8.74ms	0		fpm-children
+/items-fast	fpm	8	on	96	4	12	8296.55	11.53ms	13.32ms	0		fpm-children
+/echo	fpm	16	on	32	4	12	38467.94	587.00us	1.24ms	0		fpm-children
+/echo	fpm	16	on	64	4	12	37656.58	1.56ms	2.26ms	0		fpm-children
+/echo	fpm	16	on	96	4	12	37789.42	2.51ms	3.31ms	0		fpm-children
+/	fpm	16	on	32	4	12	27299.09	833.00us	1.65ms	0		fpm-children
+/	fpm	16	on	64	4	12	26920.84	2.19ms	3.11ms	0		fpm-children
+/	fpm	16	on	96	4	12	26765.06	3.54ms	4.62ms	0		fpm-children
+/api/items-fast	fpm	16	on	32	4	12	12864.31	1.78ms	3.44ms	0		fpm-children
+/api/items-fast	fpm	16	on	64	4	12	13053.28	4.51ms	6.25ms	0		fpm-children
+/api/items-fast	fpm	16	on	96	4	12	12930.22	7.34ms	9.29ms	0		fpm-children
+/items-fast	fpm	16	on	32	4	12	10711.46	2.16ms	3.96ms	0		fpm-children
+/items-fast	fpm	16	on	64	4	12	10728.70	5.51ms	7.36ms	0		fpm-children
+/items-fast	fpm	16	on	96	4	12	10767.58	8.84ms	10.79ms	0		fpm-children
+/echo	fpm	32	on	32	4	12	35329.37	619.00us	1.76ms	0		fpm-children
+/echo	fpm	32	on	64	4	12	41800.36	1.34ms	3.41ms	0		fpm-children
+/echo	fpm	32	on	96	4	12	41061.55	2.24ms	4.12ms	0		fpm-children
+/	fpm	32	on	32	4	12	26076.57	841.00us	2.22ms	0		fpm-children
+/	fpm	32	on	64	4	12	30218.95	1.87ms	3.96ms	0		fpm-children
+/	fpm	32	on	96	4	12	30697.15	3.02ms	5.06ms	0		fpm-children
+/api/items-fast	fpm	32	on	32	4	12	13351.92	1.65ms	4.38ms	0		fpm-children
+/api/items-fast	fpm	32	on	64	4	12	14826.73	3.90ms	6.52ms	0		fpm-children
+/api/items-fast	fpm	32	on	96	4	12	14680.04	6.38ms	9.28ms	0		fpm-children
+/items-fast	fpm	32	on	32	4	12	11166.91	1.98ms	5.02ms	0		fpm-children
+/items-fast	fpm	32	on	64	4	12	12139.95	4.77ms	7.86ms	0		fpm-children
+/items-fast	fpm	32	on	96	4	12	11973.23	7.81ms	10.81ms	0		fpm-children
+/echo	volucer-attach	8	on	32	4	12	59949.02	374.00us	1.02ms	0		connections
+/echo	volucer-attach	8	on	64	4	12	59166.46	1.00ms	3.58ms	0		connections
+/echo	volucer-attach	8	on	96	4	12	59774.16	1.61ms	6.16ms	0		connections
+/	volucer-attach	8	on	32	4	12	50070.18	452.00us	1.22ms	0		connections
+/	volucer-attach	8	on	64	4	12	50074.72	1.18ms	4.20ms	0		connections
+/	volucer-attach	8	on	96	4	12	51833.91	1.86ms	7.06ms	0		connections
+/api/items-fast	volucer-attach	8	on	32	4	12	38812.53	595.00us	1.50ms	0		connections
+/api/items-fast	volucer-attach	8	on	64	4	12	44842.56	1.32ms	4.55ms	0		connections
+/api/items-fast	volucer-attach	8	on	96	4	12	42668.98	2.26ms	8.17ms	0		connections
+/items-fast	volucer-attach	8	on	32	4	12	30055.14	767.00us	1.96ms	0		connections
+/items-fast	volucer-attach	8	on	64	4	12	32504.89	1.83ms	6.08ms	0		connections
+/items-fast	volucer-attach	8	on	96	4	12	33037.86	2.91ms	10.32ms	0		connections
+/echo	volucer-attach	16	on	32	4	12	74943.44	291.00us	0.86ms	0		connections
+/echo	volucer-attach	16	on	64	4	12	85313.74	663.00us	1.81ms	0		connections
+/echo	volucer-attach	16	on	96	4	12	86844.06	1.07ms	3.23ms	0		connections
+/	volucer-attach	16	on	32	4	12	65934.11	338.00us	848.00us	0		connections
+/	volucer-attach	16	on	64	4	12	73582.13	767.00us	2.13ms	0		connections
+/	volucer-attach	16	on	96	4	12	75051.66	1.24ms	3.73ms	0		connections
+/api/items-fast	volucer-attach	16	on	32	4	12	50504.91	443.00us	1.04ms	0		connections
+/api/items-fast	volucer-attach	16	on	64	4	12	55118.88	1.04ms	2.66ms	0		connections
+/api/items-fast	volucer-attach	16	on	96	4	12	56351.04	1.66ms	4.76ms	0		connections
+/items-fast	volucer-attach	16	on	32	4	12	37775.83	598.00us	1.32ms	0		connections
+/items-fast	volucer-attach	16	on	64	4	12	41229.31	1.40ms	3.48ms	0		connections
+/items-fast	volucer-attach	16	on	96	4	12	41214.58	2.29ms	6.30ms	0		connections
+/echo	volucer-attach	32	on	32	4	12	79761.82	278.00us	713.00us	0		connections
+/echo	volucer-attach	32	on	64	4	12	108857.52	516.00us	1.30ms	0		connections
+/echo	volucer-attach	32	on	96	4	12	111270.43	815.00us	1.99ms	0		connections
+/	volucer-attach	32	on	32	4	12	68101.74	327.00us	806.00us	0		connections
+/	volucer-attach	32	on	64	4	12	91931.18	606.00us	1.59ms	0		connections
+/	volucer-attach	32	on	96	4	12	97242.13	0.93ms	2.28ms	0		connections
+/api/items-fast	volucer-attach	32	on	32	4	12	53338.42	421.00us	0.96ms	0		connections
+/api/items-fast	volucer-attach	32	on	64	4	12	68557.08	814.00us	2.07ms	0		connections
+/api/items-fast	volucer-attach	32	on	96	4	12	71748.76	1.26ms	3.11ms	0		connections
+/items-fast	volucer-attach	32	on	32	4	12	38585.30	585.00us	1.27ms	0		connections
+/items-fast	volucer-attach	32	on	64	4	12	48423.25	1.16ms	2.70ms	0		connections
+/items-fast	volucer-attach	32	on	96	4	12	50565.48	1.80ms	4.22ms	0		connections
+/echo	volucer-worker	16	on	32	5	12	73766.77	288.00us	1.06ms	0		processes
+/echo	volucer-worker	16	on	64	5	12	88781.01	619.00us	2.12ms	0		processes
+/echo	volucer-worker	16	on	96	5	12	97696.59	0.91ms	3.25ms	0		processes
+/	volucer-worker	16	on	32	5	12	64207.32	334.00us	1.15ms	0		processes
+/	volucer-worker	16	on	64	5	12	77963.91	709.00us	2.39ms	0		processes
+/	volucer-worker	16	on	96	5	12	84899.78	1.06ms	3.68ms	0		processes
+/api/items-fast	volucer-worker	16	on	32	5	12	50254.07	438.00us	1.14ms	0		processes
+/api/items-fast	volucer-worker	16	on	64	5	12	58476.06	0.95ms	3.01ms	0		processes
+/api/items-fast	volucer-worker	16	on	96	5	12	62433.68	1.46ms	5.07ms	0		processes
+/items-fast	volucer-worker	16	on	32	5	12	38714.07	582.00us	1.34ms	0		processes
+/items-fast	volucer-worker	16	on	64	5	12	44102.63	1.29ms	3.83ms	0		processes
+/items-fast	volucer-worker	16	on	96	5	12	44945.04	2.07ms	7.08ms	0		processes
+/echo	volucer-worker	32	on	32	5	12	68745.57	310.00us	1.17ms	0		processes
+/echo	volucer-worker	32	on	64	5	12	92150.61	577.00us	2.25ms	0		processes
+/echo	volucer-worker	32	on	96	5	12	103083.89	839.00us	3.14ms	0		processes
+/	volucer-worker	32	on	32	5	12	59814.87	360.00us	1.21ms	0		processes
+/	volucer-worker	32	on	64	5	12	76013.18	713.00us	2.55ms	0		processes
+/	volucer-worker	32	on	96	5	12	85072.21	1.03ms	3.56ms	0		processes
+/api/items-fast	volucer-worker	32	on	32	5	12	45903.95	484.00us	1.29ms	0		processes
+/api/items-fast	volucer-worker	32	on	64	5	12	58912.32	0.94ms	2.79ms	0		processes
+/api/items-fast	volucer-worker	32	on	96	5	12	63486.44	1.41ms	4.07ms	0		processes
+/items-fast	volucer-worker	32	on	32	5	12	34776.88	646.00us	1.49ms	0		processes
+/items-fast	volucer-worker	32	on	64	5	12	39239.57	1.44ms	3.43ms	0		processes
+/items-fast	volucer-worker	32	on	96	5	12	42671.81	2.13ms	5.39ms	0		processes
+/echo	volucer-unix	8	on	32	5	12	51636.34	438.00us	1.18ms	0		processes
+/echo	volucer-unix	8	on	64	5	12	52659.11	1.13ms	3.91ms	0		processes
+/echo	volucer-unix	8	on	96	5	12	53606.33	1.80ms	6.74ms	0		processes
+/	volucer-unix	8	on	32	5	12	44623.50	509.00us	1.37ms	0		processes
+/	volucer-unix	8	on	64	5	12	48880.93	1.22ms	4.32ms	0		processes
+/	volucer-unix	8	on	96	5	12	47331.67	2.04ms	7.61ms	0		processes
+/api/items-fast	volucer-unix	8	on	32	5	12	36860.85	617.00us	1.64ms	0		processes
+/api/items-fast	volucer-unix	8	on	64	5	12	37617.19	1.59ms	5.21ms	0		processes
+/api/items-fast	volucer-unix	8	on	96	5	12	39974.08	2.41ms	8.78ms	0		processes
+/items-fast	volucer-unix	8	on	32	5	12	29265.22	781.00us	2.07ms	0		processes
+/items-fast	volucer-unix	8	on	64	5	12	29668.88	2.00ms	6.47ms	0		processes
+/items-fast	volucer-unix	8	on	96	5	12	30703.15	3.14ms	10.85ms	0		processes
+/echo	volucer-unix	16	on	32	5	12	63726.18	347.00us	0.91ms	0		processes
+/echo	volucer-unix	16	on	64	5	12	71274.79	802.00us	2.13ms	0		processes
+/echo	volucer-unix	16	on	96	5	12	72225.26	1.29ms	3.86ms	0		processes
+/	volucer-unix	16	on	32	5	12	55572.44	398.00us	1.08ms	0		processes
+/	volucer-unix	16	on	64	5	12	60252.93	0.95ms	2.51ms	0		processes
+/	volucer-unix	16	on	96	5	12	61029.87	1.54ms	4.50ms	0		processes
+/api/items-fast	volucer-unix	16	on	32	5	12	43521.53	513.00us	1.32ms	0		processes
+/api/items-fast	volucer-unix	16	on	64	5	12	45249.49	1.28ms	3.20ms	0		processes
+/api/items-fast	volucer-unix	16	on	96	5	12	46438.22	2.04ms	5.67ms	0		processes
+/items-fast	volucer-unix	16	on	32	5	12	32754.73	688.00us	1.56ms	0		processes
+/items-fast	volucer-unix	16	on	64	5	12	33782.43	1.73ms	4.16ms	0		processes
+/items-fast	volucer-unix	16	on	96	5	12	35320.44	2.70ms	7.22ms	0		processes
+/echo	volucer-unix	32	on	32	5	12	63618.01	347.00us	0.95ms	0		processes
+/echo	volucer-unix	32	on	64	5	12	83134.58	668.00us	1.89ms	0		processes
+/echo	volucer-unix	32	on	96	5	12	87875.79	1.03ms	2.67ms	0		processes
+/	volucer-unix	32	on	32	5	12	53856.76	415.00us	1.03ms	0		processes
+/	volucer-unix	32	on	64	5	12	70518.82	793.00us	2.13ms	0		processes
+/	volucer-unix	32	on	96	5	12	74720.91	1.22ms	3.03ms	0		processes
+/api/items-fast	volucer-unix	32	on	32	5	12	40978.73	548.00us	1.33ms	0		processes
+/api/items-fast	volucer-unix	32	on	64	5	12	51912.56	1.09ms	2.61ms	0		processes
+/api/items-fast	volucer-unix	32	on	96	5	12	53641.20	1.71ms	4.01ms	0		processes
+/items-fast	volucer-unix	32	on	32	5	12	31320.63	716.00us	1.74ms	0		processes
+/items-fast	volucer-unix	32	on	64	5	12	37811.09	1.51ms	3.31ms	0		processes
+/items-fast	volucer-unix	32	on	96	5	12	38761.89	2.38ms	5.23ms	0		processes
+/echo	volucer-prefork	1	on	32	5	12	25400.52	0.91ms	2.14ms	0	8	slots+children
+/echo	volucer-prefork	1	on	64	5	12	25471.93	2.31ms	6.65ms	0	8	slots+children
+/echo	volucer-prefork	1	on	96	5	12	25601.89	3.69ms	11.56ms	0	8	slots+children
+/	volucer-prefork	1	on	32	5	12	19588.36	1.18ms	2.81ms	0	8	slots+children
+/	volucer-prefork	1	on	64	5	12	20919.70	2.81ms	8.20ms	0	8	slots+children
+/	volucer-prefork	1	on	96	5	12	20758.88	4.57ms	13.81ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	32	5	12	9454.11	2.46ms	5.64ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	64	5	12	9239.75	6.39ms	17.66ms	0	8	slots+children
+/api/items-fast	volucer-prefork	1	on	96	5	12	9299.95	10.28ms	28.94ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	32	5	12	8313.10	2.80ms	6.58ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	64	5	12	8291.93	7.18ms	19.05ms	0	8	slots+children
+/items-fast	volucer-prefork	1	on	96	5	12	8387.24	11.40ms	31.85ms	0	8	slots+children
+/echo	volucer-prefork	1	on	32	5	12	31218.75	725.00us	1.57ms	0	16	slots+children
+/echo	volucer-prefork	1	on	64	5	12	32730.53	1.80ms	4.17ms	0	16	slots+children
+/echo	volucer-prefork	1	on	96	5	12	33883.37	2.81ms	7.23ms	0	16	slots+children
+/	volucer-prefork	1	on	32	5	12	24599.26	0.93ms	1.93ms	0	16	slots+children
+/	volucer-prefork	1	on	64	5	12	26962.90	2.18ms	5.16ms	0	16	slots+children
+/	volucer-prefork	1	on	96	5	12	27056.87	3.51ms	9.15ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	32	5	12	12611.78	1.82ms	3.88ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	64	5	12	12696.92	4.63ms	11.31ms	0	16	slots+children
+/api/items-fast	volucer-prefork	1	on	96	5	12	12690.79	7.49ms	19.44ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	32	5	12	10523.05	2.17ms	4.74ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	64	5	12	10709.89	5.51ms	13.07ms	0	16	slots+children
+/items-fast	volucer-prefork	1	on	96	5	12	10626.67	8.96ms	23.35ms	0	16	slots+children
+/echo	volucer-prefork	1	on	32	5	12	30651.46	736.00us	1.59ms	0	32	slots+children
+/echo	volucer-prefork	1	on	64	5	12	39201.38	1.46ms	3.00ms	0	32	slots+children
+/echo	volucer-prefork	1	on	96	5	12	39849.78	2.34ms	4.90ms	0	32	slots+children
+/	volucer-prefork	1	on	32	5	12	23564.71	0.95ms	2.03ms	0	32	slots+children
+/	volucer-prefork	1	on	64	5	12	29996.83	1.92ms	3.74ms	0	32	slots+children
+/	volucer-prefork	1	on	96	5	12	30806.84	3.05ms	6.24ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	32	5	12	12509.25	1.80ms	4.05ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	64	5	12	15499.66	3.79ms	7.05ms	0	32	slots+children
+/api/items-fast	volucer-prefork	1	on	96	5	12	15328.78	6.16ms	13.02ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	32	5	12	10552.95	2.12ms	5.03ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	64	5	12	12581.82	4.66ms	8.87ms	0	32	slots+children
+/items-fast	volucer-prefork	1	on	96	5	12	12577.06	7.53ms	14.95ms	0	32	slots+children
+/echo	volucer-external	8	on	32	5	12	25678.03	1.04ms	1.96ms	0		fpm-children
+/echo	volucer-external	8	on	64	5	12	25520.44	3.27ms	5.11ms	0		fpm-children
+/echo	volucer-external	8	on	96	5	12	26035.01	4.58ms	7.96ms	0		fpm-children
+/	volucer-external	8	on	32	5	12	20763.58	1.28ms	2.48ms	0		fpm-children
+/	volucer-external	8	on	64	5	12	20856.23	3.92ms	6.42ms	0		fpm-children
+/	volucer-external	8	on	96	5	12	21007.55	5.03ms	10.04ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	32	5	12	9440.67	1.09ms	6.47ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	64	5	12	9434.24	7.06ms	16.25ms	0		fpm-children
+/api/items-fast	volucer-external	8	on	96	5	12	9387.15	11.44ms	25.34ms	0		fpm-children
+/items-fast	volucer-external	8	on	32	5	12	8214.64	1.15ms	7.85ms	0		fpm-children
+/items-fast	volucer-external	8	on	64	5	12	8185.87	8.29ms	20.13ms	0		fpm-children
+/items-fast	volucer-external	8	on	96	5	12	8214.40	13.87ms	31.30ms	0		fpm-children
+/echo	volucer-external	16	on	32	5	12	30362.13	748.00us	1.64ms	0		fpm-children
+/echo	volucer-external	16	on	64	5	12	32756.46	2.21ms	3.82ms	0		fpm-children
+/echo	volucer-external	16	on	96	5	12	32800.71	3.97ms	6.14ms	0		fpm-children
+/	volucer-external	16	on	32	5	12	24374.56	0.94ms	1.99ms	0		fpm-children
+/	volucer-external	16	on	64	5	12	25512.35	2.93ms	4.64ms	0		fpm-children
+/	volucer-external	16	on	96	5	12	25666.49	5.21ms	7.39ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	32	5	12	12432.14	1.90ms	3.89ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	64	5	12	12484.42	6.23ms	9.40ms	0		fpm-children
+/api/items-fast	volucer-external	16	on	96	5	12	12441.57	11.01ms	14.69ms	0		fpm-children
+/items-fast	volucer-external	16	on	32	5	12	10412.66	2.27ms	4.55ms	0		fpm-children
+/items-fast	volucer-external	16	on	64	5	12	10464.75	7.48ms	10.93ms	0		fpm-children
+/items-fast	volucer-external	16	on	96	5	12	10544.12	13.00ms	17.01ms	0		fpm-children
+/echo	volucer-external	32	on	32	5	12	27376.10	815.00us	1.90ms	0		fpm-children
+/echo	volucer-external	32	on	64	5	12	37203.92	1.57ms	3.56ms	0		fpm-children
+/echo	volucer-external	32	on	96	5	12	37603.27	2.91ms	5.24ms	0		fpm-children
+/	volucer-external	32	on	32	5	12	21752.21	1.03ms	2.32ms	0		fpm-children
+/	volucer-external	32	on	64	5	12	28892.13	2.05ms	4.24ms	0		fpm-children
+/	volucer-external	32	on	96	5	12	28893.28	3.91ms	6.51ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	32	5	12	11882.10	1.88ms	4.48ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	64	5	12	14730.55	4.28ms	7.37ms	0		fpm-children
+/api/items-fast	volucer-external	32	on	96	5	12	14462.03	8.18ms	11.82ms	0		fpm-children
+/items-fast	volucer-external	32	on	32	5	12	10008.43	2.23ms	5.29ms	0		fpm-children
+/items-fast	volucer-external	32	on	64	5	12	12238.54	5.19ms	8.80ms	0		fpm-children
+/items-fast	volucer-external	32	on	96	5	12	12193.11	9.73ms	13.74ms	0		fpm-children
+/echo	rr	8	on	32	5	12	51459.28	437.00us	1.04ms	0		processes
+/echo	rr	8	on	64	5	12	51941.44	1.10ms	1.96ms	0		processes
+/echo	rr	8	on	96	5	12	52031.24	1.77ms	3.01ms	0		processes
+/	rr	8	on	32	5	12	42983.92	513.00us	1.27ms	0		processes
+/	rr	8	on	64	5	12	43636.73	1.29ms	2.29ms	0		processes
+/	rr	8	on	96	5	12	43533.56	2.09ms	3.47ms	0		processes
+/api/items-fast	rr	8	on	32	5	12	36808.08	612.00us	1.34ms	0		processes
+/api/items-fast	rr	8	on	64	5	12	37761.13	1.52ms	2.56ms	0		processes
+/api/items-fast	rr	8	on	96	5	12	37898.08	2.44ms	3.89ms	0		processes
+/items-fast	rr	8	on	32	5	12	26406.97	0.85ms	1.77ms	0		processes
+/items-fast	rr	8	on	64	5	12	26513.32	2.18ms	3.49ms	0		processes
+/items-fast	rr	8	on	96	5	12	26993.73	3.46ms	5.12ms	0		processes
+/echo	rr	16	on	32	5	12	68180.18	305.00us	1.18ms	0		processes
+/echo	rr	16	on	64	5	12	69367.90	799.00us	1.93ms	0		processes
+/echo	rr	16	on	96	5	12	69300.45	1.30ms	2.72ms	0		processes
+/	rr	16	on	32	5	12	54740.50	377.00us	1.50ms	0		processes
+/	rr	16	on	64	5	12	54897.04	1.01ms	2.35ms	0		processes
+/	rr	16	on	96	5	12	54401.32	1.64ms	3.40ms	0		processes
+/api/items-fast	rr	16	on	32	5	12	45905.22	460.00us	1.60ms	0		processes
+/api/items-fast	rr	16	on	64	5	12	45990.04	1.23ms	2.55ms	0		processes
+/api/items-fast	rr	16	on	96	5	12	46042.23	1.97ms	3.71ms	0		processes
+/items-fast	rr	16	on	32	5	12	31335.01	681.00us	2.19ms	0		processes
+/items-fast	rr	16	on	64	5	12	30996.00	1.83ms	3.52ms	0		processes
+/items-fast	rr	16	on	96	5	12	30861.47	2.97ms	5.14ms	0		processes
+/echo	rr	32	on	32	5	12	58320.23	364.00us	1.23ms	0		processes
+/echo	rr	32	on	64	5	12	72768.03	706.00us	3.13ms	0		processes
+/echo	rr	32	on	96	5	12	73760.52	1.16ms	3.62ms	0		processes
+/	rr	32	on	32	5	12	46196.56	456.00us	1.58ms	0		processes
+/	rr	32	on	64	5	12	57355.18	0.90ms	3.62ms	0		processes
+/	rr	32	on	96	5	12	56918.00	1.51ms	4.43ms	0		processes
+/api/items-fast	rr	32	on	32	5	12	38021.41	562.00us	1.73ms	0		processes
+/api/items-fast	rr	32	on	64	5	12	45122.49	1.21ms	3.81ms	0		processes
+/api/items-fast	rr	32	on	96	5	12	45625.71	1.96ms	4.63ms	0		processes
+/items-fast	rr	32	on	32	5	12	27495.02	772.00us	2.35ms	0		processes
+/items-fast	rr	32	on	64	5	12	31836.42	1.74ms	4.84ms	0		processes
+/items-fast	rr	32	on	96	5	12	31696.50	2.84ms	6.45ms	0		processes
+/echo	frankenphp	8	on	32	5	12	60450.53	306.00us	1.49ms	0		threads
+/echo	frankenphp	8	on	64	5	12	66483.92	758.00us	420.89ms	0		threads
+/echo	frankenphp	8	on	96	5	12	74192.77	1.15ms	4.24ms	0		threads
+/	frankenphp	8	on	32	5	12	29461.94	697.00us	2.28ms	0		threads
+/	frankenphp	8	on	64	5	12	30563.66	1.80ms	3.86ms	0		threads
+/	frankenphp	8	on	96	5	12	30670.70	2.93ms	5.25ms	0		threads
+/api/items-fast	frankenphp	8	on	32	5	12	52253.44	368.00us	1.73ms	0		threads
+/api/items-fast	frankenphp	8	on	64	5	12	59435.55	0.86ms	3.35ms	0		threads
+/api/items-fast	frankenphp	8	on	96	5	12	62138.04	1.36ms	4.82ms	0		threads
+/items-fast	frankenphp	8	on	32	5	12	22904.38	0.96ms	2.31ms	0		threads
+/items-fast	frankenphp	8	on	64	5	12	23345.57	2.44ms	4.47ms	0		threads
+/items-fast	frankenphp	8	on	96	5	12	23601.06	3.89ms	6.25ms	0		threads
+/echo	frankenphp	16	on	32	5	12	54001.76	359.00us	2.38ms	0		threads
+/echo	frankenphp	16	on	64	5	12	49504.24	1.11ms	3.77ms	0		threads
+/echo	frankenphp	16	on	96	5	12	44996.69	1.75ms	5.32ms	0		threads
+/	frankenphp	16	on	32	5	12	FAIL	?	?	0		threads
+/	frankenphp	16	on	64	5	12	8494.97	2.10ms	5.36ms	1		threads
+/	frankenphp	16	on	96	5	12	26026.40	3.43ms	6.84ms	0		threads
+/api/items-fast	frankenphp	16	on	32	5	12	40531.58	505.00us	2.10ms	0		threads
+/api/items-fast	frankenphp	16	on	64	5	12	39384.04	1.41ms	4.48ms	0		threads
+/api/items-fast	frankenphp	16	on	96	5	12	41261.07	2.21ms	6.55ms	0		threads
+/items-fast	frankenphp	16	on	32	5	12	18458.01	1.13ms	4.49ms	0		threads
+/items-fast	frankenphp	16	on	64	5	12	19227.42	2.90ms	6.54ms	0		threads
+/items-fast	frankenphp	16	on	96	5	12	19011.05	4.81ms	8.62ms	0		threads
+/echo	frankenphp	32	on	32	5	12	46391.11	403.00us	3.25ms	0		threads
+/echo	frankenphp	32	on	64	5	12	43118.23	1.22ms	4.97ms	0		threads
+/echo	frankenphp	32	on	96	5	12	45007.23	1.91ms	5.92ms	0		threads
+/	frankenphp	32	on	32	5	12	21482.87	1.03ms	4.56ms	0		threads
+/	frankenphp	32	on	64	5	12	23694.81	2.27ms	8.93ms	0		threads
+/	frankenphp	32	on	96	5	12	24219.02	3.62ms	10.16ms	0		threads
+/api/items-fast	frankenphp	32	on	32	5	12	26672.10	513.00us	2.24ms	0		threads
+/api/items-fast	frankenphp	32	on	64	5	12	FAIL	?	?	0		threads
+/api/items-fast	frankenphp	32	on	96	5	12	17962.37	2.50ms	7.38ms	1		threads
+/items-fast	frankenphp	32	on	32	5	12	16043.02	1.37ms	5.64ms	0		threads
+/items-fast	frankenphp	32	on	64	5	12	17497.92	3.10ms	11.93ms	0		threads
+/items-fast	frankenphp	32	on	96	5	12	17507.02	5.04ms	13.75ms	0		threads
+/echo	fpm	8	on	32	5	12	31801.24	734.00us	1.11ms	0		fpm-children
+/echo	fpm	8	on	64	5	12	32533.28	1.82ms	2.38ms	0		fpm-children
+/echo	fpm	8	on	96	5	12	32577.41	2.92ms	3.66ms	0		fpm-children
+/	fpm	8	on	32	5	12	22412.78	1.05ms	1.48ms	0		fpm-children
+/	fpm	8	on	64	5	12	22209.54	2.66ms	3.40ms	0		fpm-children
+/	fpm	8	on	96	5	12	22128.97	4.31ms	5.39ms	0		fpm-children
+/api/items-fast	fpm	8	on	32	5	12	9498.77	2.45ms	3.83ms	0		fpm-children
+/api/items-fast	fpm	8	on	64	5	12	9464.78	6.27ms	7.82ms	0		fpm-children
+/api/items-fast	fpm	8	on	96	5	12	9435.27	10.10ms	11.88ms	0		fpm-children
+/items-fast	fpm	8	on	32	5	12	8288.31	2.82ms	4.14ms	0		fpm-children
+/items-fast	fpm	8	on	64	5	12	8262.51	7.20ms	8.82ms	0		fpm-children
+/items-fast	fpm	8	on	96	5	12	8318.40	11.43ms	14.03ms	0		fpm-children
+/echo	fpm	16	on	32	5	12	38176.15	592.00us	1.26ms	0		fpm-children
+/echo	fpm	16	on	64	5	12	37757.62	1.55ms	2.26ms	0		fpm-children
+/echo	fpm	16	on	96	5	12	38276.38	2.47ms	3.28ms	0		fpm-children
+/	fpm	16	on	32	5	12	27549.36	825.00us	1.63ms	0		fpm-children
+/	fpm	16	on	64	5	12	27043.70	2.17ms	3.09ms	0		fpm-children
+/	fpm	16	on	96	5	12	26900.43	3.53ms	4.62ms	0		fpm-children
+/api/items-fast	fpm	16	on	32	5	12	12905.13	1.78ms	3.43ms	0		fpm-children
+/api/items-fast	fpm	16	on	64	5	12	12864.57	4.57ms	6.50ms	0		fpm-children
+/api/items-fast	fpm	16	on	96	5	12	12943.55	7.32ms	9.34ms	0		fpm-children
+/items-fast	fpm	16	on	32	5	12	10709.19	2.16ms	3.90ms	0		fpm-children
+/items-fast	fpm	16	on	64	5	12	10761.18	5.49ms	7.31ms	0		fpm-children
+/items-fast	fpm	16	on	96	5	12	10737.98	8.86ms	10.85ms	0		fpm-children
+/echo	fpm	32	on	32	5	12	35309.28	621.00us	1.75ms	0		fpm-children
+/echo	fpm	32	on	64	5	12	41473.68	1.35ms	3.37ms	0		fpm-children
+/echo	fpm	32	on	96	5	12	40790.83	2.25ms	4.21ms	0		fpm-children
+/	fpm	32	on	32	5	12	26047.66	841.00us	2.25ms	0		fpm-children
+/	fpm	32	on	64	5	12	29700.55	1.90ms	4.01ms	0		fpm-children
+/	fpm	32	on	96	5	12	30124.45	3.08ms	5.16ms	0		fpm-children
+/api/items-fast	fpm	32	on	32	5	12	13259.18	1.66ms	4.40ms	0		fpm-children
+/api/items-fast	fpm	32	on	64	5	12	14588.54	3.97ms	6.53ms	0		fpm-children
+/api/items-fast	fpm	32	on	96	5	12	14655.24	6.40ms	9.15ms	0		fpm-children
+/items-fast	fpm	32	on	32	5	12	10895.96	2.03ms	5.13ms	0		fpm-children
+/items-fast	fpm	32	on	64	5	12	12067.50	4.80ms	7.71ms	0		fpm-children
+/items-fast	fpm	32	on	96	5	12	12165.84	7.73ms	10.67ms	0		fpm-children
+/echo	volucer-attach	8	on	32	5	12	60186.59	373.00us	1.02ms	0		connections
+/echo	volucer-attach	8	on	64	5	12	57520.68	1.03ms	3.61ms	0		connections
+/echo	volucer-attach	8	on	96	5	12	58990.67	1.63ms	6.17ms	0		connections
+/	volucer-attach	8	on	32	5	12	51631.85	437.00us	1.20ms	0		connections
+/	volucer-attach	8	on	64	5	12	50800.79	1.17ms	4.14ms	0		connections
+/	volucer-attach	8	on	96	5	12	51778.97	1.86ms	7.09ms	0		connections
+/api/items-fast	volucer-attach	8	on	32	5	12	38978.13	593.00us	1.49ms	0		connections
+/api/items-fast	volucer-attach	8	on	64	5	12	40930.68	1.46ms	4.81ms	0		connections
+/api/items-fast	volucer-attach	8	on	96	5	12	42879.33	2.26ms	8.20ms	0		connections
+/items-fast	volucer-attach	8	on	32	5	12	30390.43	757.00us	1.94ms	0		connections
+/items-fast	volucer-attach	8	on	64	5	12	31858.04	1.86ms	6.14ms	0		connections
+/items-fast	volucer-attach	8	on	96	5	12	30457.29	3.16ms	10.91ms	0		connections
+/echo	volucer-attach	16	on	32	5	12	75238.72	292.00us	798.00us	0		connections
+/echo	volucer-attach	16	on	64	5	12	85507.37	663.00us	1.80ms	0		connections
+/echo	volucer-attach	16	on	96	5	12	86236.73	1.08ms	3.28ms	0		connections
+/	volucer-attach	16	on	32	5	12	64755.89	341.00us	0.90ms	0		connections
+/	volucer-attach	16	on	64	5	12	72031.15	783.00us	2.19ms	0		connections
+/	volucer-attach	16	on	96	5	12	72870.27	1.26ms	3.77ms	0		connections
+/api/items-fast	volucer-attach	16	on	32	5	12	50405.85	444.00us	1.06ms	0		connections
+/api/items-fast	volucer-attach	16	on	64	5	12	54219.91	1.06ms	2.69ms	0		connections
+/api/items-fast	volucer-attach	16	on	96	5	12	55077.58	1.70ms	4.82ms	0		connections
+/items-fast	volucer-attach	16	on	32	5	12	36737.18	616.00us	1.34ms	0		connections
+/items-fast	volucer-attach	16	on	64	5	12	40276.06	1.44ms	3.53ms	0		connections
+/items-fast	volucer-attach	16	on	96	5	12	40885.82	2.31ms	6.28ms	0		connections
+/echo	volucer-attach	32	on	32	5	12	79005.14	280.00us	727.00us	0		connections
+/echo	volucer-attach	32	on	64	5	12	107338.41	520.00us	1.36ms	0		connections
+/echo	volucer-attach	32	on	96	5	12	109523.00	825.00us	2.10ms	0		connections
+/	volucer-attach	32	on	32	5	12	68606.78	326.00us	769.00us	0		connections
+/	volucer-attach	32	on	64	5	12	93427.76	599.00us	1.53ms	0		connections
+/	volucer-attach	32	on	96	5	12	96857.87	0.94ms	2.31ms	0		connections
+/api/items-fast	volucer-attach	32	on	32	5	12	53338.80	421.00us	0.97ms	0		connections
+/api/items-fast	volucer-attach	32	on	64	5	12	69393.95	806.00us	2.04ms	0		connections
+/api/items-fast	volucer-attach	32	on	96	5	12	72467.97	1.25ms	3.11ms	0		connections
+/items-fast	volucer-attach	32	on	32	5	12	38596.44	585.00us	1.27ms	0		connections
+/items-fast	volucer-attach	32	on	64	5	12	48831.88	1.15ms	2.69ms	0		connections
+/items-fast	volucer-attach	32	on	96	5	12	50984.97	1.80ms	4.16ms	0		connections
+/echo	volucer-worker	8	on	32	5	12	67135.52	327.00us	1.01ms	0		processes
+/echo	volucer-worker	8	on	64	5	12	69185.48	838.00us	3.22ms	0		processes
+/echo	volucer-worker	8	on	96	5	12	70806.77	1.34ms	5.58ms	0		processes
+/	volucer-worker	8	on	32	5	12	61556.61	356.00us	1.09ms	0		processes
+/	volucer-worker	8	on	64	5	12	60711.62	0.95ms	3.67ms	0		processes
+/	volucer-worker	8	on	96	5	12	63299.62	1.51ms	6.27ms	0		processes
+/api/items-fast	volucer-worker	8	on	32	5	12	46856.45	479.00us	1.37ms	0		processes
+/api/items-fast	volucer-worker	8	on	64	5	12	48075.09	1.23ms	4.82ms	0		processes
+/api/items-fast	volucer-worker	8	on	96	5	12	46728.56	2.09ms	8.74ms	0		processes
+/items-fast	volucer-worker	8	on	32	5	12	34566.60	660.00us	1.82ms	0		processes
+/items-fast	volucer-worker	8	on	64	5	12	34041.06	1.75ms	6.48ms	0		processes
+/items-fast	volucer-worker	8	on	96	5	12	33732.87	2.88ms	11.42ms	0		processes

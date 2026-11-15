@@ -8,7 +8,8 @@
  * routing + controller overhead is compared apples-to-apples.
  *
  * Endpoints:
- *   GET    /api/items       — list items (JSON array)
+ *   GET    /api/items       — list items (JSON array, hydrated)
+ *   GET    /api/items-fast  — list items (JSON array, not hydrated)
  *   GET    /api/items/{id}  — fetch a single item (JSON object)
  *   POST   /api/items       — create an item (JSON with new id)
  */
@@ -17,47 +18,57 @@ namespace App\Azera\Controllers;
 
 use App\Azera\Models\Item;
 use Azera\Core\Controller;
-use Azera\Db\Query;
 use Azera\Http\Response;
 
 class ApiController extends Controller
 {
     /**
-     * GET /api/items — list items as a JSON array.
+     * GET /api/items — list items as a JSON array (hydrated entities).
+     *
+     * Hydration is the point of this route, not an accident of it: the six
+     * applications in the comparison all hydrate on their JSON list endpoint, so
+     * this route does too. The earlier version called `select()->toArray()`, whose
+     * `fetchAllAssoc()` is `PDO::FETCH_ASSOC`, and handed the serializer associative
+     * arrays without ever building a model — a measurement of a different amount of
+     * work under the same name, which is not a comparison.
+     *
+     * {@see indexFastAction()} is the unhydrated counterpart, and the only thing
+     * separating the two routes is that difference.
      */
     public function indexAction(): Response
     {
-        $items = Item::query()->orderBy('id', 'asc')->limit(20)->select();
+        $items = Item::query()->orderBy('id', 'asc')->limit(20)->entities();
 
-        return Response::json($items->toArray());
+        return Response::json(array_map($this->serialize(...), $items));
     }
 
     /**
-     * GET /api/items-fast — GET /api/items with the model replaced by the literal table.
+     * GET /api/items-fast — the same JSON as {@see indexAction()}, without hydration.
      *
-     * The JSON counterpart of `/items-fast`. It is a much smaller control than that
-     * one, because `indexAction()` already calls `select()`, whose `toArray()` is
-     * `ResultSet::fetchAllAssoc()` — i.e. `PDO::FETCH_ASSOC`. So `/api/items` hands the
-     * serializer **associative arrays**, never entities: no instantiation, no
-     * identity map, no snapshot. The expensive shape is already absent.
+     * The JSON counterpart of `/items-fast`, and a single-variable control: same
+     * model, same `source()` resolution, same builder, same SELECT, same serializer.
+     * Only the terminal differs — `select()->toArray()` fetches with
+     * `PDO::FETCH_ASSOC`, so no entity is instantiated, no identity-map entry is
+     * created and no load-time snapshot is taken.
      *
-     * What `indexAction()` still does is resolve the model: the model-backed builder
-     * asks `Item::source()` for the table and builds its column list from metadata,
-     * where `Query::raw()->table('items')` names the table literally. That is the only
-     * difference between the two routes, and it is small — measured at ~1.7 us of a
-     * ~24 us request (`scripts/api-fast-compare.php`), against the ~48 us that
-     * dropping hydration is worth on the HTML route.
+     * It also preserves what this route measured before the pair existed: from the
+     * commit the published `matrix-jit-5r` grid was measured at, `/api/items` ran
+     * exactly this call. Those rows are therefore published under the name of this
+     * route, which is what keeps the number and the work it describes together.
      *
-     * Verified byte-identical JSON (`scripts/api-fast-compare.php`), so the two routes
-     * differ only in how they name the table.
+     * Verified byte-identical JSON against {@see indexAction()}.
      *
-     * For context on why the gap is so much smaller here: measured per row, an assoc
-     * array costs 1.21 us, a stdClass 1.39 us, and a hydrated entity 3.84 us
-     * (`scripts/data-shapes.php`). `/api/items` picked the cheapest shape on its own.
+     * `toArray()` is handed to `Response::json()` directly rather than mapped
+     * through {@see serialize()}: the rows are associative arrays, not entities,
+     * and `PDO::FETCH_ASSOC` already yields exactly the three columns the
+     * serializer emits, in the same order. Mapping them would be a no-op that
+     * costs a `array_map` and a closure call per row — and it was a fatal
+     * `TypeError`, because `serialize()` declares an `Item` parameter and an
+     * unhydrated row is an array.
      */
     public function indexFastAction(): Response
     {
-        $items = Query::raw()->table('items')->orderBy('id', 'asc')->limit(20)->select();
+        $items = Item::query()->orderBy('id', 'asc')->limit(20)->select();
 
         return Response::json($items->toArray());
     }
