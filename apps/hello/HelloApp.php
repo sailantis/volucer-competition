@@ -81,7 +81,7 @@ final class HelloApp
 
         $route = $ctx->router()->match($request->path(), $request->method());
         if ($route === null) {
-            return new HelloResult(404, ['Content-Type' => 'text/plain; charset=utf-8'], 'Not Found');
+            return new HelloResult(404, ['Content-Type' => ['text/plain; charset=utf-8']], 'Not Found');
         }
 
         $response = $ctx->dispatcher()->dispatch($route);

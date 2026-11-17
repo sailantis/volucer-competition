@@ -16,7 +16,9 @@ namespace App\Hello;
 final class HelloResult
 {
     /**
-     * @param array<string, string> $headers
+     * @param array<string, list<string>> $headers Header values by field name, as
+     *        `Response::getHeaders()` returns them. A field may repeat, such as
+     *        `Set-Cookie`, so every name maps to a list.
      */
     public function __construct(
         public readonly int $status,

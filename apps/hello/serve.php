@@ -34,17 +34,19 @@ function hello_serve(App\Hello\HelloApp $app, Volucer\Request $request): Volucer
 /**
  * Azera's header map as the SDK's ordered list of pairs.
  *
- * Azera holds one value per name; the wire format carries an ordered list with case
- * preserved, so the map is simply unrolled.
+ * Azera keeps `name => list<string>`, so a repeated field such as `Set-Cookie`
+ * expands to one pair per value while each name appears once in the map.
  *
- * @param array<string, string> $headers
+ * @param array<string, list<string>> $headers
  * @return list<array{0: string, 1: string}>
  */
 function hello_header_pairs(array $headers): array
 {
     $pairs = [];
-    foreach ($headers as $name => $value) {
-        $pairs[] = [(string) $name, (string) $value];
+    foreach ($headers as $name => $values) {
+        foreach ($values as $value) {
+            $pairs[] = [(string) $name, (string) $value];
+        }
     }
 
     return $pairs;

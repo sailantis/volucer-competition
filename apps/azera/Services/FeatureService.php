@@ -16,7 +16,6 @@ use Azera\Aop\Log;
 use Azera\Aop\Retry;
 use Azera\Aop\Transactional;
 use Azera\AppContext;
-use Azera\Db\Query;
 
 #[Advised]
 class FeatureService

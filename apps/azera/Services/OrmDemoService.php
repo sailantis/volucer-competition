@@ -18,10 +18,6 @@ namespace App\Azera\Services;
 
 use App\Azera\Models\Item;
 use Azera\AppContext;
-use Azera\Db\Event\QueryExecuted;
-use Azera\Db\Event\TransactionCommitted;
-use Azera\Db\Event\TransactionStarted;
-use Azera\Orm\EntityManager;
 
 class OrmDemoService
 {

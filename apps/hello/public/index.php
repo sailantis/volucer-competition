@@ -47,7 +47,11 @@ if (!is_string($path) || $path === '') {
 $result = $app->dispatch((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $path);
 
 http_response_code($result->status);
-foreach ($result->headers as $name => $value) {
-    header($name . ': ' . $value);
+foreach ($result->headers as $name => $values) {
+    foreach ($values as $index => $value) {
+        // The first value of a field replaces any default the SAPI set; later
+        // ones must append, or a second `Set-Cookie` is dropped.
+        header($name . ': ' . $value, $index === 0);
+    }
 }
 echo $result->body;
