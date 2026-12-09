@@ -1,0 +1,49 @@
+# frozen_string_literal: true
+
+# The Ruby arm's dependencies, and — like `composer.lock` at the repository root — the lock is
+# an *input to the measurement*, not a build artefact. Roda, Rack and the origin servers all
+# publish floating ranges, so an unlocked `bundle install` months from now would benchmark a
+# different server against the same volucer and quietly produce an incomparable number.
+#
+#   BUNDLE_GEMFILE=benchmarks/languages/ruby/Gemfile bundle install
+#
+# One Gemfile for both models: `attach.rb` needs only `rack`, `roda` and the SDK; the origin
+# group is what `scripts/sweep-origins.sh` measures, and `config.ru` runs under whichever of
+# them won.
+
+source 'https://rubygems.org'
+
+gem 'rack', '~> 3.2'
+gem 'roda', '~> 3.110'
+
+# The SDK under test. Installed from the sibling checkout when there is one, so the gem measured
+# is the working tree rather than whatever is published — the same decision `composer.json`
+# makes for the PHP SDK, one ecosystem over. The `else` branch is what a fresh clone on the
+# bench VM gets, and it is pinned rather than floating for the reason above.
+sdk_path = File.expand_path('../../../volucer-ruby-sdk', __dir__)
+if File.directory?(sdk_path)
+  gem 'volucer-worker', path: sdk_path
+else
+  gem 'volucer-worker', '~> 0.4'
+end
+
+# Origin servers, all measured by the sweep so the winner is a result rather than a preference.
+#
+# Puma and Falcon are the two that matter: both are Rack 3 servers with a real multi-process
+# mode, and they differ in the way this benchmark cares about — Puma's workers inherit the
+# listening socket, Falcon's do too but its fibre scheduler is a different concurrency model.
+#
+# Agoo is here because it is the fastest Rack server with a real worker mode, and would be
+# chosen for speed alone.
+#
+# **What is deliberately absent, and why**, because a reader will ask:
+#   `unicorn` — Rack 2 only; it cannot load this app under Rack 3.
+#   `thin`    — Rack 2 only, and single-process per server; it would measure one core.
+#   `webrick` — the stdlib fallback; a reference, not a competitor.
+# Listing a server that cannot start the app would make the sweep's table a list of failures,
+# which is not a measurement.
+group :origin do
+  gem 'agoo', '~> 2.15'
+  gem 'falcon', '~> 0.57'
+  gem 'puma', '~> 8.2'
+end

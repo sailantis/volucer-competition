@@ -1,0 +1,45 @@
+# The `attach` arm's server configuration — one template for all three languages.
+#
+# volucer starts nothing here. It dials the relay a supervisor of its own is listening on, once
+# per slot, and holds one connection per slot; the supervisor forks one child per accepted
+# connection. The interpreter, the loaded framework and the payload exist **once** for the whole
+# pool, which is the property this leg of the benchmark measures.
+#
+# `{{WORKERS}}` is stamped to the number of connections volucer dials AND the number of children
+# the supervisor forks, because the supervisor forks per accepted connection: the two agree by
+# construction, and there is no second number to keep in sync. A value that differed would
+# either leave children idle or queue requests behind a connection nobody reads.
+#
+# `{{RELAY}}` is one path per arm. Two arms sharing a relay would be two supervisors sharing one
+# listener, and the loser would serve the winner's configuration.
+#
+# `document_root` names the directory a *static* request would be resolved against. It is not used
+# by an `attach` backend — volucer sends every request to the worker and the application routes it
+# — but volucer validates it at startup, and an empty value would resolve to volucer's own working
+# directory. It is pointed at the arm's application directory.
+#
+# **The front controller is left at its default, deliberately.** "Serve only real files" cannot be
+# written as `front_controller = ""` here: TOML cannot tell an empty string from an absent key, so
+# volucer reserves that spelling and refuses it at startup rather than guessing. The alternative is
+# `--front-controller ''` on the command line, which `run.sh` does not need: `document_root` holds
+# one PHP file, `supervisor.php`, and an unmatched path reaching it is a 404 from the application,
+# which is the same answer every other arm gives.
+[server]
+http = "127.0.0.1:{{PORT}}"
+default_backend = "app"
+document_root = "{{APP_DIR}}"
+
+# Off, and that is what keeps this arm comparable. The static-file layer sits ahead of dispatch
+# on every path that names no file and charges it a `spawn_blocking` hop — a near-constant cost
+# the upstream arms have no equivalent of, because their origin answers or does not. See
+# `apps/hello/hello-attach.toml.template`, which measures it.
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "attach"
+relay = "unix:{{RELAY}}"
+workers = {{WORKERS}}
+# Never recycle. `max_requests = 0` means never, and reading it as "recycle after every request"
+# is a mistake this repository already made once: it silently turns every warm arm cold.
+max_requests = 0

@@ -17,6 +17,12 @@ bash scripts/run-full-matrix.sh           # the published grid
 python3 scripts/bench-report.py           # the report and its charts
 ```
 
+**A second benchmark lives in [`benchmarks/languages/`](benchmarks/languages/README.md)** and is
+not part of any grid above: six arms, one constant page, answering what volucer's `attach` costs
+against its `upstream` per language — PHP, Python and Ruby on the worker channel, Python, Ruby and
+Node.js behind an HTTP origin. It has its own harness, its own origin-server sweep and its own
+report, and it touches nothing in this file's tables.
+
 This repository measures; it does not argue. Where a number appears in prose it is a
 median of interleaved rounds on one host, and the rows behind it are committed beside
 it. **Absolute throughput is a property of the host; every conclusion here is a

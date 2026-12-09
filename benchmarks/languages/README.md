@@ -1,0 +1,599 @@
+# The language benchmark
+
+What does `attach` cost against `upstream`, per language, on one page?
+
+One route, one constant body, eight arms. The comparison this supports is the **within-language
+pair**: for Python and Ruby the same framework, the same page and the same process count, served
+by a forked worker pool and by an HTTP origin. Everything else here is reported so that pair can
+be read, not as a separate claim.
+
+```bash
+cd benchmarks/languages
+
+# which origin server won, and why
+bash scripts/sweep-origins.sh
+
+# does every arm start, serve the right bytes and stop?
+bash scripts/run.sh --smoke
+
+# the published grid
+bash scripts/run.sh
+python3 scripts/report.py
+
+# which configuration buys the most work when the CPU is actually the limit
+SERVER_CPUS=0-9 CLIENT_CPUS=10-11 CONC=128,256,512 bash scripts/saturate.sh
+```
+
+## Saturation: `rps` against `rps/core`
+
+The grid above answers "what do these two deployments do against N clients". It does **not**
+answer "which is cheaper per unit of CPU", and the difference matters because `rps` is a property
+of how many cores the host gave the server while `rps/core` is a property of the server.
+
+`scripts/saturate.sh` measures the second. Three things are required and each one was learned by
+getting it wrong first:
+
+1. **The client gets its own cores.** `wrk` runs on the same host as the server in the ordinary
+   grid, so at every level the two compete. A run reporting "46% CPU" reads like the host had
+   capacity spare when in fact the client held the other half, and `c` — not the CPU — becomes the
+   limit. `SERVER_CPUS`/`CLIENT_CPUS` (a `taskset` list) pin the arm's tree and `wrk`
+   to disjoint sets, and the split is recorded in `meta.txt` because a table without it cannot be
+   read as a saturation result.
+2. **One row per concurrency level, never a median across them.** The sweep deliberately includes
+   levels that are *not* saturated — that is what the ladder is for — so a median over the ladder
+   reports a rate no configuration produced. `sat-cell.py` emits one row per `c`, and the row whose
+   `cpu_pct` is near 100 is the ceiling.
+3. **CPU is folded by per-pid maximum, not by a before/after subtraction.** `attach` forks and
+   reaps children while serving, so the pid set after a run differs from the one before it and
+   `after - before` comes out at or below zero. The old subtraction clamped that to `0.00`, which
+   does not look like a failure — it looks like an arm that used no CPU, and it inflated
+   `rps/core` from ~9,300 to 22,148. `lib.sh`'s `cpu_watch_start` samples *during* the run and
+   keeps each pid's maximum cumulative ticks instead.
+
+Two measurements that motivate all of it, both on the 12-core VM with granian `w=12 bt=2`, the
+same client and the same page:
+
+| | rps | cores | rps/core |
+|---|---:|---:|---:|
+| granian **direct** (no volucer) | 254,920 | 10.68 (89%) | **24,022** |
+| granian **behind volucer** | 93,751 | 8.23 | 11,394 |
+
+Granian alone saturates the box; behind volucer the backend idles at ~0.29 cores per worker. So
+the 2.4x is the front-end, and it is the front-end that a saturation run must be read as measuring.
+
+**It is not a thread-count problem, and that is checkable rather than arguable.** Sampling
+`/proc/PID/task/*/stat` during the load shows the 12 `tokio-rt-worker` threads at **0.41–0.51 cores
+each** — evenly loaded, none pegged — with **1.15 voluntary context switches per request**, which
+is ordinary async I/O rather than lock contention. A pool that is the wrong size is either starved
+(threads at 1.0) or thrashing (many switches); half-busy threads mean the *work* is expensive, not
+the pool. In CPU terms: granian direct costs 41.9 µs/req and granian via volucer 81.3 µs/req, so
+the front-end adds ~39 µs per request. No knob removes per-request work.
+
+### The descriptor limit is not a server property
+
+A sweep that reports non-2xx responses at high `c` has usually found the host, not the server. Each
+in-flight request holds a **client socket and an origin socket**, and the stock soft limit is
+`1024` on an Ubuntu login shell. The accept path then returns `Too many open files (os error 24)`,
+drops the connection, and the client records an error. Measured on the VM at `c=768`: **256
+non-2xx with the limit at 1024, and zero at 65536, at the same throughput** — so the rate was
+never the problem, and the "failure" would have been published as a server limitation.
+
+Both `run.sh` and `saturate.sh` therefore take `FD_LIMIT` (`run.sh` records it in `meta.txt`),
+`saturate.sh` defaults it to 65536, and `run.sh` **fails** if the ask is not granted rather than
+measuring a lower ceiling than it reports. `run.sh` cannot raise the shell's limit for its caller,
+so the number in `meta.txt` is the one the run actually got.
+
+### What volucer's front-end is sized by, since it has no `threads` setting
+
+It has exactly one concurrency knob, and it is not obvious:
+
+| knob | default | what it does |
+|---|---|---|
+| `[server] max_connections` | **512** | concurrent client connections; `0` = no ceiling. Enforced on the accept path. |
+| `--max-connections N` | — | the same, as a flag |
+
+There is no worker-thread count to set: the HTTP front-end builds a
+`tokio::runtime::Builder::new_multi_thread()` with no `worker_threads`
+(`crates/volucer-http/src/listener.rs`), so tokio sizes itself to the logical CPU count. On a
+12-core host that is 12 `tokio-rt-worker` threads, and a thread census shows exactly that — **and
+the same count at `c=512`**, so connections are awaited, not given a thread each. The `attach`
+supervisor's `FastCGI` front-end is the thread-per-connection one, and it is not on this path.
+
+That census is the check to run before blaming a knob: `ls /proc/$PID/task | wc -l` and
+`for t in /proc/$PID/task/*/comm; do cat $t; done | sort | uniq -c`. A count that grows with `c`
+means blocking I/O; a count that does not means the limit is elsewhere.
+
+## The page
+
+```
+GET /text  ->  200
+               Content-Type: text/plain; charset=utf-8
+               <the bytes of text.txt>
+```
+
+[`text.txt`](text.txt) is the single copy of the payload. Every application reads it once **at
+boot** and keeps it in memory, so no arm pays a `file_get_contents` / `Path.read_bytes` /
+`File.binread` / `fs.readFileSync` per request that another arm does not.
+
+`Content-Length` is set by the server in front: volucer computes it for an `attach` backend and
+forwards the origin's for an `upstream` one. No arm pays for a header the others do not send.
+
+Nothing else is implemented. Readiness is a 200 on `/text` with the right bytes, and a 404 on
+anything else — which the smoke tests assert separately, because an application that answered the
+payload for every path would satisfy the first check and be measuring a file server.
+
+## The eight arms
+
+| arm | language | model | what serves the request |
+|---|---|---|---|
+| `php-attach` | PHP | `attach` | Azera router + dispatcher in a child forked from `Volucer\Supervisor` |
+| `python-attach` | CPython | `attach` | `falcon.App` through `wsgi.call` in a child forked from `supervisor.serve` |
+| `ruby-attach` | Ruby | `attach` | a frozen Roda app through `Volucer::Rack` in a child forked from `Volucer::Supervisor` |
+| `python-upstream` | CPython | `upstream` | the sweep's winner, serving Falcon |
+| `ruby-upstream` | Ruby | `upstream` | the sweep's winner, serving Roda |
+| `node-upstream` | Node.js | `upstream` | Fastify, N processes, `SO_REUSEPORT` |
+| `python-serial-upstream` | CPython | `upstream`, serial | gunicorn `sync`, **one request per worker** serving Falcon — the control |
+| `ruby-serial-upstream` | Ruby | `upstream`, serial | puma `-t 0:1`, **one request per worker** serving Roda — the control |
+
+The two serial arms are not another deployment model. They exist because **the pair alone cannot
+isolate transport**: an `attach` *child* serves one request at a time, and every measured origin's
+worker serves many, so holding the process count equal does not hold the number of requests in
+flight equal. The controls are the same applications on the same process count behind a server
+pinned to one request per process, which is the same per-process concurrency contract an `attach`
+child has. See [the transport comparison](#the-transport-comparison) for which cell to read.
+
+Two cells of the 3×2 matrix are empty and are not drawn: **PHP has no `upstream` arm** (nothing
+here needs it — the PHP comparisons live in the repository's own grid) and **Node has no `attach`
+arm**, because there is no Node worker SDK. Node also has no serial control: its single obvious
+server is one event loop per process, so a serial Node origin would be a different *application*,
+not a different concurrency model. An arm the run did not measure is dropped from the report rather
+than drawn as an empty bar.
+
+## Why these frameworks
+
+One framework per language, chosen so that the *same application object* can be served both ways.
+That constraint decides the list:
+
+| language | framework | why it can be in both models |
+|---|---|---|
+| Python | **Falcon** | a plain WSGI callable, so `wsgi.call(app)` serves it; the SDK is WSGI-only — `volucer_worker/wsgi.py` states that ASGI is not a small extension |
+| Ruby | **Roda** | an ordinary Rack app, so `Volucer::Rack.handler` serves it |
+| Node.js | **Fastify** | there is only one Node model, so only the server choice matters |
+| PHP | **Azera** | a framework in every other arm; a bare `match` here would be the one arm with no router to pay for, and would make the PHP column incomparable with `docs/12-BENCHMARKS.md` |
+
+An ASGI framework (FastAPI, Starlette) cannot appear here at all: the Python worker SDK is WSGI,
+so an ASGI arm could not be served by `attach`, and a framework present in only one of the two
+models cannot answer the question this benchmark asks. That is why the fastest *available* Python
+framework is Falcon rather than the fastest HTTP framework.
+
+## The origin server is chosen by measurement
+
+The HTTP server behind an `upstream` arm is a second variable, so it is not chosen by taste.
+`scripts/sweep-origins.sh` measures the candidates behind an **identical** volucer config — same
+template, same `kind = "upstream"`, same process count, only `command` differs — and writes the
+winner to `results/origin-winner.env`, which `run.sh` sources.
+
+| language | candidates | what differs |
+|---|---|---|
+| Python | `gunicorn`, `granian`, `uvicorn` | gunicorn's arbiter **is** in the data path; granian's workers share the socket; uvicorn is ASGI-only and **cannot load this app** |
+| Ruby | `puma`, `falcon`, `agoo` | puma's workers inherit the listener; falcon's fibres are a different concurrency model; agoo is a C server |
+
+`uvicorn` is in the list to be *excluded by measurement*: the sweep records it as `INCOMPATIBLE`
+rather than quietly omitting it, because "we did not try it" and "it cannot run the application"
+are different facts.
+
+A server that cannot start the app is recorded as `NOT-STARTED` with the origin's own error
+message, never retried into a plausible-looking zero.
+
+The winner is re-derivable: delete `results/origin-winner.env` and run the sweep again. No
+template is hand-edited, so a config cannot drift away from the measurement that justified it.
+
+## Two environments
+
+`attach` needs `fork()`: `os.fork()` for Python and `Process.fork` for Ruby. Both SDKs refuse to
+run a supervisor on Windows rather than silently degrading to one process, so:
+
+| | where | what for |
+|---|---|---|
+| **lint + logic** | any machine with the interpreters | `php -l`, `node --check`, `python -m py_compile`, `ruby -c`, and the four `smoke.*` scripts |
+| **smoke** | WSL2 Ubuntu 24.04 | `run.sh --smoke`: start all eight arms, gate every body, count every pool, stop. One round only. **Numbers never published.** |
+| **publish** | `competition@192.168.9.138` | the sweep, the published grid, the committed rows |
+
+### Provisioning WSL2 (once)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential curl git wrk
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+sudo apt-get install -y nodejs ruby-full
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# then, in a fresh shell:
+cargo build --release          # for the binary under test
+```
+
+The three installs:
+
+```bash
+composer install --no-dev
+python -m venv .venv && .venv/bin/pip install -r benchmarks/languages/python/requirements.txt
+BUNDLE_GEMFILE=benchmarks/languages/ruby/Gemfile bundle install
+npm --prefix benchmarks/languages/node ci
+```
+
+### Two things the harness refuses, and why
+
+- **A checkout on `/mnt/e` or any network filesystem.** WSL's 9p bridge makes every `require` and
+  `import` in every boot path a VM round trip. On a constant page that is not a rounding error; it
+  is a per-request cost charged to all eight arms. Copy the checkout into the distro's own
+  filesystem (`~/volucer-competition`) and run it there. `refuse_foreign_fs` in
+  [`scripts/lib.sh`](scripts/lib.sh) enforces this.
+- **xdebug in PHP.** This repository measured it as roughly a 2× difference, which reads as a
+  server result. `run.sh` refuses to start.
+
+WSL2 numbers are a smoke screen, never a result: they prove the eight arms start, serve the right
+bytes and tear down. Only rows from the bench VM are committed.
+
+## Running
+
+```bash
+bash scripts/run.sh                  # ROUNDS=3 CONC=32,64 DUR=10s
+bash scripts/run.sh --smoke          # start, gate, count, stop
+ROUNDS=1 CONC=32 DUR=3s bash scripts/run.sh    # a quick real run
+```
+
+| variable | default | what it is |
+|---|---|---|
+| `ROUNDS` | `3` | timed rounds per arm |
+| `CONC` | `4,8,16,32,64` | wrk concurrency levels |
+| `DUR` | `10s` | per cell |
+| `WARMUP` | `2s` | first touch, discarded |
+| `THREADS` | `nproc` | wrk threads, fixed across cells, clamped to `-c` |
+| `WORKERS` | `nproc` | processes per arm: dialled connections *and* forked children on `attach`, origin workers on `upstream` |
+| `VOLUCER` | `$HOME/volucer-bench/target/release/volucer` | the binary under test |
+| `ARMS` | all eight | a comma list, for measuring one pair |
+| `ROUND_ROBIN` | `1` | interleave arms and rotate which goes first |
+| `RUNDIR` | `benchmarks/languages/results` | TSV, meta, logs, stamped configs |
+
+`WORKERS` is added to `CONC` if it is not already there, because `c = WORKERS` is the only cell
+where all three concurrency models have the same number of requests in flight. A run cannot
+produce a table with no like-for-like cell.
+
+### `w` and `c` are two axes, and they are independent
+
+The same distinction the volucer benchmark draws between `w=` and `c=` is here as `WORKERS` and
+`CONC`, and they measure different things:
+
+| | this harness | volucer benchmark | what it controls |
+|---|---|---|---|
+| **server side** | `WORKERS` | `w=` | dialled connections / forked children (`attach`), origin worker count (`upstream`) |
+| **client side** | `CONC` | `c=` | concurrent connections `wrk` opens |
+
+`WORKERS=1 CONC=100` is therefore already a valid, supported run: one dialled connection and one
+forked child, with a hundred clients queued behind it. `run.sh` does not clamp either axis.
+
+`WORKERS` raises the **ceiling**; `CONC` measures how close one process gets to it. Both are
+worth having, and they answer different questions — `WORKERS` is the deployment question, `CONC`
+at `WORKERS=1` is the single-process question.
+
+### One worker, many connections
+
+[`scripts/serial-arms.sh`](scripts/serial-arms.sh) runs every arm at `WORKERS=1` with a client
+ladder starting at `c=1`:
+
+```bash
+bash scripts/serial-arms.sh                       # CONC=1,10,50,100 DUR=8s ROUNDS=2
+ARMS=php-attach CONC=1,10,50,100,200 bash scripts/serial-arms.sh
+```
+
+Measured on this host for `php-attach` — the shape the script exists to show:
+
+| `c` | rate | `p50` | `p99` | `1/p50` bound |
+|---:|---:|---:|---:|---:|
+| 1 | 2,079 rps | 0.46 ms | 0.86 ms | 2,160 |
+| 10 | 4,336 rps | 2.27 ms | 5.12 ms | 440 |
+| 50 | 4,259 rps | 11.14 ms | 32.17 ms | 90 |
+| 100 | 4,366 rps | 21.84 ms | 63.30 ms | 46 |
+| 200 | 4,292 rps | 44.24 ms | 110.43 ms | 23 |
+
+Three things to read from it:
+
+1. **The rate saturates at about 4,300 rps while `p50` grows with `c`.** That is one serial worker
+   with a queue in front of it: after `c=10` the rate is flat and every extra client only buys
+   latency (`0.46 ms` at `c=1` against `44.24 ms` at `c=200`). A worker serving concurrently would
+   keep climbing instead.
+2. **The 2.1x gain from `c=1` to `c=10` is the useful number.** It means one request was leaving
+   the CPU idle — roughly half the single-connection latency was not compute — so a queue helps up
+   to the point the worker is busy and not past it.
+3. **At `c=1` the rate is `1 / latency`, not a throughput.** `2,079 rps` against a `1/p50` bound of
+   `2,160` is a single client waiting for one complete request. `report.py` checks that bound and
+   fails the table if a rate exceeds it, because a `us`/`ms` mix-up there would otherwise publish a
+   1000x error as a plausible-looking latency.
+
+**It never writes to `results/`.** `run.sh` truncates `languages.tsv` and `meta.txt` wherever it is
+pointed, so a serial run at the default `RUNDIR` would replace the published grid with a
+one-worker one, silently. `serial-arms.sh` keeps its own `results/serial/` and refuses an `OUT_DIR`
+that resolves to the published directory.
+
+### The ceiling is the number of children
+
+The most misread fact in this benchmark, so it is measured rather than asserted.
+[`scripts/worker-ceiling.sh`](scripts/worker-ceiling.sh) runs one arm at a fixed concurrency across
+several worker counts:
+
+| `WORKERS` | children | pool processes | rate at `c=64` | `p50` |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 3 | 4,267 rps | 13.98 ms |
+| 4 | 4 | 6 | 15,485 rps | 3.73 ms |
+| 12 | 12 | 14 | 26,084 rps | 2.15 ms |
+
+Two things follow, and both are the point:
+
+1. **`workers = 1` is three processes, not one.** volucer, the master, and one child the master
+   forked. The child count is exactly `workers`: the master forks **one child per accepted
+   connection** ([Supervisor.php](/E:/Sailantis/volucer-php-sdk/src/Supervisor.php:192)), and
+   volucer dials exactly `workers` times. The three census columns above are that identity —
+   `workers + 1` pool processes, so `workers` children.
+2. **Throughput follows the child count**, 4.3k → 15.5k → 26.1k rps as children go 1 → 4 → 12, a
+   **6.11x** rise. A pool limited to one request in total would not move. Where the climb stops is
+   the host's cores, not the model.
+
+So "`attach` serves one request per child" is a statement about the **unit**, never a ceiling of
+one. Concurrency is `workers`, because `workers` dialled connections means `workers` forked children.
+
+**`children:` is a cap, not a spawn count.** `Supervisor::serve($relay, $handler, int $children = 0)`
+takes the third argument as a *limit* on concurrently live children — `0` is uncapped, and
+`$limit = $children > 0 ? $children : null` guards the accept loop at
+[Supervisor.php](/E:/Sailantis/volucer-php-sdk/src/Supervisor.php:346). It never creates a child;
+the fork happens on accept. So `workers = 1, children: 64` is one dialled connection, one child,
+and one request at a time — the cap never engages, because the master only ever accepts one
+connection. Raising the cap cannot raise concurrency; raising `workers` is the only thing that
+does, which is what the table above measures. The docblock's own warning points the same way:
+"do not set it below the server's worker count, or some startup connections will remain unaccepted."
+
+Note the measurement subtlety this exposes: `backend_pids` counts the master *and* its children, so
+the child count is that minus one. Reporting the raw number as "children" would overstate every row
+by one and hide the fact that it is exactly `workers + 1` — which is itself the evidence that
+volucer dialled `workers` times and the master forked once per connection.
+
+### The concurrency ladder, and why one level is not enough
+
+The rung at `c = WORKERS` is the apples-to-apples cell. The rungs above it correct an intuition
+that sounds right and is wrong:
+
+**An `attach` arm does not plateau at `c = WORKERS`.** Its rate plateaus at
+`children / service_time` — a *rate*, not a client count — which is only reached once `c` is large
+enough that a queue always exists. On a fast page that is `c` many times the child count. Below it,
+a child that goes idle between requests is idle work, and the aggregate rate still rises as more
+clients queue behind it.
+
+What the ladder shows is the *shape* difference, which is the more useful fact:
+
+- **`attach`** climbs with a **rising `p99`**, because a client at `c = 64` is queueing behind
+  `workers` children. Measured here from `c=12` to `c=64`: `php-attach` `p99` 1.64 → 5.51 ms
+  (3.36x), `python-attach` 2.45 → 8.17 ms (3.33x), `ruby-attach` 8.48 → 27.50 ms (3.24x).
+- **A measured origin** grows `p99` by a similar factor — 2.79x to 3.43x here — so latency growth
+  alone is **not** the discriminator, and an earlier draft of this section wrongly said it was.
+  What separates them is that the origin *keeps buying rate* with those clients (`python-upstream`
+  1.92x, `node-upstream` 1.73x from `c=12` to `c=64`) while `attach` is already near its ceiling
+  (1.17x to 1.45x). The queue costs both models latency; only one of them converts the queue into
+  throughput.
+
+The transport comparison prices the difference in rate; the ladder prices it in latency, and the
+latency is what a deployment actually feels.
+
+The run is **interleaved**: every arm is measured once per round, with the start rotating each
+round. A blocked order measures one arm's whole grid and then the next, so a host that drifts
+charges the drift to whichever arm ran last — a mistake this repository has published before.
+
+## What is measured, per cell
+
+`results/languages.tsv`, one row per (arm, concurrency, round):
+
+| column | what it is |
+|---|---|
+| `rps`, `p50`, `p99`, `errors` | `wrk --latency` |
+| `backend_cpu_us`, `frontend_cpu_us` | CPU per request for each half, from `/proc/PID/stat` deltas over the same interval |
+
+The CPU split is the column worth reading. Every arm's tree holds exactly one `volucer` process
+and everything else is the application, so the front-end is summed by process name and the backend
+is the difference. That turns "8% slower" into "3× the CPU per request", which is how this
+repository's largest finding was made.
+
+`results/memory.tsv` carries PSS and RSS separately for the same reason `scripts/matrix.sh` does:
+RSS counts a fork-shared page once per process and would flatter exactly the arms this benchmark
+is about. PSS charges it once.
+
+## Two things that will bite you
+
+**`{origin}` must never sit inside a `${VAR:-default}`.** The origin command carries a `{origin}`
+placeholder so the sweep can write a winner without baking in a port. Bash ends `${…}` at the
+first unescaped `}`, and `{origin}` contains one — so
+
+```bash
+cmd="${ORIGIN_COMMAND_PYTHON:-$PYTHON -m gunicorn --bind 127.0.0.1:{origin} app:app}"
+```
+
+closes the expansion at the `}` of `{origin}` and **appends the rest of the default** to whatever
+the variable already held. The observed result was granian being handed gunicorn's arguments
+(`… app:app --chdir …/python app:app}`), exiting 2, and the arm recording a startup failure that
+looks exactly like a broken server. `origin_command()` resolves each variable into a local first.
+
+**The gate reads one GET, never a `HEAD`.** `curl -I` sends HEAD, and none of these applications
+route HEAD: Falcon answers 405 with an `application/json` error body, Roda answers 404 with
+`text/html`. Gating the content type from `-I` therefore checks the *error page's* header, and the
+failure looks like a wrong framework default. Both the body and the header come from the same GET.
+
+Two more that the harness already guards, listed because they cost a run each when they were not:
+
+- **A body hashed with `$(...)` is short by its trailing newlines.** `text.txt` ends with `\n`, so
+  every arm — including correct ones — failed the gate at 58 bytes against 59. Hash the file.
+- **A config directory is cleared before stamping.** A config stamped by an older version once
+  survived into a run and made an arm fail on a `command` line no template contained.
+
+## Reading the report
+
+```bash
+python3 scripts/report.py
+```
+
+The report prints, in order: the per-language pair at one concurrency, the transport comparison
+against the serial control, any caveats the data itself raises, the concurrency ladder with its
+gain and `p99` tables, a proof that `attach` children are serial, every arm at its best
+concurrency, and memory at peak.
+
+- **A `FAIL` row is never a zero.** A cell whose retries all produced nothing is a failure; a zero
+  would be averaged as a real measurement of an arm that never ran.
+- **The ratio is the finding.** Absolute throughput is a property of the host; the attach↔upstream
+  factor and the CPU-per-request column survive a host change.
+- **Cross-language rows are framework + runtime + server.** Not a runtime comparison, and the
+  report says so beside the table rather than hoping a reader knows.
+- **Caveats are computed, not written down.** A pair ratio at or above 1.0 in a language whose
+  origin won on raw throughput, a round-to-round spread wider than a gap, an arm sampled at two
+  different process counts — each is a statement about *this* run, so each is derived from the data
+  and printed rather than hardcoded into the prose where it would eventually be false.
+
+### The transport comparison
+
+Two ratios, and they answer different questions. Both are in the report; conflating them is the
+mistake this benchmark exists to avoid.
+
+| table | compares | answers |
+|---|---|---|
+| **the pair**, at `c = WORKERS` | `attach` against the *measured* origin, same process count, same client load | "what do these two **deployments** do against N clients" |
+| **the transport comparison**, at `c = WORKERS` | `attach` against the *serial* origin, one request per process on both | "what does the **transport** cost" |
+
+The first is the honest answer to a deployment question, and its ratio is dominated by concurrency:
+`attach` forks one child per dialled connection and each **child** serves one request at a time, so
+`N` connections with one child each is `N` requests in flight; Granian runs an event loop per
+worker, Puma serves several threads per worker, Fastify is one loop per process — each serves
+several requests per worker. On a constant page that gap is most of the result, and a reader who
+took it as "the transport is 2-4× slower" would be reading it wrong.
+
+Note the asymmetry in what "one request at a time" applies to: an `attach` **child** is serial, an
+origin **worker** is not. That is why the same process count is not the same in-flight count.
+
+The serial control removes it. `gunicorn --worker-class sync` and `puma -t 0:1` are the same two
+applications, the same process count, pinned to one request per process — the same concurrency
+contract `attach` has. At `c = WORKERS` neither side can be deeper than `WORKERS`, so what is left
+in that ratio is transport, front-end cost and process cost.
+
+**But the control is only as good as its server, and that differs by language.** Puma's serial mode
+is the same server that won the Ruby sweep, so the Ruby control isolates transport. Granian won the
+Python sweep and has no usable serial mode — its WSGI path runs each request on a blocking thread,
+and `--blocking-threads 1` measured *faster*, so it cannot be pinned — which makes the Python
+control gunicorn's `sync` worker instead: a different, and measurably weaker, server. On this
+host it ran at 0.45x the measured Python origin, so the Python `attach / serial` figure mostly
+measures the weaker control and only `attach / measured` is quotable there. The report computes
+that ratio and says so, because a reader who took 2.4x as "the Python transport is 2.4x slower"
+would be reading a server comparison.
+
+The caveat on the CPU columns, stated because it is easy to over-read them: CPU per request is
+*measured total CPU / requests served*. The front end has a fixed per-second cost, and on the slower
+arm that fixed cost is divided by fewer requests, which inflates the figure. Read the CPU column
+within a model across concurrency levels, not as a transport verdict on its own.
+
+### What the pair isolates cleanly, regardless of concurrency
+
+**Memory per served process.** An `attach` pool boots the application once and forks, so one
+interpreter, one framework image and one bytecode cache are shared across every worker; an origin
+pays for each of them once per process. That comparison does not depend on how many requests a
+process serves at once, which is why it leads the memory table's summary line.
+
+### The serial premise is checked, not assumed
+
+The whole comparison rests on "an `attach` child serves one request at a time", so the report proves
+it from the run: at a concurrency well above the worker count, if the children are serial the pool
+is saturated, and the rate should stop rising while `p50` grows in proportion to the queue. A model
+that served several requests per child would show a flat `p50` and a rate still climbing. Both
+halves are asserted, because either alone is ambiguous.
+
+Measured on this host at `WORKERS=12`: `ruby-attach` moved from 4,122 to 4,809 rps (**1.17x**) between
+`c=12` and `c=64`, while its `p50` rose from 2.60 ms to 11.95 ms (**4.60x**). That is a queue, and it
+is what "one request per **child**" means in practice. The same check on the other two:
+`php-attach` 17,970 → 26,025 rps (1.45x) with a `p50` rise of 3.48x; `python-attach` 12,872 →
+16,766 (1.30x) with 3.95x. Rate nearly flat relative to latency, latency multiplying roughly with
+`c/children` — the same signature.
+
+The `WORKERS=1` row of the ceiling table is the sharpest form of the same evidence: one child, `c=64`,
+4,267 rps and a `p50` of 13.98 ms against 2.15 ms at twelve children. A single child is a single
+request at a time, and the queue in front of it is the latency.
+
+Note what this check does **not** say. It says a pool of `N` children serves `N` requests at once
+and queues the rest; it does not say the pool is capped at one, or that raising the worker count
+would not help. The [ceiling measurement](#the-ceiling-is-the-number-of-children) is the one that
+answers that, and it answers it with a rising rate.
+
+### The winner's confounds are printed, not hidden
+
+Which origin server won, and whether its master is in the data path. A Python-vs-Ruby difference on
+the upstream side cannot be read as a runtime difference without meeting that line first, and the
+sweep file records what lost and why.
+
+## What this run measured
+
+WSL2, 12 cores, `WORKERS=12`, three rounds, `c = 4,12,32,64`. **These numbers are a smoke screen and
+are not a published result** — they are here so the shape is on the page, not so a reader quotes
+them.
+
+| | attach | upstream |
+|---|---:|---:|
+| median total PSS (the Python+Ruby pairs) | **84 MB** | **269 MB** (3.19x) |
+| best rate, PHP | 26,025 rps | — |
+| best rate, Python | 16,766 rps | 21,700 rps |
+| best rate, Ruby | 4,809 rps | 17,525 rps |
+| rate at `c=12`, Python | 12,872 rps | 11,306 rps |
+| rate at `c=12`, Ruby | 4,122 rps | 10,130 rps |
+
+The clean result is **memory**, and it is the one the pair supports without a concurrency argument:
+`attach` shares one interpreter, one framework image and one bytecode cache across the whole pool;
+an origin pays for each of them once per process. 84 MB against 269 MB at the same process count.
+
+The rate comparison needs the caveats above, and the honest summary is: `attach` is not a slow
+transport. Its **child** is serial, which makes `N` children `N` requests deep — measured as a
+6.11x rise when the child count went 1 → 12. Per request it is competitive: PHP `attach` beat every
+origin arm here, and Python `attach` beat its measured origin at `c=12`. What attach cannot do is
+serve more requests than it has children, which shows up as a latency curve rather than a rate gap,
+and which raising `WORKERS` addresses until the host's cores run out.
+
+The round-to-round spread **within a cell** is 1.06x median (worst 1.70x on `php-attach` at `c=12`),
+so a ratio needs to clear roughly that much to mean anything. Anything worth publishing still needs
+the quiet host, which is the whole reason for the VM.
+
+## Layout
+
+```
+text.txt              the payload — the one copy of the bytes
+php/                  Azera app, attach supervisor, smoke.php
+python/               Falcon app, attach entry, requirements.txt, smoke.py
+ruby/                 Roda app, config.ru, attach entry, Gemfile, smoke.rb
+node/                 Fastify server (3 cluster modes), package.json, smoke.js
+conf/                 attach + three upstream TOML templates
+scripts/lib.sh        tree/PSS/CPU helpers, stamping, the body gate
+scripts/run.sh        the harness
+scripts/sweep-origins.sh   which origin server, by measurement
+scripts/worker-ceiling.sh  does the rate follow the child count? (separate experiment)
+scripts/report.py     TSV -> the tables
+results/              languages.tsv, memory.tsv, meta.txt, sweep.tsv, origin-winner.env,
+                      worker-ceiling.tsv, report.md
+```
+
+Every file is under this directory. `apps/hello/`, `scripts/arms.sh`, `scripts/matrix.sh` and
+`scripts/bench-report.py` are untouched, so this benchmark cannot move a published number.
+
+## Smoke tests
+
+Each arm's real logic without a server. They all assert the status, the bytes against `text.txt`
+by sha256, the content type, and a 404 for a path that is not `/text`:
+
+```bash
+php    benchmarks/languages/php/smoke.php
+python benchmarks/languages/python/smoke.py
+ruby   benchmarks/languages/ruby/smoke.rb
+node   benchmarks/languages/node/smoke.js
+```
+
+Their output is the same line, so a mismatch between two arms is visible immediately:
+
+```
+SMOKE OK: GET /text -> 200, 59 bytes, sha256 f810546d7ab444a9
+```

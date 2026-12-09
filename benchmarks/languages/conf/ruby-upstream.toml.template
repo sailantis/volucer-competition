@@ -1,0 +1,22 @@
+# The Ruby `upstream` arm's server configuration.
+#
+# The same shape as `python-upstream.toml.template`, and the reasons are not repeated here — read
+# that file for why volucer starts the origin, why `command` has no shell, why `{{ORIGIN_COMMAND}}`
+# is a placeholder, and why the command carries `{workers}` rather than the sweep's own process
+# count. What differs is the `working_dir`, because Puma or whichever server won the sweep resolves
+# `config.ru` relative to it rather than to a module path.
+[server]
+http = "127.0.0.1:{{PORT}}"
+default_backend = "app"
+document_root = "{{APP_DIR}}"
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "upstream"
+origin = "http://127.0.0.1:{{ORIGIN_PORT}}"
+command = "{{ORIGIN_COMMAND}}"
+working_dir = "{{RUBY_DIR}}"
+ready_timeout_ms = 30000
+request_timeout_ms = 10000

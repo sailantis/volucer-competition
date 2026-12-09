@@ -18,3 +18,11 @@ conf/*.template text eol=lf
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+
+# **The benchmark payload is bytes, not text.** `benchmarks/languages/text.txt` is the body every
+# arm must return identically, and the harness gates on its exact length and sha256 (59 bytes,
+# `f810546d7ab444a9`). It ends in CRLF, and `* text eol=lf` above would rewrite that to LF on
+# checkout — storing 57 bytes where the gate asserts 59, so every arm would fail on a fresh clone
+# while passing in the working copy that produced it. `-text` disables all translation for this
+# path, which is the only rule that keeps a byte-comparison honest across platforms.
+benchmarks/languages/text.txt -text

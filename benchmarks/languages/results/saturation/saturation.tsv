@@ -1,0 +1,9 @@
+case	arm	workers	conc	rps	server_cores	rps_per_core	p50_ms	note
+direct	granian	12	384	234214	10.68	21938	1.39	granian alone, no volucer
+direct	granian	12	768	254920	10.61	24022	2.65	granian alone, no volucer
+via-volucer	granian	12	384	99217	8.07	12288	3.64	volucer upstream -> granian
+via-volucer	granian	12	768	93751	8.23	11394	6.81	volucer upstream -> granian
+via-volucer	granian-bt2	12	384	93543	7.90	11841	3.75	upstream, bt=2
+via-volucer	granian-bt2	16	384	96982	8.14	11914	3.69	upstream, bt=2
+via-volucer	php-attach	32	384	83607	8.96	9331	4.55	attach, fork-per-connection
+via-volucer	php-attach	48	384	86590	9.39	9222	4.26	attach, fork-per-connection

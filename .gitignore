@@ -125,3 +125,54 @@ __pycache__/
 # `.sh` scripts do not commit `wrk` — `autocannon` is a load generator, not part of the experiment.
 node_modules/
 package-lock.json
+# --- benchmarks/languages/ -----------------------------------------------------------------
+# The language benchmark has its own dependency sets and its own run output, and none of it is
+# the PHP grid's business. The two lock files below ARE tracked — like `composer.lock` — because
+# they are inputs to a measurement rather than build artefacts: Falcon, Roda, Puma and the origin
+# servers all publish floating ranges, so an unlocked install months later would benchmark a
+# different server against the same volucer.
+benchmarks/languages/node/node_modules/
+benchmarks/languages/python/**/__pycache__/
+# `package-lock.json` is ignored globally above, for the TLS-off harness whose dependencies are
+# deliberately not committed. This one is the opposite: it pins the exact Fastify that the Node
+# arm measured, and is an input to the measurement exactly as `composer.lock` is.
+!benchmarks/languages/node/package-lock.json
+# Stamped configs, per-arm logs, per-cell wrk output and the gate's captured bodies: all per-host
+# and per-run scratch, reproduced by re-running the harness.
+benchmarks/languages/results/cfg/
+benchmarks/languages/results/log/
+benchmarks/languages/results/sock/
+# The committed deliverables — the run's own rows, the sweep that chose the origin server, and the
+# method recorded beside them. Everything else a run writes is scratch.
+!benchmarks/languages/results/languages.tsv
+!benchmarks/languages/results/memory.tsv
+!benchmarks/languages/results/sweep.tsv
+!benchmarks/languages/results/meta.txt
+!benchmarks/languages/results/origin-winner.env
+# The generated tables, committed beside the rows they came from so a reader does not have
+# to re-run the harness to see what it said.
+!benchmarks/languages/results/report.md
+!benchmarks/languages/results/worker-ceiling.tsv
+
+# The serial run (`scripts/serial-arms.sh`) is a second, separate deliverable: one serving process
+# per arm with a ladder starting at `c=1`. It keeps its own directory precisely because `run.sh`
+# truncates `languages.tsv`/`meta.txt` wherever it is pointed, and a serial run must never replace
+# the published grid. The rows and the table are committed for the same reason the grid's are; the
+# per-arm work directory, the logs and the wrk output are scratch.
+benchmarks/languages/results/serial/work/
+benchmarks/languages/results/serial/*.log
+!benchmarks/languages/results/serial/languages.tsv
+!benchmarks/languages/results/serial/memory.tsv
+!benchmarks/languages/results/serial/meta.txt
+!benchmarks/languages/results/serial/report.md
+
+# The saturation run (`scripts/saturate.sh`) is a third deliverable and its own directory, for the
+# same reason the serial one is: it answers "which configuration is cheapest per core" and the grid
+# answers "what does this deployment do against N clients", and neither may overwrite the other.
+# Every cell keeps its own `languages.tsv` so a summary row can be traced to the wrk output behind
+# it; those per-cell directories are scratch, the summary TSVs are not.
+benchmarks/languages/results/saturation/cells/
+benchmarks/languages/results/saturation/*.log
+!benchmarks/languages/results/saturation/saturation.tsv
+!benchmarks/languages/results/saturation/saturate.tsv
+!benchmarks/languages/results/saturation/saturate.sorted.tsv

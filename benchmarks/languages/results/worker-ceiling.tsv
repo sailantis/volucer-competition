@@ -1,0 +1,4 @@
+arm	workers	conc	rps	p50	p99	backend_pids	total_processes
+php-attach	1	64	4267.43	13.98ms	40.63ms	2	3
+php-attach	4	64	15484.54	3.73ms	12.74ms	5	6
+php-attach	12	64	26083.50	2.15ms	5.40ms	13	14

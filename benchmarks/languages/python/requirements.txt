@@ -1,0 +1,21 @@
+# The SDK under test. Installed from the sibling checkout when there is one, so the code
+# measured is the working tree rather than whatever is published:
+#
+#   pip install -e ../volucer-python-sdk
+#
+# It is deliberately *not* listed here with a version: the local editable install and the
+# published wheel are different artefacts, and a version pin would silently prefer the published
+# one on any machine that happens to have the checkout.
+
+# Origin servers, all measured by `scripts/sweep-origins.sh` so the winner is a result rather
+# than a preference.
+#
+#   gunicorn  an arbiter accepts and hands each connection to a sync worker — a master in the
+#             data path, which is how a Python deployment usually looks
+#   granian   a Rust HTTP core; workers share the listening socket, and it speaks both WSGI and
+#             ASGI, so it can serve Falcon
+#   uvicorn   ASGI only. Listed even though it cannot load this WSGI app, so that the sweep
+#             records the exclusion as a measurement rather than an omission.
+granian==2.8.10
+gunicorn==27.0.1
+uvicorn==0.56.0

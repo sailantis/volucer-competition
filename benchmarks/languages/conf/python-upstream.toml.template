@@ -1,0 +1,57 @@
+# The Python `upstream` arm's server configuration.
+#
+# volucer starts and supervises the origin itself, rather than the harness starting a cluster and
+# pointing `origin` at it. Three reasons, in order of weight:
+#
+#   1. teardown. A `command` origin is spawned in its own process group with
+#      `PR_SET_PDEATHSIG` on Linux, so a multi-process origin cannot outlive the server it
+#      serves. The other way round is the leak this repository already has a paragraph about.
+#   2. memory accounting. The origin is a child of volucer, so the backend's footprint is the
+#      tree minus volucer — no second root to track.
+#   3. readiness is `ready_timeout_ms`, not a curl loop per arm racing the origin's own startup.
+#
+# `{{ORIGIN_COMMAND}}` is stamped from `results/origin-winner.env`, which
+# `scripts/sweep-origins.sh` writes. It is a placeholder rather than a command line so that
+# re-running the sweep and re-running the benchmark is the whole procedure for changing the
+# origin server — a hand-edited template would be a `command` nobody could trace back to the
+# measurement that justified it. When no sweep has run, `run.sh` builds a default in
+# `origin_command()` and records in `meta.txt` that the origin server was not chosen by
+# measurement.
+#
+# **No shell.** volucer splits `command` on whitespace and spawns the program directly, so no
+# pipelines, no `VAR=x cmd`, and no path containing a space. Everything below is a program plus
+# flags, with absolute paths.
+[server]
+http = "127.0.0.1:{{PORT}}"
+default_backend = "app"
+document_root = "{{APP_DIR}}"
+
+# Off for the same reason as every arm here; see `attach.toml.template`.
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "upstream"
+origin = "http://127.0.0.1:{{ORIGIN_PORT}}"
+command = "{{ORIGIN_COMMAND}}"
+working_dir = "{{PYTHON_DIR}}"
+# `{concurrency}` is substituted with the resolved value for a `spawn_cgi` command, and this
+# backend does not use it: an `upstream` origin's worker count lives entirely in its own command
+# line. There is deliberately no `workers` key here — `upstream` has none, because volucer dials
+# one address and the origin's own process model is what decides concurrency. An unknown key is
+# refused at startup rather than ignored, which is how this line was found to be wrong.
+#
+# **`{{ORIGIN_COMMAND}}` carries `{workers}`, and `run.sh` substitutes its own `WORKERS` into it.**
+# The sweep chooses a server, not a process count: it measures every candidate at the sweep's
+# `WORKERS`, while a published run may use another. A winner with the sweep's number baked in once
+# ran four origin processes beside twelve attach children in one table, which reads as a slow
+# Python origin and is really a four-versus-twelve process count.
+#
+# Wait for the origin to accept a connection before completing startup. 30 s is Falcon's and
+# gunicorn's own startup on a cold import, measured; a shorter value turns a slow first boot into
+# a `SKIP` row that looks like a broken server.
+ready_timeout_ms = 30000
+# The one deadline volucer applies to an upstream origin, and it bounds the wait for the response
+# head only. This page answers in microseconds; a value here is a guard against a wedged origin,
+# not a measurement.
+request_timeout_ms = 10000
