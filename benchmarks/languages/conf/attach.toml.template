@@ -29,6 +29,18 @@ http = "127.0.0.1:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 
+# No client-connection ceiling, and the number matters because of where it is measured.
+#
+# The default is 512, and above that the front-end *refuses* a connection rather than queueing
+# it: `refusing an HTTP connection: at the limit active=513`. The client sees an immediate RST
+# and retries, so the run completes with **no non-2xx responses and no errors** while silently
+# losing throughput — measured here at c=768, 113,582 rps capped against 125,925 uncapped, a
+# 9.8% difference that no column in the TSV would reveal.
+#
+# `0` is documented as "no ceiling". Every arm pins the same load generator at the same
+# concurrency, so the cap would otherwise be a second variable nobody named.
+max_connections = 0
+
 # Off, and that is what keeps this arm comparable. The static-file layer sits ahead of dispatch
 # on every path that names no file and charges it a `spawn_blocking` hop — a near-constant cost
 # the upstream arms have no equivalent of, because their origin answers or does not. See

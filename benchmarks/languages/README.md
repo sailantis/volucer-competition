@@ -66,8 +66,10 @@ the 2.4x is the front-end, and it is the front-end that a saturation run must be
 each** — evenly loaded, none pegged — with **1.15 voluntary context switches per request**, which
 is ordinary async I/O rather than lock contention. A pool that is the wrong size is either starved
 (threads at 1.0) or thrashing (many switches); half-busy threads mean the *work* is expensive, not
-the pool. In CPU terms: granian direct costs 41.9 µs/req and granian via volucer 81.3 µs/req, so
-the front-end adds ~39 µs per request. No knob removes per-request work.
+the pool. In CPU terms, re-measured with the server and client pinned to disjoint cores: granian
+direct costs **23.2 µs/req** and granian via volucer **67.7 µs/req**, so the front-end adds
+**~44 µs per request**. (The earlier 41.9/81.3 µs pair was measured unpinned, with the generator
+contending for the same cores, which inflated both sides.) No knob removes per-request work.
 
 ### The descriptor limit is not a server property
 
@@ -102,6 +104,95 @@ supervisor's `FastCGI` front-end is the thread-per-connection one, and it is not
 That census is the check to run before blaming a knob: `ls /proc/$PID/task | wc -l` and
 `for t in /proc/$PID/task/*/comm; do cat $t; done | sort | uniq -c`. A count that grows with `c`
 means blocking I/O; a count that does not means the limit is elsewhere.
+
+### The one knob that was silently capping every arm
+
+`[server] max_connections` defaults to **512**, and above it the accept path **refuses** rather
+than queues:
+
+```
+WARN refusing an HTTP connection: at the limit active=513 refused=1
+```
+
+A refusal is an immediate RST to a client that then retries, so the run completes with **zero
+non-2xx responses and no errors** while quietly losing throughput. Measured on the VM with the
+server pinned and both trees sampled, `c=768`, same origin, same page, only this key differing:
+
+| `max_connections` | rps | µs/req |
+|---|---:|---:|
+| `512` (the default) | 113,582 | 72.1 |
+| `0` (no ceiling) | 125,925 | 66.7 |
+
+**9.8% of throughput, and nothing in a `languages.tsv` row would have shown it.** The `errors`
+column is zero because a refused connection is not a request. Every template therefore sets
+`max_connections = 0`, and a reader who copies a template must copy that line too.
+
+It is worth being precise about which runs this could have hit, because the committed grid is
+narrower than the ceiling: `run.sh`'s default ladder is `CONC=4,8,16,32,64` and `saturate.sh`'s is
+`64,128,256,512`, so **no published row exceeds the cap and the committed numbers stand**. The cap
+only bites on a run whose concurrency passes 512 — which is exactly what the saturation
+investigation did (`c=768`, `c=1024`), so the earlier exploratory runs above 512 were reading a
+clamped front-end and not the server. Setting the key makes that impossible to repeat.
+
+This is the general shape of the hazard: a limit the *host* enforces reads as a property of the
+server. The descriptor limit above is the same class of bug, and both were found only by
+measuring one variable at a time.
+
+### What the ~44 µs per request actually is
+
+The front-end's cost was measured against two controls rather than reasoned about, and the
+controls moved the answer twice.
+
+**Control 1 — the same two-hop topology with nginx instead of volucer.** If a proxy's cost were
+just "one extra TCP hop", nginx would cost about what volucer costs. It does not:
+
+| arm | topology | rps | µs/req (both trees) |
+|---|---|---:|---:|
+| granian direct | 1 hop | 370,573 | 23.2 |
+| nginx `proxy_pass`, keepalive upstream | 2 hops | 198,211 | 45.0 |
+| volucer `upstream` | 2 hops | 122,555 | 67.7 |
+
+So the topology accounts for ~22 µs and volucer-specific work for the other ~22 µs. Volucer costs
+about **2× what nginx costs** for the same job — real, and half the gap rather than all of it.
+
+**Control 2 — a profile of volucer's own process under the same load** (`perf record -e cpu-clock`,
+which is the only event that records on this VM; the default `task-clock:ppp` needs PEBS and
+silently produces zero samples):
+
+| bucket | share |
+|---|---:|
+| kernel | 42.7% |
+| `volucer_http` (its own code) | 18.2% |
+| `tokio` | 8.6% |
+| `bytes` | 4.2% |
+| `hyper` | 3.6% |
+| jemalloc | 3.0% |
+| `volucer_upstream` | 1.3% |
+
+The largest single symbol is `_raw_spin_unlock_irqrestore` at **13.7%**, and its caller tree is
+`tcp_push → __tcp_transmit_skb → __local_bh_enable_ip`: the loopback transmit path, not
+application code. The rest of the kernel share is receive-side — `net_rx_action`,
+`tcp_rcv_established`, `__inet_lookup_established`, `__fdget` — which is the *origin's* packets
+arriving on volucer's core, not volucer doing something avoidable with them.
+
+**Three hypotheses were measured and are all too small to matter**, which is why they are written
+down here rather than left as plausible explanations:
+
+| hypothesis | measured cost | verdict |
+|---|---:|---|
+| `tokio::time::timeout` wrapping every request (`request_timeout_ms`) | **0.8 µs/req** (2% of the added cost), +1.7% rps when omitted | not the cause |
+| the origin hop over loopback TCP instead of a unix socket | **2.3 µs/req** (3.5%) | not the cause |
+| thread handoff / context switching (the "async is cheap" assumption) | **0.03 voluntary + 0.08 involuntary switches per request** | no handoff at all |
+
+The last one is worth stating plainly, because it means the front-end is already doing the thing
+async is for: 1.37 M requests produced 44,760 voluntary context switches, so requests are not
+being handed between threads, and the cost is work rather than scheduling.
+
+The `to_cgi` translation is *not* on this path at all — `prepare` returns through the `upstream`
+branch before it — so the 4.1 µs it measures in its own release-mode allocation test
+(`volucer-http/tests/to_cgi_allocations.rs`) is a cost the `attach` arms pay and the `upstream`
+arms do not. That asymmetry is real and already published in the tables; it is not part of the
+~44 µs.
 
 ## The page
 

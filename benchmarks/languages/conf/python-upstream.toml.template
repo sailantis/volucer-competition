@@ -26,6 +26,11 @@ http = "127.0.0.1:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 
+# No client-connection ceiling; see `attach.toml.template` for the measurement. The default is
+# 512 and the front-end refuses (rather than queues) above it, which at c=768 cost 9.8% of
+# throughput with no error visible in the response codes.
+max_connections = 0
+
 # Off for the same reason as every arm here; see `attach.toml.template`.
 [server.static_files]
 enabled = false

@@ -10,6 +10,9 @@ http = "127.0.0.1:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 
+# No client-connection ceiling; see `attach.toml.template` for the measurement.
+max_connections = 0
+
 [server.static_files]
 enabled = false
 
