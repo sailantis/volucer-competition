@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The language benchmark: one constant page, eight arms, two deployment models.
+# The language benchmark: one constant page, nine arms, two deployment models.
 #
 #   attach    volucer dials a relay; a supervisor that owns the application forked one child per
 #             dialled connection. PHP, Python, Ruby.
@@ -529,7 +529,9 @@ preflight() {
     fi
 
     {
-        echo "=== language benchmark: one constant page, eight arms ==="
+        # The count is derived, not written down. It said "eight" for a whole published run after
+        # the ninth arm was added, because a hand-maintained number is a number that drifts.
+        echo "=== language benchmark: one constant page, $N_CELLS arms ==="
         echo "  host:        $(nproc) cores, $(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo) MB"
         echo "  kernel:      $(uname -sr)"
         echo "  filesystem:  $(stat -f -c '%T' "$ROOT" 2>/dev/null) at $ROOT"

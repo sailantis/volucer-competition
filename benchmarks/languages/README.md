@@ -384,15 +384,30 @@ grid was produced with both set.** This is the single most important fact about 
 
 | | generator on the measured host | generator on another machine |
 |---|---:|---:|
-| `php-attach` | 26,453 rps | **52,087 rps** |
-| `python-upstream` | 21,839 rps | **47,485 rps** |
-| front-end µs/request (`php-attach`, `c=64`) | 238 | **34** |
+| `php-attach` | 26,025 rps | **47,223 rps** |
+| `python-upstream` | 21,700 rps | **42,355 rps** |
+| front-end µs/request (`php-attach`, `c=64`) | 99.6 | **36.6** |
 
 Both columns are real measurements; only the second is a measurement of the *server*. When `wrk`
 runs on the host under test it competes for the same cores, the same LLC and the same memory
 controller as the arms, so the front-end's CPU per request carries the client's cache pressure.
-Splitting them changed the front-end figure by up to 2.9× — larger than any difference between the
-arms the table exists to compare.
+Splitting them changed the front-end figure by **1.3× to 2.7×** depending on the arm — larger than
+any difference between the arms the table exists to compare.
+
+Both columns are medians across the three rounds, at `c=64`. **Comparing a peak against a median
+is the mistake this table used to make**: it quoted 238 µs, which is not a front-end figure at all
+— it is the *backend* column of `php-attach` at `c=12`, a different cell of a different run.
+
+Two caveats on the comparison, because they are properties of the two runs rather than of the
+client's position:
+
+- **The host is the same in both columns** (the 6-core laptop), but `WORKERS` is not: the local run
+  used 12 workers, the remote run 6. Absolute rps is therefore *not* the clean part of this table;
+  the front-end µs is, because it is per request.
+- **`ruby-attach` barely moves** (161 → 125 µs, 1.28×) while every other arm moves 1.9× or more.
+  That is not the client going easy on Ruby: that arm is front-end bound at 4k rps, so `wrk` on the
+  same host was never competing hard enough to distort it. The arms that gain most are the ones
+  whose rate was high enough for the client's cache footprint to matter — which is the effect.
 
 ```bash
 # On the machine under test. `benchclient` is any ssh destination whose PATH has wrk; only the

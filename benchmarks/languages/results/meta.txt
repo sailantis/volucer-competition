@@ -1,4 +1,4 @@
-=== language benchmark: one constant page, eight arms ===
+=== language benchmark: one constant page, nine arms ===
   host:        6 cores, 22912 MB
   kernel:      Linux 7.0.0-48-generic
   filesystem:  ext2/ext3 at /home/christian/volucer-competition
