@@ -8,7 +8,7 @@
 
 `volucer ref: cf800ee`
 
-`app ref:     631746f`
+`app ref:     5381b21`
 
 `workers:     6 (connections+forks on attach, origin-workers on upstream)`
 
@@ -43,8 +43,9 @@ At `c=6` an `attach` arm is exactly as deep as it has children -- no deeper, no 
 | language | attach | upstream (measured) | attach / upstream |
 |---|---:|---:|---:|
 
-| Python | 8,719 rps (c=6) | 11,434 rps (c=6) | **0.76x** |
-| Ruby | 2,612 rps (c=6) | 9,711 rps (c=6) | **0.27x** |
+| PHP | 11,453 rps (c=6) | 9,874 rps (c=6) | **1.16x** |
+| Python | 8,317 rps (c=6) | 10,073 rps (c=6) | **0.83x** |
+| Ruby | 2,730 rps (c=6) | 9,354 rps (c=6) | **0.29x** |
 
 ## The transport comparison: one request per process, `c = workers`
 
@@ -52,21 +53,23 @@ The control column is the answer to the pair above. Both `attach` and a serial o
 
 - **Ruby** holds the server constant: `puma` won the sweep and Puma's serial mode (`-t 0:1`) is the same server with one request in flight per worker, so this row isolates the transport.
 - **Python** does not hold the server constant: `granian` won the sweep and has no serial mode this benchmark can use, so the control is gunicorn's `sync` worker instead. Read that row as *deployment against deployment*, not as the transport cost of the Python arm.
+- **PHP has no control row, and cannot have one.** `ephpm` is the origin and it is a single binary that links Zend in: its `[php] concurrency` pool is threads inside one process, not `N` processes each serving one request, so there is no setting that makes it serial per process the way Puma's `-t 0:1` does. The `php` pair above is therefore a deployment comparison only; the PHP transport cost is the backend µs column.
 
 | language | attach | serial upstream | measured upstream | attach / serial | attach / measured |
 |---|---:|---:|---:|---:|---:|
 
-| Python | 8,719 rps | 6,217 rps | 11,434 rps | **1.40x** | 0.76x |
-| Ruby | 2,612 rps | 8,732 rps | 9,711 rps | **0.30x** | 0.27x |
+| Python | 8,317 rps | 6,850 rps | 10,073 rps | **1.21x** | 0.83x |
+| Ruby | 2,730 rps | 9,262 rps | 9,354 rps | **0.29x** | 0.29x |
 
 ### Caveat on this comparison
 
-- **In Python the control is a much weaker server than the measured origin** (6,217 against 11,434 rps, 0.54x). An `attach / serial` figure for Python therefore measures mostly the weaker control, not the transport; only the `attach / measured` column is quotable there. Where the control is the same server as the measured arm -- Ruby, when Puma wins the sweep -- the `attach / serial` figure *is* a transport comparison and is the one to read.
+- **In Python the control is a much weaker server than the measured origin** (6,850 against 10,073 rps, 0.68x). An `attach / serial` figure for Python therefore measures mostly the weaker control, not the transport; only the `attach / measured` column is quotable there. Where the control is the same server as the measured arm -- Ruby, when Puma wins the sweep -- the `attach / serial` figure *is* a transport comparison and is the one to read.
 
 ### Caveats from this run
 
-- **Round-to-round spread within a cell reaches 2.97x** (`python-serial-upstream` at `c=4`: 2,292 to 6,812 rps), against a median of 1.19x across all cells. A ratio that does not clear the spread of the cells it came from is not a result.
-- **An arm was sampled at more than one process count**, which means a sample caught it mid-boot. The peak is taken from the largest total, so the memory table shows the settled figure, but a run where this happened is worth re-running before its memory numbers are quoted (`ruby-attach`: 8, 9, 10).
+- **A pair ratio at or above 1.0 in PHP is not a win.** The measured origin won its sweep on raw throughput, and an `attach` arm outrunning it at the same process count means the spread between rounds is wider than the gap. At `c=workers` a saturated `attach` pool has no queue, while the origin still pays its proxy hop and its own per-request dispatch -- so a win here is plausible as well as noisy, and the honest reading is that the two are close at this client count rather than that one beats the other.
+- **Round-to-round spread within a cell reaches 3.83x** (`python-upstream` at `c=16`: 8,846 to 33,907 rps), against a median of 1.21x across all cells. A ratio that does not clear the spread of the cells it came from is not a result.
+- **An arm was sampled at more than one process count**, which means a sample caught it mid-boot. The peak is taken from the largest total, so the memory table shows the settled figure, but a run where this happened is worth re-running before its memory numbers are quoted (`ruby-attach`: 8, 9).
 
 ## Does the rate follow the number of children?
 
@@ -90,25 +93,27 @@ Gain from `c=6` to `c=64` -- the headroom each model had left once the client co
 
 | arm | c=6 | c=64 | gain |
 |---|---:|---:|---:|
-| `php-attach` | 11,525 rps | 47,223 rps | **4.10x** |
-| `python-attach` | 8,719 rps | 16,751 rps | **1.92x** |
-| `ruby-attach` | 2,612 rps | 4,161 rps | **1.59x** |
-| `node-upstream` | 9,141 rps | 44,133 rps | **4.83x** |
-| `python-upstream` | 11,434 rps | 42,355 rps | **3.70x** |
-| `ruby-upstream` | 9,711 rps | 28,160 rps | **2.90x** |
-| `python-serial-upstream` | 6,217 rps | 10,920 rps | **1.76x** |
-| `ruby-serial-upstream` | 8,732 rps | 27,968 rps | **3.20x** |
+| `php-attach` | 11,453 rps | 40,470 rps | **3.53x** |
+| `python-attach` | 8,317 rps | 16,948 rps | **2.04x** |
+| `ruby-attach` | 2,730 rps | 4,146 rps | **1.52x** |
+| `php-upstream` | 9,874 rps | 38,162 rps | **3.87x** |
+| `node-upstream` | 11,667 rps | 46,464 rps | **3.98x** |
+| `python-upstream` | 10,073 rps | 41,098 rps | **4.08x** |
+| `ruby-upstream` | 9,354 rps | 28,565 rps | **3.05x** |
+| `python-serial-upstream` | 6,850 rps | 10,896 rps | **1.59x** |
+| `ruby-serial-upstream` | 9,262 rps | 26,667 rps | **2.88x** |
 
 | arm | model | c=4 | c=6 | c=8 | c=16 | c=32 | c=64 |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `php-attach` | attach | 11,625 | 11,525 | 22,478 | 39,257 | 47,429 | 47,223 |
-| `python-attach` | attach | 8,734 | 8,719 | 13,535 | 16,793 | 16,787 | 16,751 |
-| `ruby-attach` | attach | 2,549 | 2,612 | 3,851 | 4,138 | 4,154 | 4,161 |
-| `node-upstream` | upstream | 10,110 | 9,141 | 19,681 | 28,282 | 39,318 | 44,133 |
-| `python-upstream` | upstream | 11,730 | 11,434 | 20,975 | 31,358 | 40,594 | 42,355 |
-| `ruby-upstream` | upstream | 9,605 | 9,711 | 14,647 | 18,138 | 23,697 | 28,160 |
-| `python-serial-upstream` | upstream (serial) | 6,416 | 6,217 | 9,611 | 10,967 | 10,824 | 10,920 |
-| `ruby-serial-upstream` | upstream (serial) | 9,357 | 8,732 | 12,130 | 17,876 | 24,061 | 27,968 |
+| `php-attach` | attach | 9,910 | 11,453 | 15,513 | 28,179 | 38,013 | 40,470 |
+| `python-attach` | attach | 8,435 | 8,317 | 13,189 | 15,346 | 16,792 | 16,948 |
+| `ruby-attach` | attach | 2,776 | 2,730 | 3,852 | 4,179 | 4,142 | 4,146 |
+| `php-upstream` | upstream | 8,952 | 9,874 | 13,426 | 23,426 | 28,429 | 38,162 |
+| `node-upstream` | upstream | 9,159 | 11,667 | 18,166 | 26,243 | 28,778 | 46,464 |
+| `python-upstream` | upstream | 7,694 | 10,073 | 20,312 | 25,506 | 32,027 | 41,098 |
+| `ruby-upstream` | upstream | 8,888 | 9,354 | 13,515 | 18,271 | 23,547 | 28,565 |
+| `python-serial-upstream` | upstream (serial) | 6,942 | 6,850 | 9,696 | 10,946 | 10,814 | 10,896 |
+| `ruby-serial-upstream` | upstream (serial) | 9,187 | 9,262 | 13,213 | 18,246 | 23,471 | 26,667 |
 
 ### `p99` at each level (ms)
 
@@ -116,14 +121,15 @@ The rate table above and this one belong together, and this is where the model d
 
 | arm | c=4 | c=6 | c=8 | c=16 | c=32 | c=64 |
 |---|---:|---:|---:|---:|---:|---:|
-| `php-attach` | 2.30 | 3.79 | 0.98 | 1.48 | 1.94 | 3.48 |
-| `python-attach` | 0.95 | 1.16 | 1.19 | 1.95 | 4.27 | 9.51 |
-| `ruby-attach` | 10.50 | 7.39 | 9.40 | 8.86 | 17.87 | 31.35 |
-| `node-upstream` | 5.65 | 6.13 | 6.84 | 7.25 | 3.42 | 7.44 |
-| `python-upstream` | 0.67 | 0.68 | 0.83 | 1.20 | 2.27 | 12.90 |
-| `ruby-upstream` | 0.90 | 0.87 | 1.31 | 4.22 | 3.93 | 10.25 |
-| `python-serial-upstream` | 3.02 | 4.07 | 3.19 | 4.69 | 7.26 | 8.37 |
-| `ruby-serial-upstream` | 3.95 | 4.55 | 12.55 | 3.74 | 6.63 | 9.36 |
+| `php-attach` | 7.32 | 2.03 | 6.62 | 7.34 | 8.03 | 15.33 |
+| `python-attach` | 1.66 | 3.54 | 4.31 | 10.05 | 5.64 | 9.47 |
+| `ruby-attach` | 3.95 | 3.40 | 7.05 | 6.92 | 15.34 | 31.56 |
+| `php-upstream` | 11.40 | 3.30 | 14.20 | 9.13 | 13.76 | 12.04 |
+| `node-upstream` | 9.32 | 1.42 | 1.97 | 6.22 | 16.05 | 4.21 |
+| `python-upstream` | 14.04 | 5.64 | 1.98 | 15.00 | 13.89 | 9.62 |
+| `ruby-upstream` | 2.38 | 1.82 | 4.20 | 2.28 | 3.95 | 7.28 |
+| `python-serial-upstream` | 1.49 | 1.22 | 1.72 | 2.63 | 5.39 | 8.98 |
+| `ruby-serial-upstream` | 4.09 | 2.98 | 8.04 | 6.39 | 7.31 | 16.22 |
 
 **Checked in this run:** every front-end `frontend_cores` figure is consistent with its own rate and CPU-per-request, so the sampler saw the whole front-end.
 
@@ -133,9 +139,9 @@ At `c=64`, each `attach` arm has `6` children and `64` clients. If the children 
 
 | arm | rate at `c=6` | rate at `c=64` | rate change | `p50` change | clients per child |
 |---|---:|---:|---:|---:|---:|
-| `php-attach` | 11,525 rps | 47,223 rps | 4.10x | 4.1x | 10.7x |
-| `python-attach` | 8,719 rps | 16,751 rps | 1.92x | 8.9x | 10.7x |
-| `ruby-attach` | 2,612 rps | 4,161 rps | 1.59x | 10.7x | 10.7x |
+| `php-attach` | 11,453 rps | 40,470 rps | 3.53x | 4.2x | 10.7x |
+| `python-attach` | 8,317 rps | 16,948 rps | 2.04x | 8.4x | 10.7x |
+| `ruby-attach` | 2,730 rps | 4,146 rps | 1.52x | 10.8x | 10.7x |
 
 A rate that barely moves while `p50` grows with the clients-per-child ratio **is** the queue, and it is what "one request per child" means in practice. The rate change column is the part that must be read carefully: it is small because the pool was already close to saturated at `c=workers` in a run with a high worker count, not because more children would not help.
 
@@ -148,14 +154,15 @@ A rate that barely moves while `p50` grows with the clients-per-child ratio **is
 | arm | language | model | best rate | at concurrency |
 |---|---|---|---:|---:|
 
-| `php-attach` | PHP | attach | 47,429 rps | c=32 |
-| `python-attach` | Python | attach | 16,793 rps | c=16 |
-| `ruby-attach` | Ruby | attach | 4,161 rps | c=64 |
-| `node-upstream` | Node.js | upstream | 44,133 rps | c=64 |
-| `python-upstream` | Python | upstream | 42,355 rps | c=64 |
-| `ruby-upstream` | Ruby | upstream | 28,160 rps | c=64 |
-| `python-serial-upstream` | Python | upstream (serial) | 10,967 rps | c=16 |
-| `ruby-serial-upstream` | Ruby | upstream (serial) | 27,968 rps | c=64 |
+| `php-attach` | PHP | attach | 40,470 rps | c=64 |
+| `python-attach` | Python | attach | 16,948 rps | c=64 |
+| `ruby-attach` | Ruby | attach | 4,179 rps | c=16 |
+| `php-upstream` | PHP | upstream | 38,162 rps | c=64 |
+| `node-upstream` | Node.js | upstream | 46,464 rps | c=64 |
+| `python-upstream` | Python | upstream | 41,098 rps | c=64 |
+| `ruby-upstream` | Ruby | upstream | 28,565 rps | c=64 |
+| `python-serial-upstream` | Python | upstream (serial) | 10,946 rps | c=16 |
+| `ruby-serial-upstream` | Ruby | upstream (serial) | 26,667 rps | c=64 |
 
 ## Memory at peak
 
@@ -165,16 +172,17 @@ Summed PSS of the arm's process tree, sampled during load. The front-end is the
 | arm | processes | backend PSS | front-end PSS | total |
 |---|---:|---:|---:|---:|
 
-| `php-attach` | 8 | 24.0 MB | 19.4 MB | 43.4 MB |
-| `python-attach` | 8 | 36.5 MB | 19.2 MB | 55.7 MB |
-| `ruby-attach` | 8 | 62.3 MB | 15.7 MB | 78.0 MB |
-| `node-upstream` | 8 | 307.0 MB | 19.7 MB | 326.7 MB |
-| `python-upstream` | 9 | 192.1 MB | 19.0 MB | 211.1 MB |
-| `ruby-upstream` | 8 | 142.1 MB | 19.6 MB | 161.7 MB |
-| `python-serial-upstream` | 8 | 129.7 MB | 22.5 MB | 152.2 MB |
-| `ruby-serial-upstream` | 8 | 140.6 MB | 19.7 MB | 160.3 MB |
+| `php-attach` | 8 | 24.0 MB | 18.9 MB | 42.9 MB |
+| `python-attach` | 8 | 36.3 MB | 18.6 MB | 54.9 MB |
+| `ruby-attach` | 8 | 62.4 MB | 17.0 MB | 79.4 MB |
+| `php-upstream` | 2 | 77.2 MB | 20.2 MB | 97.4 MB |
+| `node-upstream` | 8 | 307.1 MB | 19.2 MB | 326.3 MB |
+| `python-upstream` | 9 | 192.4 MB | 19.0 MB | 211.4 MB |
+| `ruby-upstream` | 8 | 134.7 MB | 19.4 MB | 154.1 MB |
+| `python-serial-upstream` | 8 | 129.9 MB | 22.3 MB | 152.2 MB |
+| `ruby-serial-upstream` | 8 | 140.9 MB | 20.1 MB | 161.0 MB |
 
-Median total PSS across the measured pairs: **67 MB** for `attach` against **186 MB** for `upstream` (2.79x).
+Median total PSS across the measured pairs: **55 MB** for `attach` against **154 MB** for `upstream` (2.81x).
 
 This is the comparison the pair supports cleanly: an `attach` pool shares one interpreter, one framework image and one bytecode cache across every process it forks, while an origin pays for each of them once per worker. It does not depend on how many requests each process serves at once.
 

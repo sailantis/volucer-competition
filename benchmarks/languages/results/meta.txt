@@ -6,10 +6,11 @@
   python:      Python 3.14.4
   ruby:        ruby 3.3.8 (2025-04-09 revision b200bad6cd) [x86_64-linux-gnu]
   node:        v22.22.1
+  ephpm:       ephpm 0.20.1
   volucer:     volucer 0.8.0
   volucer ref: cf800ee
-  app ref:     631746f
-  arms:        php-attach,python-attach,ruby-attach,python-upstream,ruby-upstream,node-upstream,python-serial-upstream,ruby-serial-upstream
+  app ref:     5381b21
+  arms:        php-attach,python-attach,ruby-attach,php-upstream,python-upstream,ruby-upstream,node-upstream,python-serial-upstream,ruby-serial-upstream
   workers:     6 (connections+forks on attach, origin-workers on upstream)
   in-flight:   attach 1 per child; the measured origins serve many per worker; the
                *-serial-upstream arms pin their origin to 1 per worker, so c=6 is

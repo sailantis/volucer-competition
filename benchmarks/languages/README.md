@@ -309,7 +309,6 @@ single obvious server is one event loop per process, so a serial Node origin wou
 the report rather than drawn as an empty bar.
 
 ### Installing ePHPm
-
 There is no distro package, so `run.sh` requires `EPHPM` to be set explicitly rather than falling
 back to whatever is on `PATH` — a machine with a *different* PHP application server must not
 silently serve an arm named after this one.
@@ -750,6 +749,42 @@ Which origin server won, and whether its master is in the data path. A Python-vs
 the upstream side cannot be read as a runtime difference without meeting that line first, and the
 sweep file records what lost and why.
 
+## Where the money goes: `scripts/hop-cost.sh`
+
+The grid cannot say what the proxy costs, because volucer is in every row — its cost is a constant
+folded into each arm. `hop-cost.sh` answers it by putting the **same** ePHPm origin behind no front,
+behind nginx, and behind volucer, with the `attach` arm beside them for scale.
+
+```bash
+CLIENT_SSH=benchclient CLIENT_TARGET_HOST=192.168.178.56 scripts/hop-cost.sh
+```
+
+Measured on the 6-core host, medians of 3 rounds, generator on another machine:
+
+| configuration | c=64 rps | front cores | origin cores | p50 |
+|---|---:|---:|---:|---:|
+| `ephpm-direct` | 44,622 | — | 2.88 | 0.62 ms |
+| `nginx-ephpm` | 42,460 | **1.02** | 2.86 | 0.66 ms |
+| `volucer-ephpm` | 39,018 | **1.32** | 2.68 | 0.73 ms |
+| `volucer-php-attach` | 56,773 | 1.82 | 1.93 | 0.54 ms |
+
+Three things this measures that the grid cannot:
+
+1. **The origin's share of the CPU is the same behind either proxy** (2.86 against 2.68), so the
+   difference between the two proxies is genuinely the proxy: **nginx spends 1.02 cores where
+   volucer spends 1.32**, about 0.30 cores per 40k requests.
+2. **One request per process is not the only way to be fast.** `attach` beats every proxied
+   configuration here including direct ePHPm access, because it has no origin hop at all — the
+   request reaches PHP in the process volucer already has open.
+3. **`ephpm-direct` is not the ceiling.** At `c=128` it reaches 57,509 rps on 3.42 cores, while
+   `attach` reaches 53,843 on 3.63 — the two are within the noise of each other, and the box is
+   not saturated in either case.
+
+The script prints `front_cores` and `origin_cores` per cell for the reason `run.sh` records
+`frontend_cores`: **a cell well below the host's core count is limited by the client, not the
+server**, and a rate quoted from one is a measurement of the generator. On a 6-core host with a
+remote `wrk` this matters — every cell above used 3–4.4 of the 6.
+
 ## What this run measured
 
 WSL2, 12 cores, `WORKERS=12`, three rounds, `c = 4,12,32,64`. **These numbers are a smoke screen and
@@ -794,6 +829,7 @@ scripts/run.sh        the harness
 scripts/sweep-origins.sh   which origin server, by measurement
 scripts/worker-ceiling.sh  does the rate follow the child count? (separate experiment)
 scripts/report.py     TSV -> the tables
+scripts/hop-cost.sh   what each hop costs: ePHPm direct, behind nginx, behind volucer
 results/              languages.tsv, memory.tsv, meta.txt, sweep.tsv, origin-winner.env,
                       worker-ceiling.tsv, report.md
 ```
