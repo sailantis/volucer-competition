@@ -481,6 +481,22 @@ def num(value):
         return None
 
 
+def latency_ms(value):
+    """`308.00us` / `1.24ms` / `2.10s` -> milliseconds, or None.
+
+    wrk writes each percentile with its unit attached, so a plain `float()` returns None for every
+    row and the whole latency column prints `--` — which is exactly what the first version did.
+    """
+    text = (value or "").strip()
+    for suffix, scale in (("us", 1e-3), ("ms", 1.0), ("s", 1000.0)):
+        if text.endswith(suffix):
+            try:
+                return float(text[: -len(suffix)]) * scale
+            except ValueError:
+                return None
+    return None
+
+
 def med(values):
     """Median of the values that are numbers, or None when none are.
 
@@ -493,7 +509,7 @@ def med(values):
 
 
 def fmt_ms(value):
-    return "--" if value is None else f"{value / 1000:.2f}"
+    return "--" if value is None else f"{value:.2f}"
 
 by = defaultdict(list)
 for r in rows:
@@ -531,8 +547,8 @@ for conc in concs:
         rps = med(num(c["rps"]) for c in cells)
         if rps is None:
             continue
-        p50 = med(num(c["p50"]) for c in cells)
-        p99 = med(num(c["p99"]) for c in cells)
+        p50 = med(latency_ms(c["p50"]) for c in cells)
+        p99 = med(latency_ms(c["p99"]) for c in cells)
         fc = med(num(c["front_cores"]) for c in cells) or 0.0
         oc = med(num(c["origin_cores"]) for c in cells) or 0.0
         tc = med(num(c["total_cores"]) for c in cells) or 0.0
