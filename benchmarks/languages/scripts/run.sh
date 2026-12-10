@@ -1180,8 +1180,14 @@ run_cell() { # arm conc round
 # teardown sequence — two copies is how a check that was added to one order silently missed the
 # other.
 #
-# Returns 0 when the cell was measured or deliberately skipped, and the reason is recorded in
-# `meta.txt` when it was skipped.
+# Returns 0 when the cell was measured, and **non-zero when the arm could not be measured**.
+#
+# An arm that fails to start used to `return 0` here, which made the whole run exit successfully
+# with that arm silently absent from the TSV. That is worse than a crash: the integrity of a grid
+# is "every arm, in every round", so a missing arm is a missing row that nothing downstream can
+# distinguish from an arm the run never asked for. It happened -- `php-attach` was skipped for all
+# three rounds of a published run because `composer install` had not been run, and the report
+# produced nine-arm tables from a seven-arm grid.
 run_cell_block() { # arm round
     local arm="$1" round="$2" conc
 
@@ -1190,7 +1196,7 @@ run_cell_block() { # arm round
     start_arm "$arm" || {
         record "SKIP $arm r$round: did not start"
         stop_arm
-        return 0
+        return 1
     }
 
     # `wait_ready_or_dead` returns 0 ready, 1 timed out, 2 the server died. Captured into a
@@ -1208,7 +1214,7 @@ run_cell_block() { # arm round
         tail -8 "$LOG/$arm.log" 2>/dev/null | sed 's/^/    /'
         record "SKIP $arm r$round: not ready"
         stop_arm
-        return 0
+        return 1
     fi
 
     # The gate, before anything is timed. A 502 answers faster than a real request, so a dead
@@ -1216,7 +1222,7 @@ run_cell_block() { # arm round
     if ! gate_response "$(arm_port "$arm")" "$arm" "$TEXT" "$CONTENT_TYPE"; then
         record "SKIP $arm r$round: the body gate failed"
         stop_arm
-        return 0
+        return 1
     fi
 
     if [ "$SMOKE" = "1" ]; then
@@ -1261,6 +1267,10 @@ for arm in ${ARMS//,/ }; do
 done
 N_CELLS=${#CELLS[@]}
 [ "$N_CELLS" -gt 0 ] || fail "no arms to measure"
+
+# Counted, not asserted. A cell that could not be measured is a hole in the grid, and a run with
+# a hole must not exit 0 — see the note on `run_cell_block`'s return value.
+SKIPPED=0
 
 preflight
 if [ -n "$PHP" ]; then
@@ -1312,13 +1322,13 @@ elif [ "$ROUND_ROBIN" = "1" ]; then
         echo "--------------------------------------------------------------"
         for k in $(seq 0 $((N_CELLS - 1))); do
             index=$(( (k + round - 1) % N_CELLS ))
-            run_cell_block "${CELLS[$index]}" "$round"
+            run_cell_block "${CELLS[$index]}" "$round" || SKIPPED=$((SKIPPED + 1))
         done
     done
 else
     for arm in "${CELLS[@]}"; do
         for round in $(seq 1 "$ROUNDS"); do
-            run_cell_block "$arm" "$round"
+            run_cell_block "$arm" "$round" || SKIPPED=$((SKIPPED + 1))
         done
     done
 fi
@@ -1338,7 +1348,19 @@ echo "  elapsed: ${ELAPSED}s"
 strays="$(pgrep -fc "volucer serve -c $CFG/" 2>/dev/null || true)"
 strays="${strays:-0}"
 echo "  stray volucer processes after teardown: $strays"
+echo "  cells not measured:                     $SKIPPED"
 echo
 if [ "$SMOKE" = "0" ]; then
     echo "  report: python3 $HERE/report.py $RESULTS $MEMFILE"
+fi
+
+# A grid with a hole in it exits non-zero. The TSV is still written and still inspectable — the
+# cells that did run are real measurements — but a caller that chains runs together must not treat
+# this as a complete grid. Silent success on a missing arm is how a nine-arm report got built from
+# a seven-arm grid.
+if [ "$SKIPPED" -gt 0 ]; then
+    echo
+    echo "  FAILED: $SKIPPED cell(s) could not be measured; this grid is incomplete." >&2
+    echo "          See the SKIP rows in $META and the logs in $LOG." >&2
+    exit 1
 fi
