@@ -330,7 +330,50 @@ run a supervisor on Windows rather than silently degrading to one process, so:
 |---|---|---|
 | **lint + logic** | any machine with the interpreters | `php -l`, `node --check`, `python -m py_compile`, `ruby -c`, and the four `smoke.*` scripts |
 | **smoke** | WSL2 Ubuntu 24.04 | `run.sh --smoke`: start all eight arms, gate every body, count every pool, stop. One round only. **Numbers never published.** |
-| **publish** | `competition@192.168.9.138` | the sweep, the published grid, the committed rows |
+| **publish** | the 6-core bare-metal laptop, load generated from a second machine | the sweep, the published grid, the committed rows |
+
+### The published grid is measured with the load generator on another machine
+
+**`run.sh` and `sweep-origins.sh` take `CLIENT_SSH` and `CLIENT_TARGET_HOST`, and the committed
+grid was produced with both set.** This is the single most important fact about the numbers in
+`results/`, because the difference is not small:
+
+| | generator on the measured host | generator on another machine |
+|---|---:|---:|
+| `php-attach` | 26,453 rps | **52,087 rps** |
+| `python-upstream` | 21,839 rps | **47,485 rps** |
+| front-end µs/request (`php-attach`, `c=64`) | 238 | **34** |
+
+Both columns are real measurements; only the second is a measurement of the *server*. When `wrk`
+runs on the host under test it competes for the same cores, the same LLC and the same memory
+controller as the arms, so the front-end's CPU per request carries the client's cache pressure.
+Splitting them changed the front-end figure by up to 2.9× — larger than any difference between the
+arms the table exists to compare.
+
+```bash
+# On the machine under test. `benchclient` is any ssh destination whose PATH has wrk; only the
+# wrk command line and its output cross that connection, never the load.
+CLIENT_SSH=benchclient CLIENT_TARGET_HOST=192.168.178.56 \
+    bash benchmarks/languages/scripts/sweep-origins.sh
+
+CLIENT_SSH=benchclient CLIENT_TARGET_HOST=192.168.178.56 \
+    bash benchmarks/languages/scripts/run.sh
+```
+
+`SERVER_BIND` is derived from `CLIENT_SSH` (`0.0.0.0` when remote, `127.0.0.1` otherwise) so the
+two cannot disagree — a remote client and a loopback bind is never a configuration anyone wants,
+and the failure it produces looks exactly like a broken arm. `meta.txt` records which mode was
+used, because a reader looking only at `host: 6 cores` has no way to tell the two runs apart.
+
+Two consequences worth stating:
+
+- **The client must not be the ceiling.** `wrk` on the second machine reached 93k rps against a
+  59-byte response over the 1 Gb link, and the fastest arm here is 52k, so the generator has
+  headroom. Check it before quoting a remote run: a client that cannot carry the rate measures the
+  cable. A WiFi link topped out at ~40k that way, below every rate in this table.
+- **`WORKERS` is still this host's core count**, so a 6-core host gives every arm 6 workers. That
+  is why the committed grid has 6 workers where an earlier one had 12 — compare it per worker, not
+  per run, or the two runs are not comparable at all.
 
 ### Provisioning WSL2 (once)
 

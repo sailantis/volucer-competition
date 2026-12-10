@@ -1,97 +1,145 @@
-arm	language	model	serial	conc	round	threads	requests	rps	p50	p99	errors	backend_cpu_us	frontend_cpu_us
-php-attach	PHP	attach	0	4	1	4	61358	7575.09	478.00us	2.11ms	0	102.19	149.61
-php-attach	PHP	attach	0	12	1	12	85700	10580.03	821.00us	40.90ms	0	238.62	158.81
-php-attach	PHP	attach	0	32	1	12	150160	18615.00	1.04ms	19.67ms	0	171.82	115.01
-php-attach	PHP	attach	0	64	1	12	172709	21466.36	2.40ms	34.52ms	0	173.99	107.93
-python-attach	Python	attach	0	4	1	4	46092	5756.69	612.00us	13.55ms	0	268.16	205.24
-python-attach	Python	attach	0	12	1	12	91009	11293.92	0.91ms	33.94ms	0	349.64	162.62
-python-attach	Python	attach	0	32	1	12	129934	16222.17	1.35ms	3.47ms	0	314.01	117.98
-python-attach	Python	attach	0	64	1	12	134382	16765.84	3.40ms	8.17ms	0	327.28	112.66
-ruby-attach	Ruby	attach	0	4	1	4	21057	2630.82	1.46ms	2.56ms	0	423.61	218.93
-ruby-attach	Ruby	attach	0	12	1	12	33089	4121.55	2.60ms	8.48ms	0	618.94	196.14
-ruby-attach	Ruby	attach	0	32	1	12	38010	4731.45	4.74ms	11.12ms	0	603.00	158.64
-ruby-attach	Ruby	attach	0	64	1	12	38699	4809.26	11.95ms	27.65ms	0	592.00	162.02
-python-upstream	Python	upstream	0	4	1	4	46648	5759.11	669.00us	1.18ms	0	154.13	106.11
-python-upstream	Python	upstream	0	12	1	12	88691	10949.63	1.02ms	2.47ms	0	206.67	118.16
-python-upstream	Python	upstream	0	32	1	12	129189	15950.03	1.40ms	3.21ms	0	210.85	102.49
-python-upstream	Python	upstream	0	64	1	12	173946	21699.60	2.57ms	6.60ms	0	205.98	83.36
-ruby-upstream	Ruby	upstream	0	4	1	4	42931	5300.25	710.00us	1.48ms	0	263.68	103.19
-ruby-upstream	Ruby	upstream	0	12	1	12	81121	10130.45	1.09ms	2.86ms	5	350.22	112.30
-ruby-upstream	Ruby	upstream	0	32	1	12	106562	13301.56	1.61ms	4.38ms	1	371.52	96.85
-ruby-upstream	Ruby	upstream	0	64	1	12	141538	17636.13	3.11ms	9.10ms	2	353.33	79.34
-node-upstream	Node.js	upstream	0	4	1	4	49138	6066.43	626.00us	1.35ms	0	97.68	105.82
-node-upstream	Node.js	upstream	0	12	1	12	112871	13934.34	812.00us	1.73ms	0	125.45	102.24
-node-upstream	Node.js	upstream	0	32	1	12	142196	17556.19	1.26ms	3.13ms	0	138.26	104.93
-node-upstream	Node.js	upstream	0	64	1	12	193733	24142.69	2.29ms	5.96ms	0	162.23	90.95
-python-serial-upstream	Python	upstream	1	4	1	4	21389	2669.61	1.41ms	3.37ms	0	1229.14	237.51
-python-serial-upstream	Python	upstream	1	12	1	12	43350	5405.77	2.10ms	4.37ms	0	659.75	244.98
-python-serial-upstream	Python	upstream	1	32	1	12	58200	7255.86	3.12ms	6.48ms	0	483.51	260.82
-python-serial-upstream	Python	upstream	1	64	1	12	61736	7696.52	7.51ms	12.55ms	0	450.47	279.09
-ruby-serial-upstream	Ruby	upstream	1	4	1	4	42527	5314.88	712.00us	1.68ms	0	245.49	104.17
-ruby-serial-upstream	Ruby	upstream	1	12	1	12	80872	10094.46	1.09ms	6.12ms	0	317.79	114.63
-ruby-serial-upstream	Ruby	upstream	1	32	1	12	102729	12811.33	1.63ms	14.17ms	0	346.64	103.18
-ruby-serial-upstream	Ruby	upstream	1	64	1	12	143823	17926.73	3.04ms	12.00ms	0	317.06	83.71
-python-attach	Python	attach	0	4	2	4	50390	6295.39	596.00us	2.19ms	0	244.69	191.51
-python-attach	Python	attach	0	12	2	12	104278	13024.83	0.86ms	2.16ms	0	299.20	153.63
-python-attach	Python	attach	0	32	2	12	130449	16282.07	1.35ms	3.43ms	0	312.84	117.75
-python-attach	Python	attach	0	64	2	12	127025	15823.28	3.54ms	11.41ms	0	340.64	114.39
-ruby-attach	Ruby	attach	0	4	2	4	20275	2531.95	1.47ms	5.39ms	0	439.95	224.41
-ruby-attach	Ruby	attach	0	12	2	12	28098	3469.49	2.82ms	41.26ms	0	815.72	222.79
-ruby-attach	Ruby	attach	0	32	2	12	31573	3899.04	5.12ms	40.46ms	0	804.48	182.75
-ruby-attach	Ruby	attach	0	64	2	12	38355	4775.09	12.03ms	27.50ms	0	593.14	161.39
-python-upstream	Python	upstream	0	4	2	4	46921	5792.55	659.00us	1.25ms	0	153.66	108.27
-python-upstream	Python	upstream	0	12	2	12	91572	11305.57	0.99ms	2.30ms	0	200.28	113.46
-python-upstream	Python	upstream	0	32	2	12	115402	14407.08	1.53ms	3.87ms	0	238.12	112.74
-python-upstream	Python	upstream	0	64	2	12	172338	21493.80	2.60ms	6.42ms	0	209.30	83.27
-ruby-upstream	Ruby	upstream	0	4	2	4	42911	5298.13	713.00us	1.35ms	0	266.13	102.77
-ruby-upstream	Ruby	upstream	0	12	2	12	82303	10280.44	1.08ms	2.60ms	4	349.08	111.17
-ruby-upstream	Ruby	upstream	0	32	2	12	106672	13169.36	1.59ms	4.20ms	0	369.64	97.21
-ruby-upstream	Ruby	upstream	0	64	2	12	140602	17524.65	3.12ms	9.10ms	7	357.04	80.08
-node-upstream	Node.js	upstream	0	4	2	4	49952	6167.62	621.00us	1.16ms	0	110.91	106.70
-node-upstream	Node.js	upstream	0	12	2	12	111580	13774.34	822.00us	1.77ms	0	125.38	102.71
-node-upstream	Node.js	upstream	0	32	2	12	149214	18421.51	1.22ms	2.74ms	0	140.94	101.53
-node-upstream	Node.js	upstream	0	64	2	12	192292	23986.58	2.29ms	6.10ms	0	163.92	91.63
-python-serial-upstream	Python	upstream	1	4	2	4	20684	2577.34	1.42ms	12.51ms	0	1295.69	236.41
-python-serial-upstream	Python	upstream	1	12	2	12	43113	5381.43	2.11ms	4.40ms	0	663.84	246.10
-python-serial-upstream	Python	upstream	1	32	2	12	59947	7473.33	3.05ms	6.14ms	0	474.42	252.89
-python-serial-upstream	Python	upstream	1	64	2	12	62810	7833.39	7.42ms	11.85ms	0	448.02	275.27
-ruby-serial-upstream	Ruby	upstream	1	4	2	4	41728	5151.67	721.00us	1.88ms	0	252.11	105.44
-ruby-serial-upstream	Ruby	upstream	1	12	2	12	84075	10484.13	1.05ms	6.02ms	0	307.82	110.62
-ruby-serial-upstream	Ruby	upstream	1	32	2	12	107215	13384.63	1.63ms	4.38ms	0	344.35	100.55
-ruby-serial-upstream	Ruby	upstream	1	64	2	12	150371	18746.46	2.96ms	7.57ms	0	308.10	80.80
-php-attach	PHP	attach	0	4	2	4	63503	7840.44	480.00us	1.10ms	0	100.15	143.30
-php-attach	PHP	attach	0	12	2	12	145821	18003.92	623.00us	1.56ms	0	114.73	124.67
-php-attach	PHP	attach	0	32	2	12	191669	23664.08	0.92ms	2.59ms	0	124.64	105.39
-php-attach	PHP	attach	0	64	2	12	211870	26453.28	2.13ms	5.28ms	0	128.85	98.32
-ruby-attach	Ruby	attach	0	4	3	4	21895	2703.32	1.41ms	2.44ms	0	398.26	211.46
-ruby-attach	Ruby	attach	0	12	3	12	42759	5334.99	2.09ms	4.72ms	0	483.64	159.26
-ruby-attach	Ruby	attach	0	32	3	12	47207	5886.21	3.86ms	8.15ms	0	486.16	129.64
-ruby-attach	Ruby	attach	0	64	3	12	46089	5739.35	10.05ms	23.83ms	0	495.56	136.48
-python-upstream	Python	upstream	0	4	3	4	46171	5700.60	678.00us	1.14ms	0	153.56	103.53
-python-upstream	Python	upstream	0	12	3	12	99316	12261.84	0.93ms	1.87ms	0	189.70	107.64
-python-upstream	Python	upstream	0	32	3	12	131714	16259.40	1.37ms	3.18ms	0	204.99	100.98
-python-upstream	Python	upstream	0	64	3	12	175076	21839.36	2.57ms	6.19ms	0	204.03	83.28
-ruby-upstream	Ruby	upstream	0	4	3	4	42977	5305.94	712.00us	1.50ms	0	264.79	102.61
-ruby-upstream	Ruby	upstream	0	12	3	12	77432	9669.96	1.13ms	3.41ms	3	360.32	114.16
-ruby-upstream	Ruby	upstream	0	32	3	12	108830	13587.27	1.62ms	4.18ms	2	368.37	95.38
-ruby-upstream	Ruby	upstream	0	64	3	12	136700	16876.08	3.16ms	15.11ms	5	359.25	81.05
-node-upstream	Node.js	upstream	0	4	3	4	50853	6278.28	616.00us	1.15ms	0	81.61	109.14
-node-upstream	Node.js	upstream	0	12	3	12	113902	14063.09	805.00us	1.74ms	0	113.34	101.84
-node-upstream	Node.js	upstream	0	32	3	12	142923	17643.83	1.26ms	3.11ms	0	169.46	101.38
-node-upstream	Node.js	upstream	0	64	3	12	195755	24416.15	2.27ms	5.75ms	0	165.87	88.94
-python-serial-upstream	Python	upstream	1	4	3	4	21730	2713.24	1.39ms	2.88ms	0	1208.01	232.86
-python-serial-upstream	Python	upstream	1	12	3	12	42827	5334.29	2.13ms	4.41ms	0	666.87	246.11
-python-serial-upstream	Python	upstream	1	32	3	12	56538	7042.29	3.13ms	8.42ms	0	495.95	259.65
-python-serial-upstream	Python	upstream	1	64	3	12	62797	7830.54	7.40ms	12.37ms	0	450.18	274.38
-ruby-serial-upstream	Ruby	upstream	1	4	3	4	42660	5266.79	716.00us	1.48ms	0	244.73	103.84
-ruby-serial-upstream	Ruby	upstream	1	12	3	12	86999	10742.20	1.03ms	2.33ms	0	307.59	110.12
-ruby-serial-upstream	Ruby	upstream	1	32	3	12	106559	13295.72	1.63ms	4.68ms	0	339.91	100.41
-ruby-serial-upstream	Ruby	upstream	1	64	3	12	150723	18800.26	2.95ms	7.57ms	0	308.05	79.95
-php-attach	PHP	attach	0	4	3	4	65091	8036.22	471.00us	1.29ms	0	95.87	145.49
-php-attach	PHP	attach	0	12	3	12	145562	17970.08	624.00us	1.64ms	0	114.32	124.00
-php-attach	PHP	attach	0	32	3	12	190349	23500.38	0.92ms	2.61ms	0	124.88	105.28
-php-attach	PHP	attach	0	64	3	12	208359	26024.80	2.17ms	5.51ms	0	132.85	99.59
-python-attach	Python	attach	0	4	3	4	53048	6549.00	586.00us	1.14ms	0	240.16	190.58
-python-attach	Python	attach	0	12	3	12	103033	12871.55	0.86ms	2.45ms	0	304.27	154.03
-python-attach	Python	attach	0	32	3	12	129363	16156.82	1.36ms	3.41ms	0	317.56	118.74
-python-attach	Python	attach	0	64	3	12	136503	17034.74	3.35ms	8.08ms	0	323.58	112.23
+arm	language	model	serial	conc	round	threads	requests	rps	p50	p99	errors	backend_cpu_us	frontend_cpu_us	frontend_cores
+php-attach	PHP	attach	0	4	1	4	117409	11624.82	321.00us	2.30ms	0	44.03	41.22	0.484
+php-attach	PHP	attach	0	6	1	4	116401	11525.11	316.00us	5.96ms	0	43.38	42.35	0.493
+php-attach	PHP	attach	0	8	1	4	227564	22530.93	330.00us	0.98ms	0	41.18	40.52	0.922
+php-attach	PHP	attach	0	16	1	4	399620	39567.25	368.00us	1.48ms	0	38.06	35.61	1.423
+php-attach	PHP	attach	0	32	1	4	509243	50423.93	575.00us	1.94ms	0	37.96	33.72	1.717
+php-attach	PHP	attach	0	64	1	4	526056	52087.09	1.16ms	3.27ms	0	37.73	34.37	1.808
+python-attach	Python	attach	0	4	1	4	88788	8791.35	422.00us	0.95ms	0	157.45	62.51	0.555
+python-attach	Python	attach	0	6	1	4	92027	9111.79	408.00us	819.00us	0	157.13	61.61	0.567
+python-attach	Python	attach	0	8	1	4	147199	14574.20	504.00us	1.18ms	0	166.37	57.20	0.842
+python-attach	Python	attach	0	16	1	4	202277	20027.63	748.00us	1.95ms	0	166.11	50.03	1.012
+python-attach	Python	attach	0	32	1	4	200866	19889.02	1.54ms	3.57ms	0	168.52	50.93	1.023
+python-attach	Python	attach	0	64	1	4	199386	19741.47	3.11ms	8.14ms	0	170.07	52.11	1.039
+ruby-attach	Ruby	attach	0	4	1	4	26117	2608.66	1.42ms	6.95ms	0	394.00	126.74	0.331
+ruby-attach	Ruby	attach	0	6	1	4	27678	2765.55	1.38ms	4.71ms	0	391.29	125.01	0.346
+ruby-attach	Ruby	attach	0	8	1	4	39169	3878.31	1.86ms	9.80ms	0	421.51	122.80	0.481
+ruby-attach	Ruby	attach	0	16	1	4	44354	4431.95	3.52ms	8.86ms	0	413.04	117.01	0.519
+ruby-attach	Ruby	attach	0	32	1	4	43809	4377.68	6.99ms	17.87ms	0	414.07	116.41	0.510
+ruby-attach	Ruby	attach	0	64	1	4	45346	4514.02	13.86ms	28.88ms	0	410.84	116.44	0.528
+python-upstream	Python	upstream	0	4	1	4	118461	11729.74	323.00us	776.00us	0	50.31	36.38	0.431
+python-upstream	Python	upstream	0	6	1	4	114090	11296.25	322.00us	1.24ms	0	51.54	36.29	0.414
+python-upstream	Python	upstream	0	8	1	4	164609	16297.58	404.00us	6.98ms	0	62.15	40.58	0.668
+python-upstream	Python	upstream	0	16	1	4	309029	30598.60	471.00us	2.12ms	0	70.38	42.16	1.303
+python-upstream	Python	upstream	0	32	1	4	436300	43200.01	656.00us	2.27ms	0	64.06	37.47	1.635
+python-upstream	Python	upstream	0	64	1	4	425219	42354.76	1.27ms	12.90ms	0	62.63	37.30	1.586
+ruby-upstream	Ruby	upstream	0	4	1	4	85405	8539.27	406.00us	4.16ms	0	143.79	49.53	0.423
+ruby-upstream	Ruby	upstream	0	6	1	4	85434	8542.61	395.00us	5.72ms	0	139.64	47.99	0.410
+ruby-upstream	Ruby	upstream	0	8	1	4	144534	14310.47	501.00us	3.16ms	0	157.89	49.33	0.713
+ruby-upstream	Ruby	upstream	0	16	1	4	192057	19015.66	756.00us	8.97ms	0	164.22	46.60	0.895
+ruby-upstream	Ruby	upstream	0	32	1	4	267520	26487.88	1.08ms	3.41ms	0	144.96	40.60	1.086
+ruby-upstream	Ruby	upstream	0	64	1	4	283529	28160.16	1.90ms	10.25ms	0	132.09	39.36	1.116
+node-upstream	Node.js	upstream	0	4	1	4	62300	6225.51	383.00us	15.19ms	0	100.00	54.74	0.341
+node-upstream	Node.js	upstream	0	6	1	4	82600	8254.22	329.00us	10.87ms	0	83.90	46.85	0.387
+node-upstream	Node.js	upstream	0	8	1	4	196839	19681.04	344.00us	7.73ms	0	68.58	40.54	0.798
+node-upstream	Node.js	upstream	0	16	1	4	230777	23044.60	529.00us	12.83ms	0	65.91	42.34	0.977
+node-upstream	Node.js	upstream	0	32	1	4	358501	35827.99	749.00us	11.40ms	0	59.39	37.96	1.361
+node-upstream	Node.js	upstream	0	64	1	4	419158	41698.41	1.32ms	9.16ms	0	58.21	37.10	1.555
+python-serial-upstream	Python	upstream	1	4	1	4	22942	2291.63	0.91ms	36.99ms	0	363.09	166.94	0.383
+python-serial-upstream	Python	upstream	1	6	1	4	32195	3187.73	653.00us	12.74ms	0	341.36	153.44	0.494
+python-serial-upstream	Python	upstream	1	8	1	4	97069	9610.59	731.00us	10.42ms	0	286.60	120.53	1.170
+python-serial-upstream	Python	upstream	1	16	1	4	115679	11454.39	1.28ms	4.69ms	0	258.82	115.66	1.338
+python-serial-upstream	Python	upstream	1	32	1	4	91592	9150.68	2.79ms	15.88ms	0	264.11	121.63	1.114
+python-serial-upstream	Python	upstream	1	64	1	4	100233	9979.51	5.65ms	18.48ms	0	268.87	124.11	1.244
+ruby-serial-upstream	Ruby	upstream	1	4	1	4	90216	8932.99	372.00us	6.93ms	0	123.48	47.66	0.430
+ruby-serial-upstream	Ruby	upstream	1	6	1	4	77211	7717.49	377.00us	10.36ms	0	132.36	51.42	0.397
+ruby-serial-upstream	Ruby	upstream	1	8	1	4	121382	12130.42	493.00us	12.55ms	0	147.96	53.71	0.652
+ruby-serial-upstream	Ruby	upstream	1	16	1	4	175131	17502.95	770.00us	7.03ms	0	152.29	48.54	0.850
+ruby-serial-upstream	Ruby	upstream	1	32	1	4	167875	16765.37	1.46ms	19.38ms	0	148.86	46.76	0.785
+ruby-serial-upstream	Ruby	upstream	1	64	1	4	222280	22015.68	2.37ms	17.94ms	0	132.94	42.87	0.953
+python-attach	Python	attach	0	4	2	4	82611	8179.76	435.00us	4.11ms	0	160.03	61.98	0.512
+python-attach	Python	attach	0	6	2	4	88058	8719.18	416.00us	1.16ms	0	157.51	60.53	0.533
+python-attach	Python	attach	0	8	2	4	130823	12952.95	547.00us	3.77ms	0	179.86	60.46	0.791
+python-attach	Python	attach	0	16	2	4	141567	14122.54	0.91ms	12.51ms	0	192.70	59.05	0.836
+python-attach	Python	attach	0	32	2	4	124296	12375.96	1.95ms	16.26ms	0	191.32	60.18	0.748
+python-attach	Python	attach	0	64	2	4	153832	15323.12	3.69ms	18.08ms	0	195.80	58.96	0.907
+ruby-attach	Ruby	attach	0	4	2	4	24144	2413.48	1.42ms	10.56ms	0	404.66	130.47	0.315
+ruby-attach	Ruby	attach	0	6	2	4	19368	1935.76	1.46ms	13.73ms	0	430.61	140.44	0.272
+ruby-attach	Ruby	attach	0	8	2	4	38225	3820.20	1.87ms	7.64ms	0	426.42	123.48	0.472
+ruby-attach	Ruby	attach	0	16	2	4	36756	3669.41	3.82ms	14.08ms	0	435.58	122.43	0.450
+ruby-attach	Ruby	attach	0	32	2	4	39859	3983.84	7.52ms	19.64ms	0	442.81	123.44	0.492
+ruby-attach	Ruby	attach	0	64	2	4	41754	4160.00	14.99ms	31.35ms	0	443.55	125.02	0.522
+python-upstream	Python	upstream	0	4	2	4	119735	11854.81	324.00us	608.00us	0	57.79	37.92	0.454
+python-upstream	Python	upstream	0	6	2	4	124263	12302.91	312.00us	596.00us	0	57.86	38.06	0.473
+python-upstream	Python	upstream	0	8	2	4	214649	21252.17	354.00us	724.00us	0	68.20	41.46	0.890
+python-upstream	Python	upstream	0	16	2	4	316706	31358.06	469.00us	1.20ms	0	74.96	43.42	1.375
+python-upstream	Python	upstream	0	32	2	4	406431	40594.03	706.00us	2.25ms	0	71.89	41.36	1.681
+python-upstream	Python	upstream	0	64	2	4	339977	33767.52	1.47ms	20.17ms	0	69.03	40.21	1.367
+ruby-upstream	Ruby	upstream	0	4	2	4	97170	9621.58	389.00us	0.88ms	0	135.95	46.93	0.456
+ruby-upstream	Ruby	upstream	0	6	2	4	99205	9822.32	380.00us	0.87ms	0	135.48	46.47	0.461
+ruby-upstream	Ruby	upstream	0	8	2	4	150994	14949.77	497.00us	1.27ms	0	163.72	51.19	0.773
+ruby-upstream	Ruby	upstream	0	16	2	4	176140	17607.55	824.00us	4.22ms	0	182.07	50.93	0.897
+ruby-upstream	Ruby	upstream	0	32	2	4	201762	20055.52	1.36ms	10.86ms	0	165.64	46.19	0.932
+ruby-upstream	Ruby	upstream	0	64	2	4	255723	25463.29	2.14ms	10.88ms	0	150.16	43.09	1.102
+node-upstream	Node.js	upstream	0	4	2	4	102108	10109.63	335.00us	5.65ms	0	58.96	43.09	0.440
+node-upstream	Node.js	upstream	0	6	2	4	92325	9141.20	346.00us	6.13ms	0	58.06	44.62	0.412
+node-upstream	Node.js	upstream	0	8	2	4	163827	16220.73	417.00us	6.84ms	0	69.95	45.96	0.753
+node-upstream	Node.js	upstream	0	16	2	4	282931	28282.46	491.00us	7.25ms	0	61.68	39.90	1.129
+node-upstream	Node.js	upstream	0	32	2	4	393874	39318.24	735.00us	3.42ms	0	59.71	37.02	1.458
+node-upstream	Node.js	upstream	0	64	2	4	445732	44133.14	1.29ms	7.44ms	0	57.93	39.33	1.753
+python-serial-upstream	Python	upstream	1	4	2	4	64174	6415.65	562.00us	3.02ms	0	296.54	126.84	0.814
+python-serial-upstream	Python	upstream	1	6	2	4	62186	6217.44	566.00us	4.07ms	0	302.96	130.25	0.810
+python-serial-upstream	Python	upstream	1	8	2	4	92755	9183.88	794.00us	3.19ms	0	308.55	130.99	1.215
+python-serial-upstream	Python	upstream	1	16	2	4	100070	10002.96	1.43ms	13.14ms	0	282.70	127.51	1.276
+python-serial-upstream	Python	upstream	1	32	2	4	108438	10824.13	2.84ms	7.26ms	0	281.54	126.62	1.373
+python-serial-upstream	Python	upstream	1	64	2	4	110428	10990.20	5.70ms	8.37ms	0	277.47	125.87	1.390
+ruby-serial-upstream	Ruby	upstream	1	4	2	4	94503	9356.99	370.00us	3.95ms	0	121.80	47.62	0.450
+ruby-serial-upstream	Ruby	upstream	1	6	2	4	87329	8732.27	374.00us	4.55ms	0	125.04	49.35	0.431
+ruby-serial-upstream	Ruby	upstream	1	8	2	4	107106	10604.03	585.00us	21.91ms	0	149.20	54.06	0.579
+ruby-serial-upstream	Ruby	upstream	1	16	2	4	180539	17875.65	802.00us	3.74ms	0	153.87	49.08	0.886
+ruby-serial-upstream	Ruby	upstream	1	32	2	4	240857	24060.51	1.16ms	6.63ms	0	143.20	42.60	1.026
+ruby-serial-upstream	Ruby	upstream	1	64	2	4	280789	27968.11	1.97ms	9.36ms	0	129.96	40.99	1.151
+php-attach	PHP	attach	0	4	2	4	99872	9888.84	342.00us	5.53ms	0	47.56	45.26	0.452
+php-attach	PHP	attach	0	6	2	4	104850	10381.12	319.00us	3.79ms	0	47.69	42.25	0.443
+php-attach	PHP	attach	0	8	2	4	187298	18543.77	365.00us	5.52ms	0	44.31	41.75	0.782
+php-attach	PHP	attach	0	16	2	4	338108	33477.54	403.00us	4.93ms	0	39.01	36.38	1.230
+php-attach	PHP	attach	0	32	2	4	380810	38029.76	686.00us	7.33ms	0	39.84	35.79	1.363
+php-attach	PHP	attach	0	64	2	4	433899	43061.03	1.29ms	12.21ms	0	41.62	37.43	1.624
+ruby-attach	Ruby	attach	0	4	3	4	25505	2548.95	1.43ms	10.50ms	0	394.04	127.43	0.325
+ruby-attach	Ruby	attach	0	6	3	4	26382	2612.22	1.40ms	7.39ms	0	393.45	126.98	0.335
+ruby-attach	Ruby	attach	0	8	3	4	38538	3851.27	1.91ms	9.40ms	0	435.93	126.89	0.489
+ruby-attach	Ruby	attach	0	16	3	4	41398	4137.61	3.78ms	8.23ms	0	439.15	124.16	0.514
+ruby-attach	Ruby	attach	0	32	3	4	41564	4154.41	7.54ms	15.10ms	0	443.89	126.07	0.524
+ruby-attach	Ruby	attach	0	64	3	4	41716	4160.61	15.04ms	31.56ms	0	444.91	126.57	0.528
+python-upstream	Python	upstream	0	4	3	4	118356	11719.00	325.00us	666.00us	0	66.41	39.12	0.463
+python-upstream	Python	upstream	0	6	3	4	115489	11434.37	331.00us	681.00us	0	72.47	40.61	0.469
+python-upstream	Python	upstream	0	8	3	4	211841	20975.36	354.00us	832.00us	0	64.91	40.88	0.866
+python-upstream	Python	upstream	0	16	3	4	321299	31813.21	465.00us	1.11ms	0	72.95	42.86	1.377
+python-upstream	Python	upstream	0	32	3	4	408928	40488.88	706.00us	2.37ms	0	72.26	41.82	1.710
+python-upstream	Python	upstream	0	64	3	4	476026	47484.91	1.23ms	3.52ms	0	67.96	39.93	1.901
+ruby-upstream	Ruby	upstream	0	4	3	4	97009	9605.13	389.00us	0.90ms	0	138.65	48.24	0.468
+ruby-upstream	Ruby	upstream	0	6	3	4	98082	9711.08	386.00us	849.00us	0	136.82	47.31	0.464
+ruby-upstream	Ruby	upstream	0	8	3	4	147935	14647.46	503.00us	1.31ms	0	163.04	50.56	0.748
+ruby-upstream	Ruby	upstream	0	16	3	4	183204	18138.31	814.00us	2.08ms	0	181.55	50.16	0.919
+ruby-upstream	Ruby	upstream	0	32	3	4	239331	23696.53	1.20ms	3.93ms	0	168.05	45.13	1.080
+ruby-upstream	Ruby	upstream	0	64	3	4	290762	28788.33	1.95ms	7.09ms	0	145.45	40.93	1.190
+node-upstream	Node.js	upstream	0	4	3	4	123447	12223.15	310.00us	649.00us	0	66.02	40.02	0.494
+node-upstream	Node.js	upstream	0	6	3	4	121369	12017.17	311.00us	656.00us	0	69.70	41.28	0.501
+node-upstream	Node.js	upstream	0	8	3	4	200307	19831.79	369.00us	1.04ms	0	72.64	41.74	0.836
+node-upstream	Node.js	upstream	0	16	3	4	307510	30446.75	472.00us	1.43ms	0	63.84	38.67	1.189
+node-upstream	Node.js	upstream	0	32	3	4	405658	40164.41	743.00us	1.84ms	0	66.24	39.98	1.622
+node-upstream	Node.js	upstream	0	64	3	4	479756	47499.48	1.26ms	3.13ms	0	63.87	39.40	1.890
+python-serial-upstream	Python	upstream	1	4	3	4	68799	6811.94	549.00us	1.16ms	0	306.69	129.22	0.889
+python-serial-upstream	Python	upstream	1	6	3	4	68715	6803.58	553.00us	1.11ms	0	309.83	130.54	0.897
+python-serial-upstream	Python	upstream	1	8	3	4	97137	9617.28	776.00us	1.67ms	0	310.39	131.36	1.276
+python-serial-upstream	Python	upstream	1	16	3	4	110756	10966.53	1.40ms	2.49ms	0	287.84	127.76	1.415
+python-serial-upstream	Python	upstream	1	32	3	4	110659	10955.93	2.85ms	4.29ms	0	282.67	125.61	1.390
+python-serial-upstream	Python	upstream	1	64	3	4	110291	10920.35	5.77ms	7.77ms	0	284.34	126.39	1.394
+ruby-serial-upstream	Ruby	upstream	1	4	3	4	104084	10305.32	363.00us	826.00us	0	118.17	45.44	0.473
+ruby-serial-upstream	Ruby	upstream	1	6	3	4	100313	9932.42	365.00us	1.24ms	0	118.93	45.76	0.459
+ruby-serial-upstream	Ruby	upstream	1	8	3	4	160062	15849.16	464.00us	1.20ms	0	145.44	51.67	0.827
+ruby-serial-upstream	Ruby	upstream	1	16	3	4	199350	19737.07	741.00us	2.01ms	0	161.17	49.16	0.980
+ruby-serial-upstream	Ruby	upstream	1	32	3	4	274958	27225.32	1.04ms	3.53ms	0	144.89	40.92	1.125
+ruby-serial-upstream	Ruby	upstream	1	64	3	4	315942	31286.28	1.81ms	6.27ms	0	130.63	40.04	1.265
+php-attach	PHP	attach	0	4	3	4	126018	12477.77	307.00us	600.00us	0	41.74	41.42	0.522
+php-attach	PHP	attach	0	6	3	4	125360	12411.91	309.00us	578.00us	0	42.52	42.28	0.530
+php-attach	PHP	attach	0	8	3	4	227005	22477.58	337.00us	673.00us	0	40.84	40.22	0.913
+php-attach	PHP	attach	0	16	3	4	396480	39256.76	377.00us	1.00ms	0	40.43	37.88	1.502
+php-attach	PHP	attach	0	32	3	4	479030	47429.30	627.00us	1.53ms	0	42.73	37.62	1.802
+php-attach	PHP	attach	0	64	3	4	476923	47222.56	1.31ms	3.48ms	0	42.98	38.39	1.831
+python-attach	Python	attach	0	4	3	4	88208	8734.11	425.00us	0.88ms	0	159.40	61.79	0.545
+python-attach	Python	attach	0	6	3	4	85805	8495.45	432.00us	1.26ms	0	160.83	63.75	0.547
+python-attach	Python	attach	0	8	3	4	136696	13534.53	544.00us	1.19ms	0	186.98	62.18	0.850
+python-attach	Python	attach	0	16	3	4	169590	16792.99	0.90ms	1.94ms	0	202.19	57.79	0.980
+python-attach	Python	attach	0	32	3	4	169535	16786.84	1.84ms	4.27ms	0	203.67	59.10	1.002
+python-attach	Python	attach	0	64	3	4	169195	16750.72	3.69ms	9.51ms	0	203.49	59.99	1.015

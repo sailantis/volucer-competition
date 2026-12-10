@@ -1,19 +1,19 @@
 language	server	status	median_rps	conc	rounds	min_rps	max_rps
-python	gunicorn	OK	2980.15	32	1	2980.15	2980.15
-python	granian	OK	8095.43	32	1	8095.43	8095.43
+python	gunicorn	OK	12813.07	64	3	12763.02	12821.06
+python	granian	OK	55470.12	64	3	54579.40	55707.63
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	7274.72	32	1	7274.72	7274.72
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-09T13:03:34.371912Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-09T13:04:37.856187Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	granian	OK	12984.29	32	1	12984.29	12984.29
+ruby	puma	OK	34263.32	64	3	34240.57	34563.24
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:24:25.282454Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:25:28.411489Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+python	granian	OK	54263.03	64	3	54160.75	54494.07
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	9066.91	32	1	9066.91	9066.91
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-09T13:05:54.703891Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-09T13:06:57.513893Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	gunicorn	OK	3710.82	32	1	3710.82	3710.82
+ruby	puma	OK	34494.92	64	3	33898.51	34709.09
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:27:40.982497Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:28:44.088559Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+python	gunicorn	OK	12682.53	64	3	12312.27	12740.73
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	9942.90	32	1	9942.90	9942.90
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-09T13:08:13.815811Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-09T13:09:16.417883Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	gunicorn	OK	4689.06	32	1	4689.06	4689.06
-python	granian	OK	16076.70	32	1	16076.70	16076.70
+ruby	puma	OK	34447.86	64	3	34094.17	34735.04
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:30:56.646640Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:31:59.732093Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
+python	gunicorn	OK	12745.88	64	3	12726.68	12800.56
+python	granian	OK	55165.71	64	3	54164.64	55470.71
