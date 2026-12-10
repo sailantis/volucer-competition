@@ -169,6 +169,14 @@ silently produces zero samples):
 | jemalloc | 3.0% |
 | `volucer_upstream` | 1.3% |
 
+Two notes on reading that table, both learned by getting them wrong first. The `bytes` and `hyper`
+rows are **self time in symbols those crates define**. Rust's legacy mangling writes a type
+parameter as `NtNt<hash>_5bytes5bytes5Bytes`, so a `grep` for the crate name reports
+`hyper::client::legacy::Client<…, UnsyncBoxBody<Bytes, io::Error>>` as if it were `bytes` code — that
+mistake inflates `bytes` from 3.8% to 13.7% and is easy to make, because most of the interesting
+symbols do carry a `Bytes` in their name. Counting only definitions the crate owns gives 3.8%, of
+which the refcount functions are 3.3%.
+
 The largest single symbol is `_raw_spin_unlock_irqrestore` at **13.7%**, and its caller tree is
 `tcp_push → __tcp_transmit_skb → __local_bh_enable_ip`: the loopback transmit path, not
 application code. The rest of the kernel share is receive-side — `net_rx_action`,
@@ -187,6 +195,40 @@ down here rather than left as plausible explanations:
 The last one is worth stating plainly, because it means the front-end is already doing the thing
 async is for: 1.37 M requests produced 44,760 voluntary context switches, so requests are not
 being handed between threads, and the cost is work rather than scheduling.
+
+**A fourth hypothesis — "the response body handoff is refcounted, so stop refcounting it" — was
+also measured, and it is real but smaller than the bucket it was attributed to, and it is not the
+response body at all.**
+
+The `bytes` row above (4.2%) looks like an ownership-design cost, and the obvious reading is that
+the origin's response is being cloned or re-boxed between `volucer-upstream` and `volucer-http`.
+That reading is wrong, and the profile names the right one:
+
+- `shared_v_clone` and `shared_v_drop` are the **`BytesMut` → `Bytes` vtable**. Their recorded
+  callers are `TcpStream::poll_write_vectored_priv` and `tcp_sendmsg` — a **read buffer being
+  frozen and handed to the write half**. That is `hyper`'s I/O design: a body read from a
+  connection is a `Bytes` view onto the connection's buffer, so the refcount is what lets a socket
+  buffer be written while the read half still owns it. No application-level change reaches it.
+- The **response body itself is moved, never cloned**: `UpstreamBody` and `ResponseBody` are the
+  same type (`UnsyncBoxBody<Bytes, io::Error>`) and there is exactly one `boxed_unsync` on the
+  path. `compress_upstream` early-returns before touching the body when compression is off.
+
+What *was* there: `UpstreamClient::send` cloned the response's `HeaderMap` before dropping the
+response. A `HeaderValue` is `Bytes`-backed (`http::HeaderValue { inner: Bytes }`), so that clone is
+an atomic increment per value plus a decrement when the clone dies. Moving the map out of the
+abandoned response with `into_parts` removes both. Measured, same arm, same concurrency, the two
+binaries interleaved:
+
+| | before | after |
+|---|---:|---:|
+| that `HeaderMap::clone` instantiation | 0.11% of front-end CPU | absent |
+| all `bytes` refcount traffic (clone + drop) | 3.28% | 2.78% |
+| throughput, 5 interleaved rounds at c=128 | 59,564 rps | 59,865 rps (**+0.5%**) |
+
+So the honest summary is that the refcount cost is **0.5% throughput, not 4.2%**, and the part that
+is left is in hyper's socket plumbing rather than in volucer's ownership decisions. That is worth
+writing down for the same reason the other three dropped hypotheses are: the plausible-sounding
+explanation was not the explanation.
 
 The `to_cgi` translation is *not* on this path at all — `prepare` returns through the `upstream`
 branch before it — so the 4.1 µs it measures in its own release-mode allocation test
