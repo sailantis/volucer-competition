@@ -316,7 +316,19 @@ gate_response() { # port name want_body_file want_content_type
     got="$(sha256sum "$body_file" 2>/dev/null | awk '{print $1}')"
     want_hash="$(sha256sum "$want" | awk '{print $1}')"
     size="$(wc -c < "$body_file" 2>/dev/null | tr -d ' ')"
-    got_type="$(awk 'BEGIN{IGNORECASE=1} /^content-type:/{sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit}' "$header_file" 2>/dev/null)"
+    # `tolower($0) ~ /^content-type:/` rather than `BEGIN{IGNORECASE=1}`. **mawk does not implement
+    # `IGNORECASE`** — it is a gawk extension — and Ubuntu's `awk` is mawk, so the case-insensitive
+    # form silently matches nothing on a capitalised header. That never showed up until this
+    # benchmark proxied ePHPm through nginx: every previous front-end (volucer, and ePHPm speaking
+    # for itself) writes `content-type:` in lower case, so the pattern matched by luck, while nginx
+    # canonicalises it to `Content-Type:` and the gate reported an empty content type for a
+    # response whose headers demonstrably contained it. `tolower()` is POSIX and works in both awk
+    # implementations, so this now holds whichever awk is installed.
+    got_type="$(awk 'tolower($0) ~ /^content-type:/{sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print; exit}' "$header_file" 2>/dev/null)"
+    # Trim a trailing CRLF/space; a header value that reaches this file ends with one, and a gate
+    # that fails on an invisible byte is worse than one that fails on a visible difference.
+    got_type="${got_type%$'\r'}"
+    got_type="${got_type%"${got_type##*[![:space:]]}"}"
 
     local failed=0
     if [ "$got" != "$want_hash" ]; then
