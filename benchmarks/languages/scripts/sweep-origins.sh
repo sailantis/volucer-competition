@@ -56,6 +56,55 @@ SWEEP="$RUNDIR/sweep.tsv"
 WINNER_ENV="$RUNDIR/origin-winner.env"
 mkdir -p "$CFG" "$LOG"
 
+# Driving load from this host charges the client's CPU to the candidate being measured, and on a
+# host without spare cores that is not a small effect: the sweep used to pick a winner under
+# saturation, which is the one condition the winner is least likely to hold in. These three
+# variables mirror `run.sh`'s, with the same defaults and the same meaning.
+#
+#   CLIENT_SSH          ssh destination whose `wrk` drives the load
+#   CLIENT_TARGET_HOST  address the client dials (this host, reachable from the client)
+#   SERVER_BIND         address the candidate's front-end binds (0.0.0.0 when remote)
+#
+# The origin stays on loopback in both cases: it is reached by volucer on this host, never by the
+# client, so putting it on the network would add a hop that no arm has in production.
+CLIENT_SSH="${CLIENT_SSH:-}"
+CLIENT_TARGET_HOST="${CLIENT_TARGET_HOST:-}"
+CLIENT_CPUS="${CLIENT_CPUS:-}"
+SERVER_BIND="${SERVER_BIND:-}"
+if [ -z "$SERVER_BIND" ]; then
+    if [ -n "$CLIENT_SSH" ]; then SERVER_BIND="0.0.0.0"; else SERVER_BIND="127.0.0.1"; fi
+fi
+
+# The URL the client dials for the front-end. A remote client must not be handed `127.0.0.1`,
+# which would be its own loopback, and an IPv6 literal needs brackets or the port is ambiguous.
+client_url() { # port -> url
+    local port="$1"
+    if [ -n "$CLIENT_SSH" ] && [ -n "$CLIENT_TARGET_HOST" ]; then
+        case "$CLIENT_TARGET_HOST" in
+            *:*) printf 'http://[%s]:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
+            *)   printf 'http://%s:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
+        esac
+    else
+        printf 'http://127.0.0.1:%s/text' "$port"
+    fi
+}
+
+# One seam for the load generator, so a remote cell and a local one are the same measurement.
+run_wrk() { # out-file, then wrk arguments
+    local out="$1"; shift
+    if [ -n "$CLIENT_SSH" ]; then
+        local remote_taskset=""
+        [ -n "$CLIENT_CPUS" ] && remote_taskset="taskset -c $CLIENT_CPUS "
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_SSH" \
+            "${remote_taskset}wrk $(printf '%q ' "$@")" >"$out" 2>&1 \
+            || printf 'client ssh failed (exit %s)\n' "$?" >>"$out"
+    elif [ -n "$CLIENT_CPUS" ] && command -v taskset >/dev/null 2>&1; then
+        taskset -c "$CLIENT_CPUS" wrk "$@" >"$out" 2>&1
+    else
+        wrk "$@" >"$out" 2>&1
+    fi
+}
+
 # The sweep's own port range, clear of `run.sh`'s so a sweep and a run cannot collide — and clear
 # of a stale run's listener for the same reason `matrix.sh` gives: a cell served by the previous
 # run's server would be recorded under the new configuration.
@@ -164,12 +213,12 @@ probe() { # language name command
     # candidate's command rather than the winner's.
     if [ "$lang" = "python" ]; then
         stamp "$BENCH/conf/python-upstream.toml.template" "$cfg" \
-            "PORT=$PORT_FRONT" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$PORT_ORIGIN" \
+            "PORT=$PORT_FRONT" "BIND=$SERVER_BIND" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$PORT_ORIGIN" \
             "ORIGIN_COMMAND=$cmd" "PYTHON_DIR=$BENCH/python" \
             "ORIGIN_COMMAND_DEFAULT=$cmd"
     else
         stamp "$BENCH/conf/ruby-upstream.toml.template" "$cfg" \
-            "PORT=$PORT_FRONT" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$PORT_ORIGIN" \
+            "PORT=$PORT_FRONT" "BIND=$SERVER_BIND" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$PORT_ORIGIN" \
             "ORIGIN_COMMAND=$cmd" "RUBY_DIR=$BENCH/ruby"
     fi
 
@@ -200,13 +249,13 @@ probe() { # language name command
     # Warm, then measure. Every candidate gets the same warmup and the same number of rounds;
     # there is nothing to rotate against with one candidate at a time, so the sweep's own three
     # passes over the candidate list are what gives the drift its chance to be visible.
-    wrk -t"$THREADS" -c"$THREADS" -d"$WARMUP" "http://127.0.0.1:$PORT_FRONT/text" >/dev/null 2>&1
+    run_wrk /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" "$(client_url "$PORT_FRONT")"
 
     rps=""
     for round in $(seq 1 "$ROUNDS"); do
         out="$LOG/wrk-sweep-$lang-$name-r$round.txt"
-        wrk -t"$THREADS" -c"$CONC" -d"$DUR_CELL" --latency \
-            "http://127.0.0.1:$PORT_FRONT/text" >"$out" 2>&1
+        run_wrk "$out" -t"$THREADS" -c"$CONC" -d"$DUR_CELL" --latency \
+            "$(client_url "$PORT_FRONT")"
         r="$(awk '/^Requests\/sec:/{print $2}' "$out")"
         [ -n "$r" ] && rps="$rps $r"
     done
