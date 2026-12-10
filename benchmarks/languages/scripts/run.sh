@@ -538,9 +538,24 @@ preflight() {
         echo "               the cell where all three models have the same number of requests in flight"
         echo "  endpoints:   /text"
         echo "  concurrency: $CONC   wrk threads: $THREADS   duration: $DUR   rounds: $ROUNDS"
+        # **A remote client is the whole reason the numbers below are unsaturated, so it has to be
+        # in the meta.** Without it a reader sees a 6-core host and assumes the generator shared
+        # those cores — the configuration that produced the earlier, contention-bound table — and
+        # has no way to tell the two runs apart.
+        if [ -n "$CLIENT_SSH" ]; then
+            echo "  client:      remote via '$CLIENT_SSH', load reaches this host at ${CLIENT_TARGET_HOST:-(unset)}"
+            echo "               (the generator does NOT share this host's cores; only the wrk"
+            echo "               command line and its output cross the ssh connection)"
+        else
+            echo "  client:      local (wrk on this host)"
+        fi
         # Recorded because an unpinned run's `cores` is a share of a contended box, not headroom.
         # A table without this line cannot be read as a saturation result.
-        echo "  affinity:    server ${SERVER_CPUS:-(none: client and server share every core)}   client ${CLIENT_CPUS:-(none)}"
+        if [ -n "$CLIENT_SSH" ]; then
+            echo "  affinity:    server ${SERVER_CPUS:-(none)}   client ${CLIENT_CPUS:-(none; remote, so not this host)}"
+        else
+            echo "  affinity:    server ${SERVER_CPUS:-(none: client and server share every core)}   client ${CLIENT_CPUS:-(none)}"
+        fi
         # Recorded because the default soft limit is 1024 on a stock login shell, and reaching it
         # shows up as non-2xx responses that read like a server that cannot take the load.
         echo "  fd limit:    ${FD_LIMIT:-(inherited: $(ulimit -n))}"
