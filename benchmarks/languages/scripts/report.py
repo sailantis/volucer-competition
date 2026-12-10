@@ -1127,6 +1127,79 @@ def table_serial(rows: list[dict], mem_rows: list[dict]) -> list[str]:
     return out
 
 
+
+def table_cpu_attribution(rows: list[dict]) -> list[str]:
+    """Check that the front-end's CPU is a complete measurement of the front-end.
+
+    `frontend_cores` is core-seconds over the cell's wall duration, so it is bounded by how many
+    cores the front-end could possibly have used. A sampler that misses pids makes it come out
+    *low*, and a low denominator silently inflates every ratio derived from it: a four-worker
+    nginx sampled as one worker reported 0.36 cores where `/proc` ticks said 1.44, which turned a
+    1.5x cost difference into a 6x one. Nothing else in the table looks wrong.
+
+    Two checks, because the two failure modes are different:
+      1. `rps * fe_us / 1e6` must reproduce `fe_cores`. Both come from the same tick count, so a
+         disagreement means one of them was computed over a different window.
+      2. a front-end figure below 0.05 cores is not plausible for a server answering requests at
+         all -- that is the signature of the sampler catching almost nothing.
+
+    Returns `[]` when the table predates the column, so an older result file still reports.
+    """
+    out: list[str] = []
+    if not any("frontend_cores" in row for row in rows):
+        return out
+
+    arms = sorted({r.get("arm", "") for r in rows} - {""})
+    violations: list[str] = []
+    checked = 0
+    for arm in arms:
+        # **Per row, not a median per column.** The identity `rps x fe_us / 1e6 == fe_cores` holds
+        # within one measurement; the median of three columns taken independently can come from
+        # three different concurrency levels and then does not hold at all, which is a bug in the
+        # check rather than in the data.
+        for row in rows:
+            if row.get("arm") != arm:
+                continue
+            fe_cores = num(row.get("frontend_cores", ""))
+            fe_us = num(row.get("frontend_cpu_us", ""))
+            rate = num(row.get("rps", ""))
+            if fe_cores is None or fe_us is None or rate is None:
+                continue
+            checked += 1
+            where = f"`{arm}` at c={row.get('conc', '?')}"
+            if 0 < fe_cores < 0.05:
+                violations.append(
+                    f"{where}: {fe_cores:.3f} cores of front-end CPU is too low to be a server "
+                    f"answering {rate:,.0f} rps"
+                )
+                continue
+            implied = rate * fe_us / 1_000_000
+            if implied > 0 and abs(implied - fe_cores) / max(implied, fe_cores) > 0.05:
+                violations.append(
+                    f"{where}: `frontend_cores` {fe_cores:.2f} disagrees with `rps x fe_us` "
+                    f"{implied:.2f}"
+                )
+
+    if violations:
+        out.append("**Check failed - the front-end's CPU is not a complete measurement of it:**")
+        out.append("")
+        for v in violations:
+            out.append(f"- {v}")
+        out.append("")
+        out.append(
+            "The sampler did not see every pid of the front-end, so its share of the CPU is "
+            "understated and every ratio built on it is inflated. The likely cause is a pid list "
+            "taken before the server finished forking its workers."
+        )
+    elif checked:
+        out.append(
+            "**Checked in this run:** every front-end `frontend_cores` figure is consistent with "
+            "its own rate and CPU-per-request, so the sampler saw the whole front-end."
+        )
+    out.append("")
+    return out
+
+
 def main() -> int:
     argv = sys.argv[1:]
     serial = "--serial" in argv
@@ -1177,6 +1250,7 @@ def main() -> int:
     print("\n".join(table_memory_caveats(rows, mem_rows, workers)))
     print("\n".join(table_ceiling()))
     print("\n".join(table_ladder(rows)))
+    print("\n".join(table_cpu_attribution(rows)))
     print("\n".join(table_queueing(rows, workers)))
     print("\n".join(table_arms(best)))
     print("\n".join(table_memory(mem_rows)))

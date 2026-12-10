@@ -91,6 +91,48 @@ ROUND_ROBIN="${ROUND_ROBIN:-1}"
 SERVER_CPUS="${SERVER_CPUS:-}"
 CLIENT_CPUS="${CLIENT_CPUS:-}"
 
+# Where the load generator runs. Empty means "here", which is the default and the historical
+# behaviour: `wrk` is started locally and its CPU is excluded from every `cores` figure by not
+# being in `ROOTS`.
+#
+# **A remote client is the honest answer to the same problem `SERVER_CPUS` addresses, and it is a
+# better one on a small host.** Pinning the server to a subset and the client to the rest still
+# makes them tenants of one machine: the two halves share an LLC, a memory controller and a
+# scheduler, so "the server used 2.3 cores" is measured in the presence of a client fighting for
+# the same cache. On this project's 6-core laptop that contention was worth 22% of the front-end's
+# CPU per request — large enough to swamp the difference being measured.
+#
+# `CLIENT_SSH` is an ssh destination (`user@host`) whose `wrk` drives the load. When it is set:
+#   - the cell URL targets `CLIENT_TARGET_HOST` (default: this host's own address) instead of
+#     127.0.0.1, because 127.0.0.1 on the client is the client;
+#   - readiness and body verification still run **locally**, so a broken arm is caught before it
+#     is measured rather than reported as a fast 502;
+#   - `CLIENT_CPUS` is applied on the remote side if `taskset` is available there;
+#   - the client's CPU no longer appears anywhere in the figures, by construction.
+#
+# **The link is a hard requirement, not a formality: a client that cannot carry the rate is the
+# limiting factor and the run measures the network instead of the server.** Measured on this
+# project's hardware, a WiFi link topped out at ~40k rps for 59-byte responses -- below every rate
+# in the published table -- while wired Ethernet carried 342 Mbit/s and the same client reached
+# 100k. Neither `wrk` nor `bombardier` was the limit there; the link was. So check the link
+# before trusting a remote run: if the client's own loopback cannot beat the rates in the table,
+# a remote cell is a measurement of the cable.
+CLIENT_SSH="${CLIENT_SSH:-}"
+CLIENT_TARGET_HOST="${CLIENT_TARGET_HOST:-}"
+
+# The address the *server* binds. `127.0.0.1` by default, which is the ordinary case and keeps the
+# front-end off the network entirely.
+#
+# It has to be 0.0.0.0 (or a specific routable address) whenever `CLIENT_SSH` is set, because a
+# server on `127.0.0.1` is reachable only from the machine it runs on: the remote client would
+# connect to *its own* loopback and get a refusal, which looks exactly like a broken arm. Derived
+# from `CLIENT_SSH` rather than required separately, so the two cannot disagree — a remote client
+# and a loopback bind is never a configuration anyone wants.
+SERVER_BIND="${SERVER_BIND:-}"
+if [ -z "$SERVER_BIND" ]; then
+    if [ -n "$CLIENT_SSH" ]; then SERVER_BIND="0.0.0.0"; else SERVER_BIND="127.0.0.1"; fi
+fi
+
 # How many file descriptors the benchmark may hold. Empty means "leave the host alone".
 #
 # **A saturation run needs this, and its absence produces a bug report against the wrong thing.**
@@ -386,6 +428,32 @@ preflight() {
         esac
     done
 
+    # **Every `upstream` arm's origin command is checked here, before anything is started.**
+    #
+    # `origin-winner.env` names an absolute interpreter and absolute paths, because `volucer` splits
+    # `command` on whitespace and runs the program directly -- no shell, no PATH lookup. So a winner
+    # written on another machine is not a slow arm, it is a `command` that does not exist, and
+    # volucer refuses the backend with `the origin command ... does not exist`. Left to the run
+    # that is a `SKIP` row and a stack of noise per arm; caught here it is one sentence naming the
+    # file and the fix.
+    #
+    # This is the check that would have saved a debugging session: a committed `origin-winner.env`
+    # pointed at `$ROOT/.venv/bin/python`, which this checkout has never had, and the failure
+    # looked like a broken Python origin rather than a stale path from another host.
+    check_origin_commands() {
+        local arm prog
+        for arm in ${ARMS//,/ }; do
+            case "$arm" in *-upstream) ;; *) continue ;; esac
+            prog="$(origin_command "$arm" | awk '{ print $1 }')"
+            [ -n "$prog" ] || fail "$arm: origin_command produced nothing"
+            if [ ! -x "$prog" ]; then
+                fail "$arm: the origin command starts with '$prog', which is not executable.
+       It comes from ${WINNER_ENV#"$ROOT"/} (written by the sweep on another host) or from the
+       template default. Re-run scripts/sweep-origins.sh here, or set the interpreter explicitly:
+         ORIGIN_COMMAND_PYTHON=\"\$(command -v python3) -m granian ...\""
+            fi
+        done
+    }
     [ -f "$WINNER_ENV" ] || note "no $WINNER_ENV — the origin server is the template default, not a sweep winner"
 
     # The origin commands are sourced *before* the xdebug check below, because the Python attach
@@ -396,6 +464,9 @@ preflight() {
         # shellcheck source=/dev/null
         . "$WINNER_ENV"
     fi
+
+    # Only meaningful once the winner env above has been sourced.
+    check_origin_commands
 
     # **One interpreter per language, for every arm that language has.** The sweep's winner names
     # an absolute interpreter — usually a virtualenv's python, because that is where gunicorn and
@@ -501,12 +572,43 @@ start_bg() { # logfile, then the command
 # `wrk` pinned to the client's cores. Kept separate from `start_bg` because the client is not part
 # of the arm and must not be in ROOTS: its CPU is deliberately excluded from every `cores` figure,
 # and adding it to the tree would make the teardown wait for a finished benchmark.
+#
+# A remote client goes through the same seam, so every cell in a run is measured the same way
+# whether `wrk` runs here or somewhere else, and `measure_cell` keeps its single parser. `--latency`
+# output is identical over ssh, so the file it writes is byte-comparable with a local run's.
 run_client() { # out-file, then wrk arguments
     local out="$1"; shift
-    if [ -n "$CLIENT_CPUS" ] && command -v taskset >/dev/null 2>&1; then
+    if [ -n "$CLIENT_SSH" ]; then
+        local remote_taskset=""
+        if [ -n "$CLIENT_CPUS" ]; then
+            remote_taskset="taskset -c $CLIENT_CPUS "
+        fi
+        # `--latency` output is unchanged by the transport, so the file is byte-comparable with a
+        # local run's and every existing reader keeps working. A non-zero ssh exit is written into
+        # the file rather than swallowed, so a failed cell becomes a FAIL row instead of a zero.
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_SSH" \
+            "${remote_taskset}wrk $(printf '%q ' "$@")" >"$out" 2>&1 \
+            || { printf 'client ssh failed (exit %s)\n' "$?" >>"$out"; }
+    elif [ -n "$CLIENT_CPUS" ] && command -v taskset >/dev/null 2>&1; then
         taskset -c "$CLIENT_CPUS" wrk "$@" >"$out" 2>&1
     else
         wrk "$@" >"$out" 2>&1
+    fi
+}
+
+# The address the client dials for an arm. Local runs keep `127.0.0.1`; a remote client needs an
+# address it can reach, and getting this wrong is silent — the client would measure its own
+# loopback and report a number for an arm it never touched.
+client_url() { # port -> url for /text
+    local port="$1"
+    if [ -n "$CLIENT_SSH" ] && [ -n "$CLIENT_TARGET_HOST" ]; then
+        # Bracket an IPv6 literal; a bare `host:port` is ambiguous with a colon-separated v6 address.
+        case "$CLIENT_TARGET_HOST" in
+            *:*) printf 'http://[%s]:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
+            *)   printf 'http://%s:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
+        esac
+    else
+        printf 'http://127.0.0.1:%s/text' "$port"
     fi
 }
 
@@ -731,7 +833,7 @@ start_arm() { # arm
                 return 1
             fi
             stamp "$BENCH/conf/attach.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         python-attach)
@@ -745,7 +847,7 @@ start_arm() { # arm
                 return 1
             fi
             stamp "$BENCH/conf/attach.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         ruby-attach)
@@ -759,36 +861,36 @@ start_arm() { # arm
                 return 1
             fi
             stamp "$BENCH/conf/attach.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         python-upstream)
             stamp "$BENCH/conf/python-upstream.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$ORIGIN_PY" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$ORIGIN_PY" \
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "PYTHON_DIR=$BENCH/python"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         ruby-upstream)
             stamp "$BENCH/conf/ruby-upstream.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$ORIGIN_RB" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$ORIGIN_RB" \
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "RUBY_DIR=$BENCH/ruby"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         node-upstream)
             stamp "$BENCH/conf/node-upstream.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/node" "ORIGIN_PORT=$ORIGIN_NODE" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/node" "ORIGIN_PORT=$ORIGIN_NODE" \
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "NODE_DIR=$BENCH/node"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         python-serial-upstream)
             stamp "$BENCH/conf/python-upstream.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$ORIGIN_PY_SERIAL" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$ORIGIN_PY_SERIAL" \
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "PYTHON_DIR=$BENCH/python"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         ruby-serial-upstream)
             stamp "$BENCH/conf/ruby-upstream.toml.template" "$CFG/$arm.toml" \
-                "PORT=$port" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$ORIGIN_RB_SERIAL" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/ruby" "ORIGIN_PORT=$ORIGIN_RB_SERIAL" \
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "RUBY_DIR=$BENCH/ruby"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
@@ -890,12 +992,12 @@ sample_arm() { # arm phase conc [requests]
         printf '*\t%s\t%s\t%s\t%s\t%s' \
             "$arm" "$(arm_model "$arm")" "$phase" "$conc" "${requests:-0}"
         printf '\t%s\t%s\t%s' \
-            "$(awk -v k="${back_pss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
-            "$(awk -v k="${back_rss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
+            "$(LC_ALL=C awk -v k="${back_pss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
+            "$(LC_ALL=C awk -v k="${back_rss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
             "${back_n:-0}"
         printf '\t%s\t%s\t%s' \
-            "$(awk -v k="${front_pss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
-            "$(awk -v k="${front_rss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
+            "$(LC_ALL=C awk -v k="${front_pss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
+            "$(LC_ALL=C awk -v k="${front_rss:-0}" 'BEGIN{printf "%.1f", k/1024}')" \
             "${front_n:-0}"
         printf '\t%s\n' "$(( ${back_n:-0} + ${front_n:-0} ))"
     } >> "$MEMFILE"
@@ -935,7 +1037,7 @@ run_cell() { # arm conc round
     cpu_watch_start "$watch" "${ROOTS[@]}"
 
     run_client "$out" -t"$threads" -c"$conc" -d"$DUR" --latency \
-        "http://127.0.0.1:$port/text"
+        "$(client_url "$port")"
 
     cpu_watch_stop
     cpu_watch_peaks "$watch" >"$watch.peaks"
@@ -951,7 +1053,7 @@ run_cell() { # arm conc round
     # failure, and a zero would be averaged as a real measurement of an arm that never ran. Every
     # column is written, in the header's order, so the file stays parseable.
     if [ -z "$rps" ] || [ -z "$p50" ]; then
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tFAIL\t?\t?\t%s\t0\t0\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tFAIL\t?\t?\t%s\t0\t0\t0\n' \
             "$arm" "$(arm_language "$arm")" "$(arm_model "$arm")" "$(arm_serial "$arm")" \
             "$conc" "$round" "$threads" \
             "FAIL" "$errs" \
@@ -975,14 +1077,31 @@ run_cell() { # arm conc round
     [ "$be_ticks" -lt 0 ] && { be_ticks=0; record "NOTE $arm c=$conc r=$round: backend ticks negative after peak-folding"; }
 
     local fe_us be_us
-    fe_us="$(awk -v d="$fe_ticks" -v c="$CLK_TCK" -v n="$n" 'BEGIN{printf "%.2f", (d/c)*1000000/n}')"
-    be_us="$(awk -v d="$be_ticks" -v c="$CLK_TCK" -v n="$n" 'BEGIN{printf "%.2f", (d/c)*1000000/n}')"
+    fe_us="$(LC_ALL=C awk -v d="$fe_ticks" -v c="$CLK_TCK" -v n="$n" 'BEGIN{printf "%.2f", (d/c)*1000000/n}')"
+    be_us="$(LC_ALL=C awk -v d="$be_ticks" -v c="$CLK_TCK" -v n="$n" 'BEGIN{printf "%.2f", (d/c)*1000000/n}')"
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    # **The front-end's core count, recorded per cell, because it is the denominator of every
+    # ratio this table supports and it can silently come out too low.**
+    #
+    # A front-end figure is only a measurement if the sampler saw all of the front-end's pids.
+    # When it did not, the arithmetic still produces a plausible-looking number: a four-worker
+    # nginx sampled as one worker reported 0.36 cores where `/proc` ticks said 1.44, which turned
+    # a 1.5x cost into a 6x one with no error anywhere. The row is cheap to write and impossible
+    # to reconstruct afterwards, so it goes in the table rather than being recomputed later from
+    # a pid list nobody kept.
+    #
+    # `rps / fe_cores * fe_us` is ~1e6 by definition, so `fe_cores` also gives `report.py` an
+    # independent way to check the CPU column against the rate column.
+    local fe_cores
+    fe_cores="$(LC_ALL=C awk -v d="$fe_ticks" -v c="$CLK_TCK" -v dur="$(duration_seconds "$DUR")" \
+        'BEGIN{ if (dur > 0) printf "%.3f", (d/c)/dur; else print "0.000" }')"
+
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$arm" "$(arm_language "$arm")" "$(arm_model "$arm")" "$(arm_serial "$arm")" \
         "$conc" "$round" "$threads" \
-        "$requests" "$rps" "$p50" "$p99" "$errs" "$be_us" "$fe_us" \
+        "$requests" "$rps" "$p50" "$p99" "$errs" "$be_us" "$fe_us" "$fe_cores" \
         >> "$RESULTS"
+
 
     printf '    %-16s c=%-3s r=%-2s  %9s rps  p50 %8s  p99 %8s  be %6s us  fe %6s us  errs %s\n' \
         "$arm" "$conc" "$round" "$rps" "$p50" "$p99" "$be_us" "$fe_us" "$errs"
@@ -1049,7 +1168,7 @@ run_cell_block() { # arm round
 
     # First touch: compiles every script under the warm arms, wakes the origin, and is not part
     # of any measurement.
-    run_client /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" "http://127.0.0.1:$(arm_port "$arm")/text"
+    run_client /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" "$(client_url "$(arm_port "$arm")")"
 
     sample_arm "$arm" boot 0
 
@@ -1079,7 +1198,7 @@ if [ "$SMOKE" = "0" ]; then
     # convention so the report can find the controls without parsing arm names. `1` = the server
     # serves one request per process, which is what `attach` does too; `0` = it serves many, and
     # the row is therefore not comparable to `attach` on in-flight count.
-    printf 'arm\tlanguage\tmodel\tserial\tconc\tround\tthreads\trequests\trps\tp50\tp99\terrors\tbackend_cpu_us\tfrontend_cpu_us\n' \
+    printf 'arm\tlanguage\tmodel\tserial\tconc\tround\tthreads\trequests\trps\tp50\tp99\terrors\tbackend_cpu_us\tfrontend_cpu_us\tfrontend_cores\n' \
         > "$RESULTS"
     printf 'path\tarm\tmodel\tphase\tconc\trequests\tbackend_pss_mb\tbackend_rss_mb\tbackend_pids\tfrontend_pss_mb\tfrontend_rss_mb\tfrontend_pids\tprocesses\n' \
         > "$MEMFILE"

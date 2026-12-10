@@ -22,7 +22,7 @@
 # pipelines, no `VAR=x cmd`, and no path containing a space. Everything below is a program plus
 # flags, with absolute paths.
 [server]
-http = "127.0.0.1:{{PORT}}"
+http = "{{BIND}}:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 

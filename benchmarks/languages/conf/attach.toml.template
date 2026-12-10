@@ -25,7 +25,7 @@
 # one PHP file, `supervisor.php`, and an unmatched path reaching it is a 404 from the application,
 # which is the same answer every other arm gives.
 [server]
-http = "127.0.0.1:{{PORT}}"
+http = "{{BIND}}:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 

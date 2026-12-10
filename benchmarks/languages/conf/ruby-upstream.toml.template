@@ -6,7 +6,7 @@
 # count. What differs is the `working_dir`, because Puma or whichever server won the sweep resolves
 # `config.ru` relative to it rather than to a module path.
 [server]
-http = "127.0.0.1:{{PORT}}"
+http = "{{BIND}}:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 

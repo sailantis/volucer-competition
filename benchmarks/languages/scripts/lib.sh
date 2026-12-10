@@ -87,6 +87,25 @@ cpu_ticks() { # pids... ; filter (optional, via $COMM_FILTER)
 # The clock ticks per second, so a tick count can be reported as microseconds.
 CLK_TCK=$(getconf CLK_TCK 2>/dev/null || echo 100)
 
+# A `DUR`/`WARMUP` spelling ("10s", "500ms", "1m") as seconds, so a tick delta can be divided by
+# it. Unparseable input returns 0, and the one caller treats 0 as "cannot compute" rather than
+# emitting an infinity into the table.
+#
+# `LC_ALL=C` because awk formats with the locale's decimal separator: on a German host
+# `printf "%.3f", 2.5` writes `2,500`, which is a number no reader of this table accepts.
+duration_seconds() {
+    LC_ALL=C awk -v d="${1:-}" 'BEGIN{
+        ms = 0; mult = 1
+        if (d ~ /ms$/)     { sub(/ms$/, "", d); mult = 0.001 }
+        else if (d ~ /s$/) { sub(/s$/,  "", d) }
+        else if (d ~ /m$/) { sub(/m$/,  "", d); mult = 60 }
+        # `+0` rejects a trailing unit that survived, an empty string, and anything non-numeric.
+        n = d + 0
+        if (n <= 0 && d !~ /^[0-9.]+$/) { print "0"; exit }
+        printf "%.3f", n * mult
+    }'
+}
+
 # Cumulative CPU of a process tree, **robust to children that are forked and reaped during the
 # run** — which the before/after subtraction in `run.sh` was not.
 #

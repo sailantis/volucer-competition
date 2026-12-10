@@ -9,7 +9,7 @@
 # default because it is the mode that keeps a master out of the data path — the same shape the
 # forked `attach` arms have, so the comparison is of runtimes rather than of arbiters.
 [server]
-http = "127.0.0.1:{{PORT}}"
+http = "{{BIND}}:{{PORT}}"
 default_backend = "app"
 document_root = "{{APP_DIR}}"
 

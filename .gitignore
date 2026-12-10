@@ -142,6 +142,12 @@ benchmarks/languages/python/**/__pycache__/
 benchmarks/languages/results/cfg/
 benchmarks/languages/results/log/
 benchmarks/languages/results/sock/
+# The CPU sampler writes one file per cell beside the rows (`cpu-base-<arm>-c<n>-r<m>.tsv` and the
+# `.peaks` folded from it). They are the working set behind the two CPU columns, not deliverables:
+# a 40-cell run leaves 80 files here, and nothing reads them after the row is written.
+benchmarks/languages/results/cpu-base-*.tsv
+benchmarks/languages/results/cpu-watch-*.tsv
+benchmarks/languages/results/cpu-watch-*.peaks
 # The committed deliverables — the run's own rows, the sweep that chose the origin server, and the
 # method recorded beside them. Everything else a run writes is scratch.
 !benchmarks/languages/results/languages.tsv
