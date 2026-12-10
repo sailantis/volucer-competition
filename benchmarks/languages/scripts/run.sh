@@ -1183,7 +1183,20 @@ run_cell_block() { # arm round
 
     # First touch: compiles every script under the warm arms, wakes the origin, and is not part
     # of any measurement.
-    run_client /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" "$(client_url "$(arm_port "$arm")")"
+    #
+    # **The warmup runs at the highest concurrency of the ladder, not at `THREADS`.** A warmup
+    # that opens fewer connections than the arm has processes leaves the rest of them cold, and
+    # the cost lands entirely on round 1. Measured on the 6-core bare-metal host: with the warmup
+    # at `c=THREADS=4` and 6 workers, `ruby-upstream` read 14,569 rps in round 1 against 28,806 in
+    # round 2, `node-upstream` 21,488 against 41,685, and `node-upstream` at `c=6` spanned
+    # 1,062..12,573 -- an 11.8x spread inside one cell, which the report correctly flags as
+    # nothing to quote. The same cells were flat from round 2 on, so the cause was a cold first
+    # pass rather than drift. Touching every process once is what "first touch" was always meant
+    # to mean; the arms that were already flat (`php-attach`, the single-server serial controls)
+    # are unaffected because at that concurrency they have nothing left to wake.
+    local warm_conc
+    warm_conc="$(printf '%s\n' ${CONC//,/ } | sort -n | tail -1)"
+    run_client /dev/null -t"$THREADS" -c"$warm_conc" -d"$WARMUP" "$(client_url "$(arm_port "$arm")")"
 
     sample_arm "$arm" boot 0
 
