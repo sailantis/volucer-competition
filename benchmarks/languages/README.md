@@ -471,7 +471,7 @@ bytes and tear down. Only rows from the bench VM are committed.
 ## Running
 
 ```bash
-bash scripts/run.sh                  # ROUNDS=3 CONC=32,64 DUR=10s
+bash scripts/run.sh                  # ROUNDS=3 CONC=4,8,16,32,64 DUR=10s
 bash scripts/run.sh --smoke          # start, gate, count, stop
 ROUNDS=1 CONC=32 DUR=3s bash scripts/run.sh    # a quick real run
 ```
