@@ -172,6 +172,11 @@ PYTHON="${PYTHON:-$(command -v python3 || command -v python || true)}"
 RUBY="${RUBY:-$(command -v ruby || true)}"
 NODE="${NODE:-$(command -v node || true)}"
 
+# ePHPm, the PHP `upstream` arm's origin server. Not looked up on `PATH` by default: nothing
+# installs it as a package, and a machine that happens to have a *different* PHP application
+# server must not silently serve an arm named after this one. Set `EPHPM=/path/to/ephpm`.
+EPHPM="${EPHPM:-$(command -v ephpm || true)}"
+
 # Ruby's gems installed with `gem install --user-install` live in a directory that is not on PATH
 # by default, and an origin command that names a gem's executable (`puma`, `falcon`, `agoo`) would
 # then be a command that exists but cannot be found — volucer splits `command` on whitespace and
@@ -224,6 +229,7 @@ PORT_RB_UP=$((PORT_BASE + 4))
 PORT_NODE_UP=$((PORT_BASE + 5))
 PORT_PY_SERIAL=$((PORT_BASE + 6))
 PORT_RB_SERIAL=$((PORT_BASE + 7))
+PORT_PHP_UP=$((PORT_BASE + 8))
 
 # The origin ports are a second range so an arm's front-end listener and its origin can never
 # collide with each other or with another arm's.
@@ -233,6 +239,7 @@ ORIGIN_RB=$((ORIGIN_BASE + 1))
 ORIGIN_NODE=$((ORIGIN_BASE + 2))
 ORIGIN_PY_SERIAL=$((ORIGIN_BASE + 3))
 ORIGIN_RB_SERIAL=$((ORIGIN_BASE + 4))
+ORIGIN_PHP=$((ORIGIN_BASE + 5))
 
 # The published grid: the six measured arms, then the two serial controls.
 #
@@ -244,7 +251,7 @@ ORIGIN_RB_SERIAL=$((ORIGIN_BASE + 4))
 # They are measured at every concurrency level like everything else — the ladder shows a serial
 # origin and `attach` saturating at the same point, which is the shape that proves the earlier
 # gap was concurrency rather than transport.
-ARMS_ALL="php-attach,python-attach,ruby-attach,python-upstream,ruby-upstream,node-upstream,python-serial-upstream,ruby-serial-upstream"
+ARMS_ALL="php-attach,python-attach,ruby-attach,php-upstream,python-upstream,ruby-upstream,node-upstream,python-serial-upstream,ruby-serial-upstream"
 ARMS="${ARMS:-$ARMS_ALL}"
 
 #: The arm whose rate is the per-language transport reference: the serial origin, not the measured
@@ -306,6 +313,7 @@ arm_port() {
         php-attach)          echo "$PORT_PHP_ATTACH" ;;
         python-attach)       echo "$PORT_PY_ATTACH" ;;
         ruby-attach)         echo "$PORT_RB_ATTACH" ;;
+        php-upstream)        echo "$PORT_PHP_UP" ;;
         python-upstream)     echo "$PORT_PY_UP" ;;
         ruby-upstream)       echo "$PORT_RB_UP" ;;
         node-upstream)       echo "$PORT_NODE_UP" ;;
@@ -316,6 +324,7 @@ arm_port() {
 
 arm_origin_port() {
     case "$1" in
+        php-upstream)           echo "$ORIGIN_PHP" ;;
         python-upstream)        echo "$ORIGIN_PY" ;;
         ruby-upstream)          echo "$ORIGIN_RB" ;;
         node-upstream)          echo "$ORIGIN_NODE" ;;
@@ -528,6 +537,14 @@ preflight() {
         "$PYTHON" --version 2>&1 | head -1 | sed 's/^/  python:      /'
         "$RUBY" --version 2>/dev/null | head -1 | sed 's/^/  ruby:        /'
         "$NODE" --version 2>/dev/null | head -1 | sed 's/^/  node:        /'
+        # The PHP `upstream` arm's origin server is a separate runtime with its own version, and
+        # its own PHP patch — `ephpm` links a Zend build in, so it can differ from `php` above.
+        # Recording only one of them would leave the two PHP arms' interpreters unaccounted for.
+        if [ -n "$EPHPM" ]; then
+            "$EPHPM" --version 2>/dev/null | head -1 | sed 's/^/  ephpm:       /'
+        else
+            echo "  ephpm:       (not set; php-upstream cannot start)"
+        fi
         echo "  volucer:     $("$VOLUCER" version 2>/dev/null | head -1)"
         echo "  volucer ref: $(volucer_ref)"
         echo "  app ref:     $(cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null || echo '(no git)')"
@@ -742,6 +759,23 @@ serial_interpreter() { # language
 origin_command() { # arm
     local cmd
     case "$1" in
+        # ePHPm, and unlike the other three it is not configured on the command line: it reads a
+        # TOML file, so the command names one that `start_arm` stamps from
+        # `conf/php-upstream.ephpm.toml.template`. `{origin}` therefore appears twice in this arm —
+        # once in the listen address inside that config, once as the proxy's `origin` — and both
+        # come from `ORIGIN_PHP`, so a proxy pointed at a port the origin never bound is not
+        # expressible here.
+        #
+        # `serve` rather than `install`/`start`: `serve` stays in the foreground, which is what a
+        # supervised `command` origin requires (volucer spawns it in its own process group with
+        # `PR_SET_PDEATHSIG`). The service subcommands would put the origin outside the harness's
+        # process tree, where it holds the port across runs and survives teardown.
+        #
+        # `$EPHPM` is required rather than defaulted: there is no distro package to fall back on,
+        # and a silent fallback to some other PHP server would rename the arm without renaming it.
+        php-upstream)
+            cmd="$EPHPM serve --config $CFG/php-upstream.ephpm.toml"
+            ;;
         python-upstream)
             cmd="${ORIGIN_COMMAND_PYTHON:-}"
             if [ -z "$cmd" ]; then
@@ -820,6 +854,7 @@ origin_command() { # arm
     # that matters.
     local workers_re='(-w |--workers |--count )([0-9]+)'
     case "$1" in
+        php-upstream)           printf '%s' "${cmd//\{origin\}/$ORIGIN_PHP}" ;;
         python-upstream)        cmd="${cmd//\{workers\}/$WORKERS}"; cmd="$(printf '%s' "$cmd" | sed -E "s/$workers_re/\1$WORKERS/g")"; printf '%s' "${cmd//\{origin\}/$ORIGIN_PY}" ;;
         ruby-upstream)          cmd="${cmd//\{workers\}/$WORKERS}"; cmd="$(printf '%s' "$cmd" | sed -E "s/$workers_re/\1$WORKERS/g")"; printf '%s' "${cmd//\{origin\}/$ORIGIN_RB}" ;;
         node-upstream)          cmd="${cmd//\{workers\}/$WORKERS}"; cmd="$(printf '%s' "$cmd" | sed -E "s/$workers_re/\1$WORKERS/g")"; printf '%s' "${cmd//\{origin\}/$ORIGIN_NODE}" ;;
@@ -877,6 +912,17 @@ start_arm() { # arm
             fi
             stamp "$BENCH/conf/attach.toml.template" "$CFG/$arm.toml" \
                 "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" "RELAY=$relay" "WORKERS=$WORKERS"
+            start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
+            ;;
+        php-upstream)
+            # Two configs, because ePHPm's own listener is configured in a file rather than on the
+            # command line. Both are stamped from the same `ORIGIN_PHP`, so the proxy's `origin`
+            # and the origin's `listen` cannot disagree.
+            stamp "$BENCH/conf/php-upstream.ephpm.toml.template" "$CFG/php-upstream.ephpm.toml" \
+                "ORIGIN_PORT=$ORIGIN_PHP" "PHP_DIR=$BENCH/php" "WORKERS=$WORKERS"
+            stamp "$BENCH/conf/php-upstream.toml.template" "$CFG/$arm.toml" \
+                "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" "ORIGIN_PORT=$ORIGIN_PHP" \
+                "ORIGIN_COMMAND=$(origin_command "$arm")" "PHP_DIR=$BENCH/php"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
         python-upstream)

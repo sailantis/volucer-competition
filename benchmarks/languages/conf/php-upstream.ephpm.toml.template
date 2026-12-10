@@ -1,0 +1,42 @@
+# The ePHPm side of the PHP `upstream` arm: the origin's *own* configuration.
+#
+# This is the second config file an arm has ever needed. Every other upstream origin takes its
+# whole setup on the command line (`--workers`, `--bind`, `-w`), so `{{ORIGIN_COMMAND}}` was
+# enough. ePHPm reads a TOML file, so the arm stamps this one too and the `command` points at it.
+#
+# **`concurrency` is stamped from `WORKERS`, and that is the point of writing it down.** Left
+# unset, ePHPm derives its execution pool from host parallelism and *clamps to [2, 32]* — so on
+# this 6-core host it happens to land on 6 and agree with the other arms, but on a 48-core host
+# it would silently be 32 while every other arm got 48. A number that agrees by coincidence on
+# one machine and disagrees on another is exactly the kind of confound this benchmark exists to
+# avoid, so the value is stated rather than inferred.
+#
+# `mode = "worker"` is what makes this comparable at all. In the default `per_request` mode a
+# fresh PHP request context is created for every request, so the framework boot in
+# `upstream.php` would be paid per request — the one shape the other three origin arms
+# (Fastify, Falcon, Roda) never have. Worker mode boots the application once per worker and
+# keeps it, which is the memory model a comparison of these arms requires. `php/upstream.php`
+# detects which mode it is in, so a mis-stamped config fails in the body gate instead of
+# quietly measuring the wrong thing.
+[server]
+listen = "127.0.0.1:{{ORIGIN_PORT}}"
+document_root = "{{PHP_DIR}}"
+index_files = ["upstream.php"]
+
+[php]
+mode = "worker"
+
+# Stated, not inferred. Unset, ePHPm derives this from host parallelism and clamps to [2, 32],
+# so on this 6-core host it would agree with the other arms by coincidence and disagree on a
+# 48-core one (32 against 48). `run.sh` stamps `WORKERS`, the same number every other arm gets.
+concurrency = {{WORKERS}}
+
+# The benchmark serves one constant page; opcache has to be on for `attach` and on here, or the
+# two PHP arms differ by a setting rather than by a model. Validation is off because the code
+# does not change during a run, which is also what the attach arm's wrapper passes.
+opcache_jit = "disable"
+memory_limit = "512M"
+
+[php.worker]
+# The resident loop. Relative to `document_root`, which is why it is a bare filename.
+script = "upstream.php"

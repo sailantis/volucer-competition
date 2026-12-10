@@ -1,0 +1,40 @@
+# The PHP `upstream` arm's server configuration.
+#
+# The same shape as the other three upstream templates; read `python-upstream.toml.template` for
+# why volucer starts the origin, why `command` has no shell, and why `workers = 1` is deliberate.
+#
+# **`{origin}` is substituted twice here, and that is not a bug.** ePHPm's listen address lives in
+# its own TOML config, not on the command line, so the stamped `command` names a config file whose
+# `listen` was stamped from the same `{origin}` the proxy relays to. `run.sh` does the same
+# substitution into `{{ORIGIN_COMMAND}}` that it does into `{{ORIGIN_PORT}}`, so the two cannot
+# disagree — a proxy pointed at a port the origin never bound is a 502 that reads like a slow
+# backend.
+#
+# ePHPm is invoked as `serve -c <config>` rather than installed as a service: `serve` runs in the
+# foreground, which is what volucer's `command` origin needs — it spawns the program in its own
+# process group with `PR_SET_PDEATHSIG`, so a supervised origin cannot outlive the server. The
+# `install` / `start` subcommands manage a systemd unit, which is the opposite of what a
+# benchmark wants: a daemon outside the harness's process tree holds the port across runs and
+# cannot be torn down with the arm.
+#
+# `document_root` is the `php/` directory, whose `upstream.php` boots the application once per
+# worker. `index_files` names it because ePHPm's default is `index.php`, which this arm does not
+# have and does not want — the name states which entry point is being measured.
+[server]
+http = "{{BIND}}:{{PORT}}"
+default_backend = "app"
+document_root = "{{APP_DIR}}"
+
+# No client-connection ceiling; see `attach.toml.template` for the measurement.
+max_connections = 0
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "upstream"
+origin = "http://127.0.0.1:{{ORIGIN_PORT}}"
+command = "{{ORIGIN_COMMAND}}"
+working_dir = "{{PHP_DIR}}"
+ready_timeout_ms = 30000
+request_timeout_ms = 10000

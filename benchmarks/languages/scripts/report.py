@@ -64,6 +64,7 @@ RESULTS = BENCH / "results"
 #: compares four request-at-a-time processes against four that are internally concurrent, and the
 #: ratio it prints is a deployment ratio rather than a transport one.
 PAIRS = {
+    "PHP": ("php-attach", "php-upstream", None),
     "Python": ("python-attach", "python-upstream", "python-serial-upstream"),
     "Ruby": ("ruby-attach", "ruby-upstream", "ruby-serial-upstream"),
 }
@@ -75,6 +76,7 @@ ARM_ORDER = (
     "php-attach",
     "python-attach",
     "ruby-attach",
+    "php-upstream",
     "node-upstream",
     "python-upstream",
     "ruby-upstream",
@@ -86,6 +88,7 @@ MODEL_OF = {
     "php-attach": "attach",
     "python-attach": "attach",
     "ruby-attach": "attach",
+    "php-upstream": "upstream",
     "python-upstream": "upstream",
     "ruby-upstream": "upstream",
     "node-upstream": "upstream",
@@ -97,6 +100,7 @@ LANGUAGE_OF = {
     "php-attach": "PHP",
     "python-attach": "Python",
     "ruby-attach": "Ruby",
+    "php-upstream": "PHP",
     "python-upstream": "Python",
     "ruby-upstream": "Ruby",
     "node-upstream": "Node.js",
@@ -405,6 +409,15 @@ def table_transport(rows: list[dict], workers: int | None) -> list[str]:
             "worker instead. Read that row as *deployment against deployment*, not as the "
             "transport cost of the Python arm."
         )
+    # PHP has no control, and saying so is the point: an absent row with no explanation reads as
+    # an arm that failed rather than one that cannot exist.
+    notes.append(
+        "- **PHP has no control row, and cannot have one.** `ephpm` is the origin and it is a "
+        "single binary that links Zend in: its `[php] concurrency` pool is threads inside one "
+        "process, not `N` processes each serving one request, so there is no setting that makes "
+        "it serial per process the way Puma's `-t 0:1` does. The `php` pair above is therefore a "
+        "deployment comparison only; the PHP transport cost is the backend µs column."
+    )
     if notes:
         out.extend(notes)
         out.append("")

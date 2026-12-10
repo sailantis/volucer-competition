@@ -2,7 +2,7 @@
 
 What does `attach` cost against `upstream`, per language, on one page?
 
-One route, one constant body, eight arms. The comparison this supports is the **within-language
+One route, one constant body, nine arms. The comparison this supports is the **within-language
 pair**: for Python and Ruby the same framework, the same page and the same process count, served
 by a forked worker pool and by an HTTP origin. Everything else here is reported so that pair can
 be read, not as a separate claim.
@@ -255,18 +255,46 @@ Nothing else is implemented. Readiness is a 200 on `/text` with the right bytes,
 anything else — which the smoke tests assert separately, because an application that answered the
 payload for every path would satisfy the first check and be measuring a file server.
 
-## The eight arms
+## The nine arms
 
 | arm | language | model | what serves the request |
 |---|---|---|---|
 | `php-attach` | PHP | `attach` | Azera router + dispatcher in a child forked from `Volucer\Supervisor` |
 | `python-attach` | CPython | `attach` | `falcon.App` through `wsgi.call` in a child forked from `supervisor.serve` |
 | `ruby-attach` | Ruby | `attach` | a frozen Roda app through `Volucer::Rack` in a child forked from `Volucer::Supervisor` |
+| `php-upstream` | PHP | `upstream` | **ePHPm**, Zend linked in via FFI, `[php] mode = "worker"` |
 | `python-upstream` | CPython | `upstream` | the sweep's winner, serving Falcon |
 | `ruby-upstream` | Ruby | `upstream` | the sweep's winner, serving Roda |
 | `node-upstream` | Node.js | `upstream` | Fastify, N processes, `SO_REUSEPORT` |
 | `python-serial-upstream` | CPython | `upstream`, serial | gunicorn `sync`, **one request per worker** serving Falcon — the control |
 | `ruby-serial-upstream` | Ruby | `upstream`, serial | puma `-t 0:1`, **one request per worker** serving Roda — the control |
+
+PHP now has both cells, which makes the PHP pair the one language where the same framework, the
+same page and the same execution count are measured on both sides of the transport:
+
+| | processes | concurrency | memory |
+|---|---|---|---|
+| `php-attach` | 1 supervisor + `WORKERS` forked children | one request per child | one interpreter, shared by fork |
+| `php-upstream` | **one** `ephpm` binary | `WORKERS` PHP execution threads | one interpreter, in that process |
+
+**ePHPm is the origin because it is the PHP equivalent of what the other arms have.** Fastify,
+Falcon and Roda each run their own loop inside a process that serves HTTP directly; ePHPm does the
+same for PHP by linking Zend in rather than proxying to PHP-FPM, so the web-server-to-PHP hop is
+gone by construction. Its `[php] mode = "worker"` boots the framework once per thread and keeps it,
+which is the only mode comparable with the other three — the default `per_request` mode builds a
+fresh request context every time and would make PHP the one arm paying its boot per request.
+
+Two consequences worth stating, because they are not obvious from the table:
+
+- **`concurrency` is stamped from `WORKERS`, not inferred.** Left unset, ePHPm derives it from host
+  parallelism and **clamps to `[2, 32]`** — it agreed with the other arms here by coincidence
+  (6 cores) and would silently disagree on a 48-core host (32 against 48).
+- **The process count is not comparable, and is not meant to be.** ePHPm is one process with
+  `WORKERS` PHP threads; every other origin is `WORKERS` processes. What is held equal is the
+  number of PHP executions, which is what an `attach` child count also is.
+- **PHP has no serial control and cannot have one**, because that would need ePHPm to run `N`
+  processes each serving one request, and it is a single binary by design. The `php` pair is a
+  deployment comparison; its transport cost is the backend µs column.
 
 The two serial arms are not another deployment model. They exist because **the pair alone cannot
 isolate transport**: an `attach` *child* serves one request at a time, and every measured origin's
@@ -275,12 +303,29 @@ flight equal. The controls are the same applications on the same process count b
 pinned to one request per process, which is the same per-process concurrency contract an `attach`
 child has. See [the transport comparison](#the-transport-comparison) for which cell to read.
 
-Two cells of the 3×2 matrix are empty and are not drawn: **PHP has no `upstream` arm** (nothing
-here needs it — the PHP comparisons live in the repository's own grid) and **Node has no `attach`
-arm**, because there is no Node worker SDK. Node also has no serial control: its single obvious
-server is one event loop per process, so a serial Node origin would be a different *application*,
-not a different concurrency model. An arm the run did not measure is dropped from the report rather
-than drawn as an empty bar.
+**Node has no `attach` arm**, because there is no Node worker SDK, and no serial control: its
+single obvious server is one event loop per process, so a serial Node origin would be a different
+*application*, not a different concurrency model. An arm the run did not measure is dropped from
+the report rather than drawn as an empty bar.
+
+### Installing ePHPm
+
+There is no distro package, so `run.sh` requires `EPHPM` to be set explicitly rather than falling
+back to whatever is on `PATH` — a machine with a *different* PHP application server must not
+silently serve an arm named after this one.
+
+```bash
+# Pin both the release and the PHP patch: the binary embeds its own Zend build, so upgrading one
+# without the other changes the interpreter under the arm.
+version=0.20.1 phpver=8.5.13
+curl -sL -o ephpm.tar.gz \
+  "https://github.com/ephpm/ephpm/releases/download/v$version/ephpm-v$version+php$phpver-linux-x86_64.tar.gz"
+tar xzf ephpm.tar.gz
+export EPHPM="$PWD/ephpm-v$version+php$phpver-linux-x86_64/ephpm"
+```
+
+`run.sh` prints `ephpm: <version>` in its preflight and records it in `meta.txt`, beside the
+`php:` line — they are two different Zend builds and can differ.
 
 ## Why these frameworks
 
@@ -329,7 +374,7 @@ run a supervisor on Windows rather than silently degrading to one process, so:
 | | where | what for |
 |---|---|---|
 | **lint + logic** | any machine with the interpreters | `php -l`, `node --check`, `python -m py_compile`, `ruby -c`, and the four `smoke.*` scripts |
-| **smoke** | WSL2 Ubuntu 24.04 | `run.sh --smoke`: start all eight arms, gate every body, count every pool, stop. One round only. **Numbers never published.** |
+| **smoke** | WSL2 Ubuntu 24.04 | `run.sh --smoke`: start all nine arms, gate every body, count every pool, stop. One round only. **Numbers never published.** |
 | **publish** | the 6-core bare-metal laptop, load generated from a second machine | the sweep, the published grid, the committed rows |
 
 ### The published grid is measured with the load generator on another machine
@@ -400,13 +445,13 @@ npm --prefix benchmarks/languages/node ci
 
 - **A checkout on `/mnt/e` or any network filesystem.** WSL's 9p bridge makes every `require` and
   `import` in every boot path a VM round trip. On a constant page that is not a rounding error; it
-  is a per-request cost charged to all eight arms. Copy the checkout into the distro's own
+  is a per-request cost charged to all nine arms. Copy the checkout into the distro's own
   filesystem (`~/volucer-competition`) and run it there. `refuse_foreign_fs` in
   [`scripts/lib.sh`](scripts/lib.sh) enforces this.
 - **xdebug in PHP.** This repository measured it as roughly a 2× difference, which reads as a
   server result. `run.sh` refuses to start.
 
-WSL2 numbers are a smoke screen, never a result: they prove the eight arms start, serve the right
+WSL2 numbers are a smoke screen, never a result: they prove the nine arms start, serve the right
 bytes and tear down. Only rows from the bench VM are committed.
 
 ## Running
@@ -426,7 +471,7 @@ ROUNDS=1 CONC=32 DUR=3s bash scripts/run.sh    # a quick real run
 | `THREADS` | `nproc` | wrk threads, fixed across cells, clamped to `-c` |
 | `WORKERS` | `nproc` | processes per arm: dialled connections *and* forked children on `attach`, origin workers on `upstream` |
 | `VOLUCER` | `$HOME/volucer-bench/target/release/volucer` | the binary under test |
-| `ARMS` | all eight | a comma list, for measuring one pair |
+| `ARMS` | all nine | a comma list, for measuring one pair or one language |
 | `ROUND_ROBIN` | `1` | interleave arms and rotate which goes first |
 | `RUNDIR` | `benchmarks/languages/results` | TSV, meta, logs, stamped configs |
 
@@ -739,11 +784,11 @@ the quiet host, which is the whole reason for the VM.
 
 ```
 text.txt              the payload — the one copy of the bytes
-php/                  Azera app, attach supervisor, smoke.php
+php/                  Azera app, attach supervisor, ePHPm worker entry, smoke.php
 python/               Falcon app, attach entry, requirements.txt, smoke.py
 ruby/                 Roda app, config.ru, attach entry, Gemfile, smoke.rb
 node/                 Fastify server (3 cluster modes), package.json, smoke.js
-conf/                 attach + three upstream TOML templates
+conf/                 attach + four upstream TOML templates (+ the ePHPm side of the PHP arm)
 scripts/lib.sh        tree/PSS/CPU helpers, stamping, the body gate
 scripts/run.sh        the harness
 scripts/sweep-origins.sh   which origin server, by measurement
