@@ -131,6 +131,25 @@ The rate table above and this one belong together, and this is where the model d
 | `python-serial-upstream` | 1.49 | 1.22 | 1.72 | 2.63 | 5.39 | 8.98 |
 | `ruby-serial-upstream` | 4.09 | 2.98 | 8.04 | 6.39 | 7.31 | 16.22 |
 
+## Did the ladder reach each arm's ceiling?
+
+Per-round growth from `c=32` to `c=64`, which is the only column in this report that says whether a rate is a *result* or just the last rung measured. An arm still climbing at the top of the ladder has not been saturated, so its rate is a property of the ladder rather than of the server.
+
+| arm | c=32 | c=64 | growth | verdict |
+|---|---:|---:|---:|---|
+
+| `php-attach` | 38,013 rps | 40,470 rps | +4.2% | **saturated** — the ladder reached its ceiling |
+| `python-attach` | 16,792 rps | 16,948 rps | +0.9% | **saturated** — the ladder reached its ceiling |
+| `ruby-attach` | 4,142 rps | 4,146 rps | +0.1% | **saturated** — the ladder reached its ceiling |
+| `php-upstream` | 28,429 rps | 38,162 rps | +34.2% | still climbing (+34%) — not saturated |
+| `node-upstream` | 28,778 rps | 46,464 rps | +56.8% | still climbing (+57%) — not saturated |
+| `python-upstream` | 32,027 rps | 41,098 rps | +41.3% | still climbing (+41%) — not saturated |
+| `ruby-upstream` | 23,547 rps | 28,565 rps | +23.7% | still climbing (+24%) — not saturated |
+| `python-serial-upstream` | 10,814 rps | 10,896 rps | -1.2% | **saturated** — the ladder reached its ceiling |
+| `ruby-serial-upstream` | 23,471 rps | 26,667 rps | +13.6% | still climbing (+14%) — not saturated |
+
+**5 of 9 arms were still climbing at `c=64`**: `php-upstream`, `node-upstream`, `python-upstream`, `ruby-upstream`, `ruby-serial-upstream`. Their rates are lower bounds, not ceilings, and a "best rate" table that puts them beside a saturated `attach` arm is comparing a measurement against a truncation. Raise `CONC` (or run `scripts/saturate.sh`) before quoting a cross-model ratio.
+
 **Checked in this run:** every front-end `frontend_cores` figure is consistent with its own rate and CPU-per-request, so the sampler saw the whole front-end.
 
 ### The queue behind a child, and the ceiling that is the child count

@@ -824,6 +824,108 @@ def table_queueing(rows: list[dict], workers: int | None) -> list[str]:
     return out
 
 
+def table_saturation(rows: list[dict]) -> list[str]:
+    """Which arms had actually stopped climbing at the top of the ladder — and which had not.
+
+    **This table exists because the "best rate" table is not comparable between models when the
+    ladder is too short to saturate one of them.** An `attach` arm's ceiling is `workers /
+    service_time`, and on a fast page that ceiling is low enough to be reached inside a six-rung
+    ladder. An origin's ceiling is far higher, so the same ladder can leave it still climbing --
+    and "best rate" then reports where the ladder *stopped*, not where the arm *peaked*.
+
+    Measured on the 6-core host, per round, from `c=32` to `c=64`:
+
+      - `php-attach`      +4.2% / -1.5% / +6.5%   -> flat. Its ceiling was inside the ladder.
+      - `python-upstream` +41.3% / +22.8% / +41.7% -> still climbing in every round.
+
+    So a cross-model rate comparison at the top rung understates the upstream arms by whatever
+    they had left, and the honest reading is the *sign* of this slope rather than the size of the
+    gap. `hop-cost.sh` reaches 56,773 rps for `php-attach` at `c=64` against this grid's 40,470,
+    which is the same warning from another direction: a number measured at a concurrency that has
+    not saturated the arm is a measurement of the client.
+    """
+    cols = [int(c) for c in levels(rows)]
+    if len(cols) < 2:
+        return []
+    top, prev = str(cols[-1]), str(cols[-2])
+
+    out = ["## Did the ladder reach each arm's ceiling?", ""]
+    out.append(
+        f"Per-round growth from `c={prev}` to `c={top}`, which is the only column in this report "
+        "that says whether a rate is a *result* or just the last rung measured. An arm still "
+        "climbing at the top of the ladder has not been saturated, so its rate is a property of "
+        "the ladder rather than of the server."
+    )
+    out.append("")
+    out.append(f"| arm | c={prev} | c={top} | growth | verdict |")
+    out.append("|---|---:|---:|---:|---|")
+    out.append("")
+
+    arms = [arm for arm in ARM_ORDER if any(r.get("arm") == arm for r in rows)]
+    arms += sorted({r.get("arm", "") for r in rows} - set(ARM_ORDER) - {""})
+
+    saturated: list[str] = []
+    climbing: list[str] = []
+    for arm in arms:
+        slopes = slopes_between(rows, arm, prev, top)
+        if not slopes:
+            continue
+        median_slope = statistics.median(slopes)
+        a = median_at(rows, arm, prev)
+        b = median_at(rows, arm, top)
+        if a is None or b is None:
+            continue
+        if median_slope <= 0.05:
+            verdict = "**saturated** — the ladder reached its ceiling"
+            saturated.append(arm)
+        else:
+            verdict = f"still climbing (+{median_slope * 100:.0f}%) — not saturated"
+            climbing.append(arm)
+        out.append(
+            f"| `{arm}` | {a:,.0f} rps | {b:,.0f} rps | {median_slope * 100:+.1f}% | {verdict} |"
+        )
+
+    out.append("")
+    if climbing:
+        out.append(
+            f"**{len(climbing)} of {len(saturated) + len(climbing)} arms were still climbing at "
+            f"`c={top}`**: "
+            + ", ".join(f"`{a}`" for a in climbing)
+            + ". Their rates are lower bounds, not ceilings, and a \"best rate\" table that puts "
+            "them beside a saturated `attach` arm is comparing a measurement against a truncation. "
+            "Raise `CONC` (or run `scripts/saturate.sh`) before quoting a cross-model ratio."
+        )
+    else:
+        out.append(
+            f"Every arm had stopped climbing by `c={top}`, so the best-rate table is a comparison "
+            "of ceilings rather than of ladder lengths."
+        )
+    out.append("")
+    return out
+
+
+def slopes_between(rows: list[dict], arm: str, lo: str, hi: str) -> list[float]:
+    """Per-round growth from `lo` to `hi` for one arm, so a single odd round cannot decide it.
+
+    Per round rather than on the medians, because a median of two rungs is not a slope: an arm
+    whose rounds are 41%, 23% and 42% higher at the top rung is climbing, and averaging it into a
+    single number would let one flat round hide that.
+    """
+    by_round: dict[str, dict[str, float]] = {}
+    for r in rows:
+        if r.get("arm") != arm or r.get("conc") not in (lo, hi):
+            continue
+        value = num(r.get("rps", ""))
+        if value is None:
+            continue
+        by_round.setdefault(r.get("round", ""), {})[r["conc"]] = value
+    out: list[float] = []
+    for cell in by_round.values():
+        if lo in cell and hi in cell and cell[lo]:
+            out.append(cell[hi] / cell[lo] - 1)
+    return out
+
+
 def table_arms(best: dict[str, tuple[str, float]]) -> list[str]:
     """Every arm at its best concurrency, absolute.
 
@@ -1263,6 +1365,7 @@ def main() -> int:
     print("\n".join(table_memory_caveats(rows, mem_rows, workers)))
     print("\n".join(table_ceiling()))
     print("\n".join(table_ladder(rows)))
+    print("\n".join(table_saturation(rows)))
     print("\n".join(table_cpu_attribution(rows)))
     print("\n".join(table_queueing(rows, workers)))
     print("\n".join(table_arms(best)))

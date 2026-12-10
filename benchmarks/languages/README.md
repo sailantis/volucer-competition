@@ -616,6 +616,45 @@ What the ladder shows is the *shape* difference, which is the more useful fact:
 The transport comparison prices the difference in rate; the ladder prices it in latency, and the
 latency is what a deployment actually feels.
 
+### But five of nine arms never reached their ceiling
+
+The shape above is measured; the **conclusion** drawn from it is not always available, and the
+report now says so per arm. An arm whose rate is still rising at the top rung has not been
+saturated, so its "best rate" is where the *ladder* stopped rather than where the *arm* peaked.
+
+Growth from `c=32` to `c=64`, per round, in the published grid:
+
+| arm | growth | verdict |
+|---|---:|---|
+| `php-attach` | +4.2% | saturated |
+| `python-attach` | +0.9% | saturated |
+| `ruby-attach` | +0.1% | saturated |
+| `python-serial-upstream` | −1.2% | saturated |
+| `ruby-serial-upstream` | +13.6% | **still climbing** |
+| `ruby-upstream` | +23.7% | **still climbing** |
+| `php-upstream` | +34.2% | **still climbing** |
+| `python-upstream` | +41.3% | **still climbing** |
+| `node-upstream` | +56.8% | **still climbing** |
+
+**This is why a cross-model rate comparison in this grid has to be read by model, not by arm.**
+Every `attach` arm is saturated by `c=64` and every measured origin is not, so "`php-attach` is
+faster than `python-upstream`" is a statement about a ceiling against a truncation — and it flips
+depending on which estimator is used:
+
+| | `php-attach` | `python-upstream` | winner |
+|---|---:|---:|---|
+| peak round | 50,079 | 45,386 | PHP by 10% |
+| median of rounds | 40,470 | 41,098 | **Python** by 1.5% |
+
+A 1.5% gap between a saturated arm and one still climbing 41% per doubling is not an ordering at
+all. `hop-cost.sh` says the same thing from outside the grid: it reaches **56,773 rps** for
+`php-attach` at `c=64`, above this grid's *peak* for the same arm, because it warms differently and
+runs its own process lifecycle.
+
+The honest reading is the within-language pair (same model on both sides, so saturation cancels)
+and, for cross-model questions, `scripts/saturate.sh` — which exists to answer exactly this and
+takes `SERVER_CPUS`/`CLIENT_CPUS` so the client cannot be the limit.
+
 The run is **interleaved**: every arm is measured once per round, with the start rotating each
 round. A blocked order measures one arm's whole grid and then the next, so a host that drifts
 charges the drift to whichever arm ran last — a mistake this repository has published before.
