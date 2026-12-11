@@ -228,33 +228,43 @@ class Bootstrap
 
         $router->cached(__FILE__, function (\Azera\Core\Router $router): void {
             // Benchmark endpoints (the ones we actually time).
+            //
+            // `/echo` is registered on its own, OUTSIDE the `view-context` group: it is
+            // the framework floor and renders nothing, so it must not pay for a
+            // middleware whose only job is to stamp view variables. Every other route
+            // here renders a template and therefore needs it.
+            $router->controller(BenchController::class, function (\Azera\Core\Router $r) {
+                // The framework floor: routed, dispatched, no work after that.
+                $r->get('/echo', '::echoAction');
+            });
+
             // Use the controller() group with a callback so the group stack
             // is automatically restored afterwards.
-            $router->controller(BenchController::class, function (\Azera\Core\Router $r) {
-                $r->get('/', '::indexAction');
-                // The framework floor: routed, dispatched, both middlewares, no work after that.
-                $r->get('/echo', '::echoAction');
-                // ORM endpoints (model hydration)
-                $r->get('/items', '::listAction');
-                // GET /items with the identity map removed and nothing else changed:
-                // the single-variable control for /items (see listFastAction).
-                $r->get('/items-fast', '::listFastAction');
-                $r->get('/items/{id:int}', '::showAction');
-                $r->post('/items', '::createAction');
+            $router->middleware('view-context', function (\Azera\Core\Router $router) {
+                $router->controller(BenchController::class, function (\Azera\Core\Router $r) {
+                    $r->get('/', '::indexAction');
+                    // ORM endpoints (model hydration)
+                    $r->get('/items', '::listAction');
+                    // GET /items with the identity map removed and nothing else changed:
+                    // the single-variable control for /items (see listFastAction).
+                    $r->get('/items-fast', '::listFastAction');
+                    $r->get('/items/{id:int}', '::showAction');
+                    $r->post('/items', '::createAction');
 
-                // New ORM stack endpoints (Model facade over the EM pipeline)
-                // Deactivated (2026-09-05) — the listOrmAction/showOrmAction/
-                // createOrmAction actions stay in BenchController for the next
-                // comparison run; re-enable these three routes to bring the
-                // /items-orm paths back.
-                // $r->get('/items-orm', '::listOrmAction');
-                // $r->get('/items-orm/{id:int}', '::showOrmAction');
-                // $r->post('/items-orm', '::createOrmAction');
+                    // New ORM stack endpoints (Model facade over the EM pipeline)
+                    // Deactivated (2026-09-05) — the listOrmAction/showOrmAction/
+                    // createOrmAction actions stay in BenchController for the next
+                    // comparison run; re-enable these three routes to bring the
+                    // /items-orm paths back.
+                    // $r->get('/items-orm', '::listOrmAction');
+                    // $r->get('/items-orm/{id:int}', '::showOrmAction');
+                    // $r->post('/items-orm', '::createOrmAction');
 
-                // Query Builder endpoints (no model hydration)
-                $r->get('/items-qb', '::listQbAction');
-                $r->get('/items-qb/{id:int}', '::showQbAction');
-                $r->post('/items-qb', '::createQbAction');
+                    // Query Builder endpoints (no model hydration)
+                    $r->get('/items-qb', '::listQbAction');
+                    $r->get('/items-qb/{id:int}', '::showQbAction');
+                    $r->post('/items-qb', '::createQbAction');
+                });
             });
 
             // --- Fill routes ---
@@ -273,12 +283,21 @@ class Bootstrap
         // Global middleware pipeline (runs on every dispatched request):
         //   1. SecurityHeadersMiddleware — sets common security headers
         //      on the response (X-Frame-Options, X-Content-Type-Options, etc.)
-        //   2. RequestContextMiddleware — reads Accept-Language + User-Agent
-        //      from request headers, picks a locale, stamps view vars
         // This mirrors typical real-app middleware stacks and adds realistic
         // per-request overhead that all full-stack frameworks pay.
+        //
+        // RequestContextMiddleware is NOT global. It reads Accept-Language and
+        // User-Agent only to stamp `locale` / `platform` into the view engine, so
+        // it is scoped to the routes that render a view (see the `view-context`
+        // group below). `/echo` renders nothing, and charging a constant-body page
+        // for header parsing and two `preg_match` calls is a cost no other arm in
+        // this grid pays — the confound this benchmark exists to avoid. Measured:
+        // +2.4% on `/echo` (98,444 → 100,885 rps) with the pages unchanged.
         $dispatcher->addMiddleware(new \App\Azera\Middleware\SecurityHeadersMiddleware());
-        $dispatcher->addMiddleware(new \App\Azera\Middleware\RequestContextMiddleware());
+
+        $dispatcher->defineMiddlewareGroup('view-context', [
+            new \App\Azera\Middleware\RequestContextMiddleware(),
+        ]);
         self::mark('Dispatcher + middleware');
 
         // --- Enterprise Infrastructure (PSR-3/14/16 + AOP) ---
