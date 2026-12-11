@@ -755,15 +755,19 @@ WRAPPER
     printf '<?php function hott($n){$s=0;for($i=0;$i<$n;$i++){$s+=($i*31)%%7;}return $s;} for($i=0;$i<20000;$i++){hott(80);} $j=@opcache_get_status(false)["jit"]??null; echo (extension_loaded("grpc") ? "grpc" : "nogrpc"), ":", getenv("GRPC_ENABLE_FORK_SUPPORT") ?: "unset", ":", @opcache_get_status(false) ? "oc-on" : "oc-off", ":", (($j["on"]??false) ? "jit-on" : "jit-off");' \
         > "$CFG/supervisor-probe.php"
     out="$("$PHP_SUPERVISOR_WRAPPER" "$CFG/supervisor-probe.php" 2>/dev/null)"
-    case "$out" in
-        *:1:oc-off:*) fail "the attach supervisor wrapper reports '$out', expected oc-on.
-       `opcache.enable_cli=0` means the JIT buffer is never initialised, so a forked child runs
-       interpreted and the arm is 17.4% slower on /echo for a reason no column of the TSV shows." ;;
-    esac
+    # **No backticks in these messages.** They are double-quoted, so a backtick would be command
+    # substitution — the first version of this check emitted
+    # `opcache.enable_cli=0: command not found` and reported it as the failure instead of the
+    # diagnostic, which is a good way to spend an hour on a gate rather than on a measurement.
     case "$PHP_JIT:$out" in
+        on:*:oc-off:*) fail "PHP_JIT=on but the attach supervisor wrapper reports '$out'.
+       opcache.enable_cli=0 means the JIT buffer is never initialised, so a forked child runs
+       interpreted and the arm is up to 17.4% slower for a reason no column of the TSV shows." ;;
         on:*:jit-off) fail "PHP_JIT=on but the attach supervisor wrapper reports '$out'.
-       Either the ini scan dir excluded opcache, or this PHP has no JIT — check
-       \`$PHP -i | grep -E 'JIT =>|opcache.jit =>'\` before trusting any PHP number." ;;
+       Either the ini scan dir excluded opcache, or this PHP has no JIT; check PHP_JIT_MODE and
+       PHP_JIT_BUFFER against php -i before trusting any PHP number." ;;
+        off:*:oc-on) fail "PHP_JIT=off but the attach supervisor wrapper reports '$out'.
+       A JIT-off run that leaves opcache on is a different measurement from a pre-JIT one." ;;
         off:*:jit-on) fail "PHP_JIT=off but the attach supervisor wrapper reports '$out'." ;;
     esac
     case "$out" in
