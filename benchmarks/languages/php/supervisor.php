@@ -54,17 +54,11 @@ Volucer\Supervisor::serve(
         // which inherited none of this state.
         $app->cleanup();
 
-        // `Response::getHeaders()` is a PSR-7 map of name => list of values; the SDK takes an
-        // ordered list of [name, value] pairs. The SDK's wire format (`ResponseHead.headers` in
-        // volucer-worker) is already that pair list, so the map has to be unfolded here — once per
-        // request, rather than changing what every application must hand the SDK.
-        $headers = [];
-        foreach ($result->headers as $name => $values) {
-            foreach (is_array($values) ? $values : [$values] as $value) {
-                $headers[] = [(string) $name, (string) $value];
-            }
-        }
-
-        return new Volucer\Response($result->status, $headers, $result->body);
+        // `Response::getHeaders()` is handed to the SDK **as it is**. It is a PSR-7 map of name =>
+        // list of values, and volucer's decoder accepts that shape directly: the wire carries a
+        // `Vec<(String, String)>`, and unfolding a map into it is a property of the protocol rather
+        // than of this application. Converting here would put a per-request loop — and a decision
+        // about repeated fields — in every application that ever answers a request.
+        return new Volucer\Response($result->status, $result->headers, $result->body);
     },
 );

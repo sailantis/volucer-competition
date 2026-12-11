@@ -15,14 +15,12 @@ namespace App\Languages;
 final class Result
 {
     /**
-     * `array<string, string>` because that is what Azera's `Response::getHeaders()` returns
-     * for this framework version (`Http\Response.php` declares `array<string,string>`).
-     * `Response::json()` in the same class builds a list of pairs instead, which is why
-     * `supervisor.php` normalises rather than trusting one shape: a header map that is a list
-     * on one arm and an associative array on another is a bug that only shows up on the arm
-     * that happened to use `json()`.
+     * Azera's `Response::getHeaders()` shape: `array<string, list<string>>`, a PSR-7 map, because a
+     * field such as `Set-Cookie` repeats. It is handed to each SDK unchanged — volucer's decoder
+     * accepts a map directly and unfolds it into the wire's `Vec<(String, String)>`, so no
+     * application in this benchmark converts headers.
      *
-     * @param array<string, string> $headers
+     * @param array<string, list<string>> $headers
      */
     public function __construct(
         public readonly int $status,
