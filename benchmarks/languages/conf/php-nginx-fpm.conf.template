@@ -1,0 +1,59 @@
+# nginx as the front-end, for the two arms whose point is nginx itself.
+#
+# This is the only config in the benchmark that is not volucer's. It exists because "what does the
+# front-end cost" cannot be answered by comparing volucer against volucer: every other arm shares
+# one proxy implementation, so a difference between them is the origin. nginx is the reference a
+# reader already has, and putting it in front of the *same* origins is the only way to price it.
+#
+# **ePHPm has no FastCGI accept mode.** Its `[php] mode` is `worker` or `per_request`, and the
+# binary has no FastCGI listener, so nginx cannot `fastcgi_pass` to it. The `php-nginx` arm
+# therefore reverse-proxies HTTP, which is a real nginx+ePHPm deployment and the only one that
+# exists. `php-nginx-fpm` is the FastCGI path, against php-fpm.
+#
+# `keepalive` in the upstream block is load-bearing rather than tuning: without it nginx opens a new
+# connection per request, a cost neither volucer nor the FPM socket path pays, and the comparison
+# would measure that instead. `proxy_set_header Connection ""` is required for
+# `proxy_http_version 1.1` to reuse it Ã¢— nginx's default `Connection: close` sends every request on
+# a fresh connection and silently undoes the `keepalive` directive.
+worker_processes {{WORKERS}};
+daemon off;
+worker_rlimit_nofile 65535;
+error_log {{RUNDIR}}/log/{{ARM}}-error.log warn;
+pid {{RUNDIR}}/sock/{{ARM}}.pid;
+
+events {
+    worker_connections 8192;
+    use epoll;
+    multi_accept on;
+}
+
+http {
+    access_log off;
+    sendfile off;
+    tcp_nopush off;
+    tcp_nodelay on;
+    keepalive_requests 10000000;
+    keepalive_timeout 75s;
+    server_tokens off;
+
+    upstream origin {
+        server 127.0.0.1:{{ORIGIN_PORT}};
+        keepalive 128;
+    }
+
+    server {
+        listen {{BIND}}:{{PORT}} backlog=8192;
+        server_name bench.local;
+        root {{APP_DIR}};
+
+        location / {
+            include /etc/nginx/fastcgi_params;
+            fastcgi_pass unix:{{SOCKET}};
+            fastcgi_param SCRIPT_FILENAME $document_root/fpm.php;
+            fastcgi_param SCRIPT_NAME /fpm.php;
+            fastcgi_param HTTP_PROXY "";
+            fastcgi_keep_conn on;
+            fastcgi_buffering off;
+        }
+    }
+}

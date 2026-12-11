@@ -177,6 +177,16 @@ NODE="${NODE:-$(command -v node || true)}"
 # server must not silently serve an arm named after this one. Set `EPHPM=/path/to/ephpm`.
 EPHPM="${EPHPM:-$(command -v ephpm || true)}"
 
+# nginx and php-fpm, for the two `php-nginx*` arms. Looked up on PATH because both are packaged
+# and a run without them should say so once rather than fail per cell.
+#
+# **Neither is defaulted to a specific build.** The arms measure the pair (nginx version + PHP
+# build), so both versions are recorded in `meta.txt`; a different host with a different nginx
+# is a different arm, and stating it is more honest than pinning a binary the reader cannot
+# reproduce.
+NGINX_BIN="${NGINX_BIN:-$(command -v nginx || true)}"
+FPM_BIN="${FPM_BIN:-$(command -v php-fpm8.5 || command -v php-fpm || true)}"
+
 # Ruby's gems installed with `gem install --user-install` live in a directory that is not on PATH
 # by default, and an origin command that names a gem's executable (`puma`, `falcon`, `agoo`) would
 # then be a command that exists but cannot be found — volucer splits `command` on whitespace and
@@ -264,6 +274,11 @@ PORT_NODE_UP=$((PORT_BASE + 5))
 PORT_PY_SERIAL=$((PORT_BASE + 6))
 PORT_RB_SERIAL=$((PORT_BASE + 7))
 PORT_PHP_UP=$((PORT_BASE + 8))
+# The two `nginx` arms. nginx cannot be fronted by volucer, so these are the only arms with a
+# third-party reverse proxy in front, and they exist because "what does the front-end cost" has
+# no answer from volucer-vs-volucer comparisons alone.
+PORT_PHP_NGINX=$((PORT_BASE + 9))
+PORT_PHP_NGINX_FPM=$((PORT_BASE + 11))
 
 # The origin ports are a second range so an arm's front-end listener and its origin can never
 # collide with each other or with another arm's.
@@ -274,6 +289,9 @@ ORIGIN_NODE=$((ORIGIN_BASE + 2))
 ORIGIN_PY_SERIAL=$((ORIGIN_BASE + 3))
 ORIGIN_RB_SERIAL=$((ORIGIN_BASE + 4))
 ORIGIN_PHP=$((ORIGIN_BASE + 5))
+# php-fpm listens on a unix socket, not a port, so this exists only to keep the arm table's
+# shape uniform; the FPM arm never binds it.
+ORIGIN_PHP_FPM=$((ORIGIN_BASE + 6))
 
 # The published grid: the six measured arms, then the two serial controls.
 #
@@ -286,6 +304,13 @@ ORIGIN_PHP=$((ORIGIN_BASE + 5))
 # origin and `attach` saturating at the same point, which is the shape that proves the earlier
 # gap was concurrency rather than transport.
 ARMS_ALL="php-attach,python-attach,ruby-attach,php-upstream,python-upstream,ruby-upstream,node-upstream,python-serial-upstream,ruby-serial-upstream"
+
+# The nginx arms are **not** in the published list, and the reason is reproducibility rather
+# than confidence: they measure a third-party proxy whose version, build flags and event
+# behaviour differ per distribution, so a published row would be a statement about this host's
+# nginx. They are opt-in -- `ARMS=php-attach,php-nginx,php-nginx-fpm` -- and `meta.txt` records
+# both versions beside the numbers so a reader knows what pair produced them.
+ARMS_NGINX="php-nginx,php-nginx-fpm"
 ARMS="${ARMS:-$ARMS_ALL}"
 
 #: The arm whose rate is the per-language transport reference: the serial origin, not the measured
@@ -319,6 +344,7 @@ rm -f "$CFG"/*.toml 2>/dev/null
 arm_model() {
     case "$1" in
         *-attach)   echo attach ;;
+        *-nginx)    echo upstream ;;
         *-upstream) echo upstream ;;
     esac
 }
@@ -348,6 +374,8 @@ arm_port() {
         python-attach)       echo "$PORT_PY_ATTACH" ;;
         ruby-attach)         echo "$PORT_RB_ATTACH" ;;
         php-upstream)        echo "$PORT_PHP_UP" ;;
+        php-nginx)           echo "$PORT_PHP_NGINX" ;;
+        php-nginx-fpm)       echo "$PORT_PHP_NGINX_FPM" ;;
         python-upstream)     echo "$PORT_PY_UP" ;;
         ruby-upstream)       echo "$PORT_RB_UP" ;;
         node-upstream)       echo "$PORT_NODE_UP" ;;
@@ -359,6 +387,11 @@ arm_port() {
 arm_origin_port() {
     case "$1" in
         php-upstream)           echo "$ORIGIN_PHP" ;;
+        # Both nginx arms reach a PHP origin: ePHPm over HTTP for `php-nginx`, php-fpm over
+        # FastCGI for `php-nginx-fpm`. Each gets its own origin port so the two can be compared
+        # in one run without the second one's origin answering the first one's requests.
+        php-nginx)              echo "$ORIGIN_PHP" ;;
+        php-nginx-fpm)          echo "$ORIGIN_PHP_FPM" ;;
         python-upstream)        echo "$ORIGIN_PY" ;;
         ruby-upstream)          echo "$ORIGIN_RB" ;;
         node-upstream)          echo "$ORIGIN_NODE" ;;
@@ -594,6 +627,18 @@ preflight() {
         else
             echo "  ephpm:       (not set; php-upstream cannot start)"
         fi
+        # The two `php-nginx*` arms measure a pair, so both halves are recorded. A different nginx
+        # on another host is a different arm, and the version is the only way a reader can tell.
+        if [ -n "$NGINX_BIN" ]; then
+            echo "  nginx:       $("$NGINX_BIN" -v 2>&1 | head -1)"
+        else
+            echo "  nginx:       (not set; php-nginx, php-nginx-fpm cannot start)"
+        fi
+        if [ -n "$FPM_BIN" ]; then
+            echo "  php-fpm:     $("$FPM_BIN" -v 2>/dev/null | head -1)"
+        else
+            echo "  php-fpm:     (not set; php-nginx-fpm cannot start)"
+        fi
         echo "  volucer:     $("$VOLUCER" version 2>/dev/null | head -1)"
         echo "  volucer ref: $(volucer_ref)"
         echo "  app ref:     $(cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null || echo '(no git)')"
@@ -680,17 +725,30 @@ run_client() { # out-file, then wrk arguments
 # The address the client dials for an arm. Local runs keep `127.0.0.1`; a remote client needs an
 # address it can reach, and getting this wrong is silent — the client would measure its own
 # loopback and report a number for an arm it never touched.
-client_url() { # port -> url for /text
-    local port="$1"
+client_url() { # port [path]
+    local port="$1" path="${2:-/text}"
     if [ -n "$CLIENT_SSH" ] && [ -n "$CLIENT_TARGET_HOST" ]; then
         # Bracket an IPv6 literal; a bare `host:port` is ambiguous with a colon-separated v6 address.
         case "$CLIENT_TARGET_HOST" in
-            *:*) printf 'http://[%s]:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
-            *)   printf 'http://%s:%s/text' "$CLIENT_TARGET_HOST" "$port" ;;
+            *:*) printf 'http://[%s]:%s%s' "$CLIENT_TARGET_HOST" "$port" "$path" ;;
+            *)   printf 'http://%s:%s%s' "$CLIENT_TARGET_HOST" "$port" "$path" ;;
         esac
     else
-        printf 'http://127.0.0.1:%s/text' "$port"
+        printf 'http://127.0.0.1:%s%s' "$port" "$path"
     fi
+}
+
+# The path an arm answers on, and it is not always `/text`.
+#
+# The resident arms run an application with a router, so the page is `/text`. A per-request server
+# -- php-fpm, and ePHPm's own `per_request` mode -- maps one script to one URL and has no router at
+# all: `fastcgi_param SCRIPT_FILENAME` names the script and nothing consults the path. Asking such
+# an arm for `/text` gets its 404, so the gate compares bytes rather than assuming a URL.
+arm_path() {
+    case "$1" in
+        php-nginx-fpm) echo "/" ;;
+        *)             echo "/text" ;;
+    esac
 }
 
 # The PHP wrapper, for the same reason `matrix.sh` writes one: a worker started without the same
@@ -1001,6 +1059,52 @@ start_arm() { # arm
                 "ORIGIN_COMMAND=$(origin_command "$arm")" "PHP_DIR=$BENCH/php"
             start_bg "$LOG/$arm.log" "$VOLUCER" serve -c "$CFG/$arm.toml"
             ;;
+        php-nginx)
+            # nginx fronting ePHPm over HTTP, because ePHPm has no FastCGI accept mode.
+            #
+            # The origin is started here rather than by volucer, the one structural difference from
+            # every other arm: an `upstream` arm normally hands its origin to the proxy via `command`.
+            # nginx has no such feature, so the harness spawns it and `start_bg` puts it in ROOTS,
+            # where teardown can reach it.
+            stamp "$BENCH/conf/php-upstream.ephpm.toml.template" "$CFG/php-nginx.ephpm.toml" \
+                "ORIGIN_PORT=$ORIGIN_PHP" "PHP_DIR=$BENCH/php" "WORKERS=$WORKERS"
+            start_bg "$LOG/$arm-origin.log" \
+                "$EPHPM" serve --config "$CFG/php-nginx.ephpm.toml"
+            if ! wait_ready "$ORIGIN_PHP" "/text"; then
+                echo "  $arm: the ePHPm origin never answered on $ORIGIN_PHP" | tee -a "$META" >&2
+                return 1
+            fi
+            stamp "$BENCH/conf/php-nginx.conf.template" "$CFG/$arm.conf" \
+                "WORKERS=$WORKERS" "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" \
+                "ORIGIN_PORT=$ORIGIN_PHP" "RUNDIR=$RUNDIR" "ARM=$arm"
+            start_bg "$LOG/$arm.log" \
+                "$NGINX_BIN" -p "$RUNDIR" -c "$CFG/$arm.conf"
+            ;;
+        php-nginx-fpm)
+            # nginx fronting php-fpm over FastCGI. One script, one URL: `fpm.php` is named by
+            # `fastcgi_param SCRIPT_FILENAME`, so this arm answers on `/` rather than `/text`.
+            pool_socket="$SOCK/$arm.sock"
+            rm -f "$pool_socket"
+            stamp "$BENCH/conf/php-nginx-fpm.pool.template" "$CFG/$arm.pool.conf" \
+                "POOL=bench-$arm" "SOCKET=$pool_socket" "WORKERS=$WORKERS"
+            stamp "$BENCH/conf/php-nginx-fpm.conf.template" "$CFG/$arm.conf" \
+                "WORKERS=$WORKERS" "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/php" \
+                "ORIGIN_PORT=$ORIGIN_PHP_FPM" "SOCKET=$pool_socket" "RUNDIR=$RUNDIR" "ARM=$arm"
+            # The global block has to exist before php-fpm will read a pool, and FPM insists its
+            # `error_log` be writable by the invoking user, so both are written per arm.
+            printf '[global]\nerror_log = %s\npid = %s\ndaemonize = no\ninclude = %s\n' \
+                "$LOG/$arm-fpm.log" "$SOCK/$arm-fpm.pid" "$CFG/$arm.pool.conf" \
+                > "$CFG/$arm.fpm.conf"
+            start_bg "$LOG/$arm-fpm-stdout.log" \
+                "$FPM_BIN" -y "$CFG/$arm.fpm.conf"
+            if ! wait_socket "$pool_socket"; then
+                echo "  $arm: php-fpm never created $pool_socket" | tee -a "$META" >&2
+                tail -6 "$LOG/$arm-fpm-stdout.log" 2>/dev/null | sed 's/^/    /' >&2
+                return 1
+            fi
+            start_bg "$LOG/$arm.log" \
+                "$NGINX_BIN" -p "$RUNDIR" -c "$CFG/$arm.conf"
+            ;;
         python-upstream)
             stamp "$BENCH/conf/python-upstream.toml.template" "$CFG/$arm.toml" \
                 "BIND=$SERVER_BIND" "PORT=$port" "APP_DIR=$BENCH/python" "ORIGIN_PORT=$ORIGIN_PY" \
@@ -1174,7 +1278,7 @@ run_cell() { # arm conc round
     cpu_watch_start "$watch" "${ROOTS[@]}"
 
     run_client "$out" -t"$threads" -c"$conc" -d"$DUR" --latency \
-        "$(client_url "$port")"
+        "$(client_url "$port" "$(arm_path "$arm")")"
 
     cpu_watch_stop
     cpu_watch_peaks "$watch" >"$watch.peaks"
@@ -1206,7 +1310,15 @@ run_cell() { # arm conc round
     local n="${requests:-0}"
     [ "$n" -gt 0 ] || n=1
     local fe_ticks total_ticks be_ticks
-    fe_ticks="$(cpu_watch_total "$watch.peaks" "$baseline" volucer)"
+    # What counts as the front-end, by process name. Every arm but the two nginx ones runs
+    # volucer in front; those two run nginx, whose workers carry `nginx` as their comm. Naming it
+    # per arm is the difference between "the proxy's cost" and "the whole stack's cost" -- with
+    # `volucer` hardcoded, both nginx arms charged nginx *and* their origin to the backend column.
+    local fe_comm="volucer"
+    case "$arm" in
+        php-nginx | php-nginx-fpm) fe_comm="nginx" ;;
+    esac
+    fe_ticks="$(cpu_watch_total "$watch.peaks" "$baseline" "$fe_comm")"
     total_ticks="$(cpu_watch_total "$watch.peaks" "$baseline")"
     be_ticks=$((total_ticks - fe_ticks))
     # Should be impossible now; kept as a floor because a negative microsecond figure in a
@@ -1324,7 +1436,7 @@ run_cell_block() { # arm round
     # are unaffected because at that concurrency they have nothing left to wake.
     local warm_conc
     warm_conc="$(printf '%s\n' ${CONC//,/ } | sort -n | tail -1)"
-    run_client /dev/null -t"$THREADS" -c"$warm_conc" -d"$WARMUP" "$(client_url "$(arm_port "$arm")")"
+    run_client /dev/null -t"$THREADS" -c"$warm_conc" -d"$WARMUP" "$(client_url "$(arm_port "$arm")" "$(arm_path "$arm")")"
 
     sample_arm "$arm" boot 0
 

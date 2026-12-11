@@ -577,6 +577,100 @@ cannot resolve.
 `"64M"` string (`invalid type: found string, expected u32`); PHP refuses anything above 2048 on
 x86_64.
 
+## Where `attach`'s cost actually is: not the fork, and not proven to be the SDK
+
+The question this answers: `volucer-attach` and `volucer-ephpm` both have two hops, so why is
+`attach` much slower? Measured by taking the proxy out entirely.
+
+Seven stacks, `c=768`, `wrk -t2` on cores 10-11, server on 0-9, three alternating reps with every
+process torn down between them:
+
+| stack | rps | p50 | what it isolates |
+|---|---:|---:|---|
+| **ePHPm, worker mode, no proxy** | **245,013** | 2.80 ms | the origin alone |
+| volucer → ePHPm | 205,289 | 3.27 ms | + one proxy hop |
+| nginx → ePHPm (HTTP proxy) | 165,246 | 3.92 ms | + nginx instead |
+| **volucer → attach** | **122,687** | 5.73 ms | + two hops, forked children |
+| ePHPm `per_request` | 77,924 | 8.91 ms | per-request boot, no proxy |
+| nginx → ePHPm `per_request` | 64,421 | 10.50 ms | + nginx on top of that |
+| nginx → php-fpm (FastCGI) | 50,386 | 14.88 ms | the FastCGI comparison |
+
+**The proxy hop costs 245 → 205k (16%). The second hop in the `attach` model costs a further 40%**
+— 205 → 123k. That is the number to explain, and it is not the application: both arms run the same
+`App`, the same route and the same 59 bytes, and both are gated on identical bytes.
+
+### Is it CPU-bound? Yes — which reframes the question
+
+From the same harness run, `(backend + front) × rps`, on the 10 pinned cores:
+
+| arm | conc | rps | backend us | front us | cores of 10 |
+|---|---:|---:|---:|---:|---:|
+| `php-attach` | 96 | 110,247 | 33.5 | 40.0 | **8.1** |
+| `php-attach` | 768 | 108,683 | 35.5 | 42.0 | **8.4** |
+| `php-upstream` | 768 | 197,315 | 14.3 | 31.3 | **9.0** |
+| `php-nginx` | 768 | 154,102 | 42.9 | 17.4 | 9.3 |
+
+`attach` sits at about **8.4 of 10 cores, and its rate does not move** between `c=96` and `c=768`
+(110,247 against 108,683). It is not idle, and it is not scaling with concurrency either, so the
+ceiling is the child-per-connection model — the same shape as `node-upstream`'s optimum at `W=16`
+being a property of its process model rather than of the host.
+
+**This weakens the "a C extension could close the gap" case rather than supporting it.** At 76 us of
+CPU per request `attach` is spending most of what one request is allowed, so a cheaper PHP-side
+serialiser would lower the cost per request — but the rate could then rise only until the children
+stop being the binding constraint, and whether they are is not established here.
+
+### The decisive test, which has not been run
+
+**`python-attach` and `ruby-attach` on the same page at the same concurrency.** They share the
+`attach` model and differ only in SDK and interpreter:
+
+- If they land near `php-attach`'s 123k, the cost is the attach *model* and no PHP SDK rewrite
+  touches it.
+- If PHP is far behind them, the PHP SDK is implicated and the extension question is live.
+
+That is one harness invocation and is the next thing to measure, not a conclusion to draw from the
+numbers above.
+
+### What it is not
+
+- **Not the fork.** `attach` forks per accepted connection, once, at dial time. A child then serves
+  its connection for thousands of requests and nothing forks again.
+- **Not the relay.** A unix socket, where `volucer-ephpm`'s origin is reached over loopback TCP —
+  the more expensive of the two.
+- **Not the application.** Same `App`, same route, same 59-byte body.
+
+### A defect in the same table
+
+`php-upstream` reports **backend 60.5–61.9 us at `c=96` and 13.7–14.3 us at `c=768`** for the same
+work — a 4.4x swing that cannot be real. At `c=96` its rate is only 67k with 6.3 cores busy, so that
+cell is concurrency-limited and its CPU columns are not comparable with the saturated ones. **Only
+the `c=768` rows of `php-upstream` are meaningful**, and the `c=96` backend figure should not be
+quoted until that is explained.
+
+### On `per_request` and php-fpm
+
+Both are 2–5x slower than the worker-mode stacks, which is expected and is the point: they boot the
+application per request. `nginx → php-fpm` at 50,386 is the slowest and is the reference a PHP
+reader will have — a 59-byte page through the conventional deployment costs **4.86x** what ePHPm
+worker mode costs with no proxy at all.
+
+`nginx → ePHPm` over HTTP beats `volucer → ePHPm` in neither direction conclusively (165k against
+205k, and nginx's spread is the tighter), so on a 59-byte proxied page the front-end is not where the
+difference lives.
+
+### A measurement defect found and fixed while doing this
+
+`backend_cpu_us` subtracted the front-end's ticks by matching `/proc/<pid>/comm` against the literal
+`volucer`, so for the nginx arms the entire stack — proxy *and* origin — was charged to the backend
+column (`php-nginx` read 60 us where it should read 42). `cpu_watch_total` now takes a
+comma-separated set of names and the arm picks `nginx` for those two.
+
+### The two nginx arms are opt-in
+
+`php-nginx` and `php-nginx-fpm` are in `ARMS_NGINX`, not in `ARMS_ALL`. They measure a third-party
+proxy whose version, build flags and event behaviour differ per distribution, so a published row
+would be a statement about this host's nginx. `meta.txt` records both versions beside the numbers.
 ## Reproducing
 
 ```bash

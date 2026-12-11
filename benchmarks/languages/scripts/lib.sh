@@ -164,6 +164,13 @@ cpu_watch_peaks() {
 #
 # A pid with no baseline was born during the run, so its whole peak is the work it did. That is the
 # point of the sampler: a child that served 4,000 requests and exited is charged for them.
+# `want` is a comma-separated set rather than one name, because the front-end is not always the
+# same process: volucer's comm is `volucer`, while the nginx arms run `nginx` and its workers share
+# the master's comm. Matching only `volucer` made every other front-end invisible and charged the
+# whole stack -- proxy and origin together -- to the backend column.
+#
+# The awk program is single-quoted, so it carries no `#` comments of its own: bash leaves them to
+# awk, and awk treats the `#` as a comment in some contexts and as a syntax error in others.
 cpu_watch_total() { # peaks-file baseline-file [comm-filter]
     local peaks="$1" base="$2" want="${3:-}"
     awk -F'\t' -v want="$want" '
@@ -174,7 +181,10 @@ cpu_watch_total() { # peaks-file baseline-file [comm-filter]
                 comm = ""
                 while ((getline line < ("/proc/" pid "/comm")) > 0) { comm = line; break }
                 close("/proc/" pid "/comm")
-                if (comm != want) next
+                split(want, wants, ",")
+                matched = 0
+                for (i in wants) if (comm == wants[i]) { matched = 1; break }
+                if (!matched) next
             }
             used += peak - (pid in base ? base[pid] : 0)
         }

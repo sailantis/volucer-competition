@@ -1,0 +1,29 @@
+; php-fpm pool for the `php-nginx-fpm` arm: {{WORKERS}} static workers, never recycled.
+;
+; The languages page has no database, so the write-parity reason the azera grid has for one worker
+; does not apply here; the count matches the WORKERS every other arm gets.
+;
+; **JIT cannot be set from this file.** `opcache.jit` is PHP_INI_SYSTEM, so a
+; `php_admin_value[opcache.jit]` line is accepted without complaint and the worker still reports
+; `opcache.jit=disable`. It has to come from a host drop-in that is read at startup. What this file
+; can do is turn OPcache on and stop it revalidating, which is what makes a per-request boot
+; affordable at all — without it every request recompiles bootstrap.php, App.php and the framework.
+[{{POOL}}]
+; `user`/`group` are only applied when the master runs as root; the harness runs it as the invoking
+; user, so leaving them out is what keeps the socket reachable by that user.
+listen = {{SOCKET}}
+listen.mode = 0666
+
+pm = static
+pm.max_children = {{WORKERS}}
+pm.max_requests = 0
+
+request_terminate_timeout = 60s
+request_slowlog_timeout = 0
+
+php_admin_value[opcache.enable] = 1
+php_admin_value[opcache.validate_timestamps] = 0
+php_admin_value[memory_limit] = 512M
+
+catch_workers_output = yes
+decorate_workers_output = no
