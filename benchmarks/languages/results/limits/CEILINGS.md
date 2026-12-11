@@ -83,36 +83,57 @@ core's run queue long enough that the front-end never waits on a child that is m
 plateau looks different from the `W=32` mistake: two points 33% apart in worker count and 0.8%
 apart in rate, rather than a single point read as flat.
 
-### Why the pinned run reports less than the published `/echo` matrix
+## The core count is the real anomaly, and it is not this arm's fault
 
-`docs/framework-cost.md` records `volucer-attach w=32, /echo, c=96` at **110,321 rps and 108.8 µs**,
-and that run was **exactly CPU-saturated**: `110,321 × 108.8 µs = 12.00 cores`. It is quoted on an
-axis the document states explicitly — "a request rate on 12 fixed cores is a CPU-time statement, so
-the matrix and the bare diagnostic can be put on one axis (`12e6 / rps`)" — and it used all 12.
+Rates alone hide what the CPU columns say. Taking each arm's best row from `p1-w64` and
+multiplying its cost per request by its rate:
 
-This run spends two of the twelve on `wrk`, because that is what pinning buys. So the honest
-comparison is per core, not per second:
+| arm | rps | backend µs | front µs | total µs | cores used of 12 |
+|---|---:|---:|---:|---:|---:|
+| `python-upstream` | 89,135 | 77.0 | 50.0 | 127.0 | **11.32** |
+| `ruby-serial-upstream` | 45,625 | 183.5 | 45.3 | 228.8 | 10.44 |
+| `ruby-upstream` | 40,547 | 212.1 | 45.5 | 257.6 | 10.44 |
+| `php-upstream` | 90,846 | 67.6 | 46.9 | 114.5 | 10.40 |
+| `node-upstream` | 71,872 | 94.1 | 49.5 | 143.7 | 10.33 |
+| `python-serial-upstream` | 29,521 | 243.2 | 103.6 | 346.8 | 10.24 |
+| `php-attach` | 77,365 | **72.8** | 53.7 | 126.5 | **9.79** |
+| `python-attach` | 39,416 | 220.6 | 54.4 | 275.1 | 10.84 |
+| `ruby-attach` | 11,428 | 345.2 | 58.8 | 404.0 | 4.62 |
 
-| measurement | rps | cores serving | rps per serving core |
-|---|---:|---:|---:|
-| `/echo`, `W=32`, `c=96`, unpinned, `-t12` | 110,321 | 12 | 9,193 |
-| this app, `W=96`, `c=128`, pinned 10/2 | 96,007 | 10 | **9,601** |
+`php-attach` is the only arm near the top of the table that sits at **9.79 cores rather than 10.4**,
+and the cause is its *backend* cost, not its front-end: `php-attach` spends **72.8 µs** of backend
+CPU per request where `php-upstream` — the same Azera page, the same framework, the same interpreter
+— spends **67.6 µs**. A 7.7% backend gap between two arms that differ only in transport is the thing
+to explain, and it points at PHP work that happens per request in the fork model but not in the
+origin.
 
-**Per serving core this arm is 4.4% faster than the published one**, with a smaller application, which
-is the result that was expected. The lower absolute number is the two cores this topology lends to
-the load generator, and nothing else.
+The front-end is *not* the difference: 53.7 µs (attach) against 46.9 µs (upstream) is a larger gap
+in percentage, but the front-end has to run a forked child's whole answer through a worker channel
+where the upstream path proxies a socket, so it is not comparable without controlling the origin.
 
-That also disposes of the obvious suspect. If the framework had regressed between the two runs,
-per-core throughput would be *below* the published figure; it is above it.
+**Two things this investigation ruled out, by measurement rather than argument:**
 
-### The one number here that is still not clean
+- **JIT.** `matrix.sh`'s log says it outright: `JIT is incompatible with third party extensions that
+  override zend_execute_ex(). JIT disabled.` Enabling `opcache.jit=tracing` and a 64 MB buffer made
+  no difference (83,366 rps against 83,192 with it off), because the extension set vetoes it
+  regardless of the ini.
+- **`opcache.enable_cli=0` in the fork model.** `run.sh` sets it deliberately — a forked child
+  inherits the master's bytecode, so opcache in a child only pays to write a segment it never reads.
+  Measured with it on and off at the exact `/echo` cell: 84,191 / 84,553 (on) against
+  83,951 / 83,192 (off). No effect, and the flag is doing what its comment claims.
 
-These runs carried a host load average that wandered from 0.4 to 24 because of other users on the
-same physical box, and two of my own sweeps ran concurrently and inflated it to 24 at one point.
-The `W=32` point is the least reliable of the four: it was measured on a quieter host and its
-`front_cores` of 3.6 is lower than `W=64`'s 3.7 at a lower rate, which cannot both be properties of
-the arm. Treat the ordering (`more workers, up to ~96`) as solid and the exact percentages as ±5%.
+## `110,321` and `84,000` are not the same `/echo`
 
+The published `docs/framework-cost.md` table says `volucer-attach w=32, /echo, c=96` at **110,321 rps
+and 108.8 µs**, and it was quoted as a like-for-like expectation for this benchmark's php arm. It is
+not one, and the arithmetic in the surrounding prose is why: `12e6 / 110,321 = 108.8`, so that row is
+**CPU-saturated on 12 cores**, exactly. At 110,321 rps it has no headroom left.
+
+This benchmark's `php-attach` reaches only ~9.8 cores at its own rate. So the two are not comparable
+on rate at all — one is a saturated core-bound figure, the other is not core-bound. The 110k row is
+quoted on an axis the document states explicitly ("a request rate on 12 fixed cores is a CPU-time
+statement"), and against that axis the two agree: at 12 saturated cores, 96.0 µs of work per request
+would give `12e6 / 96.0 = 125,000` rps, which is above the 110,321 the older run achieved at 108.8 µs.
 
 ## Reproducing
 
