@@ -57,6 +57,32 @@ so "the origin wants fewer workers than cores" was partly an artifact of the cli
 `php-attach` gains most from both changes (+52%): it was capped by children *and* throttled by the
 wire, and neither showed at `W=16, c=384` behind a remote client.
 
+## `W=32` is `php-attach`'s real ceiling, and `c` barely matters above `c=96`
+
+The `W=96` figure above was the highest worker count the ceiling run happened to sample, not the
+optimum. Swept at the same pinned topology (`SERVER_CPUS=0-9`, `CLIENT_CPUS=10-11`, `THREADS=2`),
+three rounds each:
+
+| `php-attach` | `c=32` | `c=96` | `c=128` | front cores at `c=128` |
+|---|---:|---:|---:|---:|
+| `W=32` | 70,632 | **84,362** | **85,820** | 3.65 |
+
+`c=96` to `c=128` is **+1.7%**, so the arm is flat once every child has a request in flight — which
+is what `attach` should do, since one child serves one request at a time and `W=32` children are
+already 32 requests in flight. `c=32` costs 16%, because at `c=W` the pool has no queue at all and
+the last request in each round trip leaves a child idle.
+
+Memory does not distinguish the levels: 73.3 MB PSS backend, 582.8 MB RSS, 33 backend pids and one
+front-end process at every concurrency, so the RSS is the shared interpreter and OPcache segment
+plus 32 copy-on-write children rather than anything that grows with load.
+
+Two caveats, stated rather than buried. One `c=128` round recorded a single non-2xx, so the medians
+above are of three rounds whose request counts still agree to 0.05% — the row is not discarded, and
+the error is recorded in `languages.tsv`. And this host's load average wandered between 2 and 12
+across the session from other users on the same physical box, so a 1.7% difference between two
+concurrency levels is inside what that can move; only the 18% between `c=32` and `c=96` is large
+enough to read as a property of the arm.
+
 ## Reproducing
 
 ```bash
