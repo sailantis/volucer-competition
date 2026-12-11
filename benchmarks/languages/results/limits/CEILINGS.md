@@ -113,14 +113,48 @@ where the upstream path proxies a socket, so it is not comparable without contro
 
 **Two things this investigation ruled out, by measurement rather than argument:**
 
-- **JIT.** Measured properly and it makes no difference here: with `opcache.enable_cli=1`,
-  `opcache.jit=tracing` and a 64 MB buffer the arm gives 83,366 rps against 83,192 with JIT off. JIT
-  *is* running in the fork model — a probe shows `enabled=true on=true` in both the master and its
-  forked child — so this is a null result, not a blocked feature.
 - **`opcache.enable_cli=0` in the fork model.** `run.sh` sets it deliberately — a forked child
   inherits the master's bytecode, so opcache in a child only pays to write a segment it never reads.
   Measured with it on and off at the exact `/echo` cell: 84,191 / 84,553 (on) against
   83,951 / 83,192 (off). No effect, and the flag is doing what its comment claims.
+- **JIT, for *this* application.** Interleaved A/B/C, three rounds each, at `W=32 c=96 t=12`, so
+  drift cancels: `opcache.enable_cli=0` 82,927 / 82,555 / 83,637 rps, `enable_cli=1` without JIT
+  82,782 / 83,177 / 83,053, and `enable_cli=1` with `opcache.jit=tracing` + 64 MB
+  83,242 / 83,000 / 84,592. A 0.4% spread across all three: JIT is worth nothing on a one-route,
+  constant-body page, because tracing never finds a loop worth compiling.
+
+**But that null result is *not* general, and an earlier version of this section wrongly implied it
+was.** The same experiment on the `/echo` endpoint, same host, same interleaving, is emphatic:
+
+| `/echo`, `volucer-attach`, `W=32 c=96 t=12` | r1 | r2 | r3 | median |
+|---|---:|---:|---:|---:|
+| `PHP_INI_SCAN_DIR=…/jit-off` | 84,218 | 83,858 | 84,954 | **84,218** |
+| `PHP_INI_SCAN_DIR=…/jit-on` | 98,837 | 98,740 | 99,100 | **98,837** |
+
+**JIT is worth +17.4% there, and 0.13 ms of p50** (1.06 ms → 0.90 ms). The difference is the amount
+of application work: `/echo` is served by `apps/azera`'s `BenchApp`, which boots the full framework
+per process and dispatches through a 119-route table, and that is enough for tracing to compile.
+
+## The 110k comparison was measured against the wrong configuration
+
+`docs/framework-cost.md`'s `110,321 rps` row came from a **JIT-on** run —
+`PHP_INI_SCAN_DIR=/home/competition/jit-on`, per that document's own "two settings that are easy to
+get wrong". Every number in this file above was **JIT-off**, because `run.sh` sets
+`opcache.enable_cli=0` for the attach supervisor and JIT cannot run without opcache.
+
+So the 110k → 84k "regression" was partly a configuration comparison, not a performance one. At the
+same settings, `/echo` still reaches **98,837**, and the remaining gap to 110,321 is **10.4%**.
+
+That residue is **version drift and it is unresolved.** The 110k run was `volucer 0.4.1` with
+`azera 0.3.1`; this is `volucer 0.8.0` with `azera 0.8.0-rc.2`. I could not bisect it: installing
+`azera v0.3.1` (which needs `clarity-engine ^0.4`) makes `apps/azera/Bootstrap.php` fail to boot,
+because that Bootstrap is written against rc.2. Isolating it needs a checkout of the repo at
+`0f6c90e`, not a dependency downgrade.
+
+**One trap that made this hard to reproduce:** `/home/competition/jit-on` — the directory that
+document names as JIT's source — **did not exist** on this host. A reproduction that sets
+`INI_SCAN_DIR` to it silently runs JIT-off and reports the 84k figure as if it were the 110k one.
+It has been recreated with `opcache.jit=tracing` and a 64 MB buffer, beside a `jit-off` twin.
 
 ### About the `JIT is incompatible with third party extensions` warning
 
@@ -147,19 +181,6 @@ Two things follow that are worth knowing before reproducing any JIT figure:
   `opcache.enable_cli=1`; `run.sh` uses `opcache.enable_cli=0` for the supervisor. With opcache off,
   JIT cannot run at all — so a JIT-on comparison has to override the wrapper, as the measurement
   above does.
-
-## `110,321` and `84,000` are not the same `/echo`
-
-The published `docs/framework-cost.md` table says `volucer-attach w=32, /echo, c=96` at **110,321 rps
-and 108.8 µs**, and it was quoted as a like-for-like expectation for this benchmark's php arm. It is
-not one, and the arithmetic in the surrounding prose is why: `12e6 / 110,321 = 108.8`, so that row is
-**CPU-saturated on 12 cores**, exactly. At 110,321 rps it has no headroom left.
-
-This benchmark's `php-attach` reaches only ~9.8 cores at its own rate. So the two are not comparable
-on rate at all — one is a saturated core-bound figure, the other is not core-bound. The 110k row is
-quoted on an axis the document states explicitly ("a request rate on 12 fixed cores is a CPU-time
-statement"), and against that axis the two agree: at 12 saturated cores, 96.0 µs of work per request
-would give `12e6 / 96.0 = 125,000` rps, which is above the 110,321 the older run achieved at 108.8 µs.
 
 ## Reproducing
 
