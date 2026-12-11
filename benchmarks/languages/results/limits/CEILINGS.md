@@ -288,8 +288,9 @@ below).
 ## The framework floor, and why the languages benchmark is not a faster version of it
 
 `/echo` in this grid and `/text` in `benchmarks/languages/` are both "one route, one constant body",
-so it is tempting to expect the languages benchmark to post a *higher* number. **Measured, it posts
-a lower one**, and the reason matters more than the number.
+so it is tempting to expect the languages benchmark to post a *higher* number. This section
+previously claimed it posted a lower one. **That was wrong, and the comparison behind it was
+invalid**, so both the number and the explanation are replaced.
 
 In-process, same framework build, same instrument:
 
@@ -303,20 +304,29 @@ The languages app is **~1.9× cheaper in framework terms** and has no middleware
 table is also uncached, but a one-route table matches in **180 ns**, so that is not the difference
 either.
 
-**And yet, served:**
+**Served back to back, on the pinned recipe, the two are the same number:**
 
-| at `CONC=96`, `php-attach`, JIT on | rps |
-|---|---:|
-| languages `/text`, W=32 | 96,400 |
-| languages `/text`, W=96 | 106,772 / 105,982 |
-| `apps/azera` `/echo`, W=96 | **112,968 / 113,190** |
+| `CONC=96`, `WORKERS=96`, `SERVER_CPUS=0-9`, `CLIENT_CPUS=10-11`, `THREADS=2` | pass 1 | pass 2 |
+|---|---:|---:|
+| languages `/text` (languages `run.sh`, `supervisor.php`) | 112,691 | 112,337 |
+| `apps/azera` `/echo` (`matrix.sh`, `worker.php`) | 112,176 | 112,932 |
 
-Neither is CPU-bound: `php-attach` uses ~7.5 of 12 cores at W=32 and the backend cost is **33.7 µs
-for both apps** — identical, to two significant figures. The framework difference is real in-process
-(~2,000 ns) but it is **~2% of a request that the transport dominates**, so the two configurations
-land inside each other's noise and the languages arm's smaller worker pool decides the ordering.
+**What went wrong before.** The 96,400 / 106,772 and 112,968 figures came from *different
+harnesses run at different times*, and they were compared as though they were one experiment. Two
+things followed, and both were wrong:
 
-**The conclusion is that framework cost is not what this benchmark measures, and it should not be.**
+- The apparent 6% gap was attributed to the languages arm's smaller worker pool. It is not a
+  property of the applications; it is the difference between two harness invocations.
+- The claim that "the backend cost is 33.7 µs for both apps" was comparing `worker.php`, which sends
+  a hardcoded `Content-Type` and **never reads the framework's headers**, against `supervisor.php`,
+  which did. They were not doing the same work.
+
+**The real result is that the two configurations are indistinguishable**, which is what theory
+predicts: a ~2,000 ns framework difference is ~2% of a request that the transport dominates, so it
+sits inside this host's round-to-round spread. The languages app is not slower, and it is not
+faster.
+
+**The conclusion stands, for a better reason.** Framework cost is not what this benchmark measures.
 Its question is "what does `attach` cost against `upstream`, per language", and for that the app has
 to be *identical across languages* rather than *minimal*. That is why the languages app has no
 middleware: a middleware stack would have to be reimplemented in Falcon, Roda and Fastify and
@@ -333,6 +343,36 @@ stays global, because every page needs its response headers.
 **One thing deliberately not done.** The 100-route filler table exists so `Router::match()` pays a
 realistic search cost, and it is cached through `cached()`. Making `/echo` use a one-route table
 would add a few thousand rps and would measure a router nobody ships.
+
+### The languages app stopped calling `getHeaders()`
+
+`/echo` sends a constant `Content-Type` and never asks the framework what it produced — `BenchResult`
+carries status and body only. The languages arm used to call `Response::getHeaders()` and hand the
+result to the SDK, which made it the only arm doing that work.
+
+It no longer does: `App::HEADERS` is one constant, in Azera's `name => list<string>` shape, and
+`dispatch()` uses it instead of reading the framework. That matches what the other two attach arms
+already did — Falcon is told `resp.content_type`, Roda assigns `response['Content-Type']`, and
+neither reads a framework's decided headers back.
+
+**Measured on the same pinned recipe, interleaved A/B, 5 rounds per cell, 3 passes:**
+
+| | pass 1 | pass 2 | pass 3 |
+|---|---:|---:|---:|
+| `getHeaders()` (before) | 112,211 · 33.6 µs | 111,422 · 33.7 µs | 111,326 · 33.7 µs |
+| constant (after) | 112,499 · 33.2 µs | 112,270 · 33.5 µs | 111,204 · 34.1 µs |
+
+**No measurable effect**, and that is the honest finding rather than a disappointing one: one
+`getHeaders()` call on a response with a single header is a few tens of nanoseconds against a 33 µs
+request. The change is justified because it stops one arm doing work the others do not, not because
+it buys throughput.
+
+**A broken check was fixed with it.** `smoke.php` compared `Content-Type` against a bare string,
+which passed only because the local `vendor/` still held azera **v0.4.0** (a flat map) while
+`composer.json` asked for **v0.8.0-rc.2** (`list<string>`). Against rc.2 the assertion failed with
+`Content-Type is (absent)`. It now reads the first value of either shape *and* checks the constant
+against `Response::text()->getHeaders()`, so it fails if the two ever drift — verified by flipping
+the constant and watching both assertions fire.
 
 
 ## A header change that measured worse, and was reverted

@@ -24,6 +24,17 @@ use RuntimeException;
  */
 final class App
 {
+    /**
+     * The one header every arm sends, in Azera's `name => list<string>` shape.
+     *
+     * A list rather than a bare string because that is the shape every Azera ≥ 0.5 response
+     * holds, so this map could be handed to an SDK unchanged. That keeps the header from being
+     * a difference between this arm and the ones that predate the multi-value model.
+     *
+     * @var array<string, list<string>>
+     */
+    public const HEADERS = ['Content-Type' => ['text/plain; charset=utf-8']];
+
     private ?AppContext $ctx = null;
 
     /**
@@ -49,6 +60,14 @@ final class App
      *
      * The URI is the path alone: this page takes no query, and letting one through would only
      * add work the other arms do not do.
+     *
+     * **The framework's response headers are not read.** Falcon is told `resp.content_type` and
+     * Roda assigns `response['Content-Type']`: both *name* the field rather than asking the
+     * framework what it decided, and both send the same constant this application sends. Reading
+     * `getHeaders()` here would therefore be work no other arm does, and its only possible effect
+     * is to disagree with a gate that already pins the value. It also keeps the arms comparable
+     * across a shape the others do not have — Azera ≥ 0.5 returns `array<string, list<string>>`,
+     * earlier versions returned a flat map.
      */
     public function dispatch(string $method, string $uri): Result
     {
@@ -68,14 +87,14 @@ final class App
 
         $route = $ctx->router()->match($request->path(), $request->method());
         if ($route === null) {
-            return new Result(404, ['Content-Type' => 'text/plain; charset=utf-8'], 'Not Found');
+            return new Result(404, self::HEADERS, 'Not Found');
         }
 
         $response = $ctx->dispatcher()->dispatch($route);
 
         return new Result(
             $response->getStatus(),
-            $response->getHeaders(),
+            self::HEADERS,
             $response->getBody(),
         );
     }

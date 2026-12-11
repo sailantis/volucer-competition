@@ -15,10 +15,11 @@ namespace App\Languages;
 final class Result
 {
     /**
-     * Azera's `Response::getHeaders()` shape: `array<string, list<string>>`, a PSR-7 map, because a
-     * field such as `Set-Cookie` repeats. It is handed to each SDK unchanged — volucer's decoder
-     * accepts a map directly and unfolds it into the wire's `Vec<(String, String)>`, so no
-     * application in this benchmark converts headers.
+     * `array<string, list<string>>` — the PSR-7 shape, because a field such as `Set-Cookie`
+     * repeats and a flat map cannot say that.
+     *
+     * Handed to volucer's decoder unchanged: it accepts a map directly and unfolds it into the
+     * wire's `Vec<(String, String)>`, so no PHP application in this benchmark converts headers.
      *
      * @param array<string, list<string>> $headers
      */

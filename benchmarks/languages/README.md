@@ -251,6 +251,15 @@ boot** and keeps it in memory, so no arm pays a `file_get_contents` / `Path.read
 `Content-Length` is set by the server in front: volucer computes it for an `attach` backend and
 forwards the origin's for an `upstream` one. No arm pays for a header the others do not send.
 
+**Every arm names `Content-Type` itself rather than reading it back from its framework.** Falcon is
+told `resp.content_type`, Roda assigns `response['Content-Type']`, Fastify uses
+`.header('Content-Type', …)`, and the PHP arm uses one constant instead of
+`Response::getHeaders()`. The field is a property of the page, so no arm needs its framework's
+opinion — and leaving the decision to four frameworks would make the header a fifth variable,
+especially as Azera ≥ 0.5 returns `array<string, list<string>>` where an older one returned a flat
+map. PHP's `smoke.php` checks the constant against `Response::text()->getHeaders()` so the two
+cannot drift apart unnoticed.
+
 Nothing else is implemented. Readiness is a 200 on `/text` with the right bytes, and a 404 on
 anything else — which the smoke tests assert separately, because an application that answered the
 payload for every path would satisfy the first check and be measuring a file server.
