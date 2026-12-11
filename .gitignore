@@ -154,7 +154,13 @@ benchmarks/languages/results/cpu-watch-*.peaks
 !benchmarks/languages/results/memory.tsv
 !benchmarks/languages/results/sweep.tsv
 !benchmarks/languages/results/meta.txt
-!benchmarks/languages/results/origin-winner.env
+# **Not** `origin-winner.env`: it names absolute interpreter paths (`/home/<user>/...`), so the
+# committed copy is only valid on the host that wrote it. Committing it means every other host
+# inherits a path that does not exist and `run.sh` refuses to start -- which happened twice here,
+# once on the laptop and once on the bench VM, each time after a `git reset --hard`. It is
+# re-derived by `scripts/sweep-origins.sh` in about 12 minutes and `results/sweep.tsv` — which
+# *is* committed — records what won and why on the publishing host.
+benchmarks/languages/results/origin-winner.env
 # The generated tables, committed beside the rows they came from so a reader does not have
 # to re-run the harness to see what it said.
 !benchmarks/languages/results/report.md
