@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "71e76555a0ae2c60a56cb1be1aabb036",
+    "content-hash": "b5696ca9042fa4520f05fd1d1142c846",
     "packages": [
         {
             "name": "google/protobuf",
@@ -176,7 +176,8 @@
                 "issues": "https://github.com/php-fig/event-dispatcher/issues",
                 "source": "https://github.com/php-fig/event-dispatcher/tree/1.0.0"
             },
-            "time": "2019-01-08T18:20:26+00:00"
+            "time": "2019-01-08T18:20:26+00:00",
+            "published-time": "2019-03-25T15:31:44+00:00"
         },
         {
             "name": "psr/http-factory",
@@ -334,7 +335,8 @@
             "support": {
                 "source": "https://github.com/php-fig/log/tree/3.0.2"
             },
-            "time": "2024-09-11T13:17:53+00:00"
+            "time": "2024-09-11T13:17:53+00:00",
+            "published-time": "2024-09-11T13:21:14+00:00"
         },
         {
             "name": "psr/simple-cache",
@@ -385,7 +387,8 @@
             "support": {
                 "source": "https://github.com/php-fig/simple-cache/tree/3.0.0"
             },
-            "time": "2021-10-29T13:26:27+00:00"
+            "time": "2021-10-29T13:26:27+00:00",
+            "published-time": "2021-10-29T13:27:19+00:00"
         },
         {
             "name": "roadrunner-php/roadrunner-api-dto",
@@ -605,16 +608,16 @@
         },
         {
             "name": "sailantis/azera-framework",
-            "version": "v0.4.0",
+            "version": "v0.8.0-rc.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sailantis/azera-framework.git",
-                "reference": "1409ef1406c1c517247cb44af7aedd32c05c866e"
+                "reference": "fae85d47a7a4c150d7af5a65a28d66611aba02e5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sailantis/azera-framework/zipball/1409ef1406c1c517247cb44af7aedd32c05c866e",
-                "reference": "1409ef1406c1c517247cb44af7aedd32c05c866e",
+                "url": "https://api.github.com/repos/sailantis/azera-framework/zipball/fae85d47a7a4c150d7af5a65a28d66611aba02e5",
+                "reference": "fae85d47a7a4c150d7af5a65a28d66611aba02e5",
                 "shasum": ""
             },
             "require": {
@@ -624,7 +627,7 @@
                 "psr/event-dispatcher": "^1.0",
                 "psr/log": "^3.0",
                 "psr/simple-cache": "^3.0",
-                "sailantis/clarity-engine": "dev-main || ^0.4"
+                "sailantis/clarity-engine": "dev-main || ^0.7 || ^0.8.0-rc.1 || ^0.8.0-rc.2"
             },
             "require-dev": {
                 "illuminate/view": "^10.49",
@@ -686,20 +689,20 @@
                 "issues": "https://github.com/sailantis/azera-framework/issues",
                 "source": "https://github.com/sailantis/azera-framework"
             },
-            "time": "2026-11-09T11:50:01+00:00"
+            "time": "2026-12-08T02:36:04+00:00"
         },
         {
             "name": "sailantis/clarity-engine",
-            "version": "v0.4.2",
+            "version": "v0.8.0-rc.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sailantis/clarity-engine.git",
-                "reference": "83b11ef17c5c46a6d06b397d7d4227eac61b20d8"
+                "reference": "f30f301e3d0ace90d46dfb5e3f1924dd23b4e116"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sailantis/clarity-engine/zipball/83b11ef17c5c46a6d06b397d7d4227eac61b20d8",
-                "reference": "83b11ef17c5c46a6d06b397d7d4227eac61b20d8",
+                "url": "https://api.github.com/repos/sailantis/clarity-engine/zipball/f30f301e3d0ace90d46dfb5e3f1924dd23b4e116",
+                "reference": "f30f301e3d0ace90d46dfb5e3f1924dd23b4e116",
                 "shasum": ""
             },
             "require": {
@@ -752,7 +755,7 @@
                 "issues": "https://github.com/sailantis/clarity-engine/issues",
                 "source": "https://github.com/sailantis/clarity-engine"
             },
-            "time": "2026-11-09T11:40:00+00:00"
+            "time": "2026-12-05T01:20:06+00:00"
         },
         {
             "name": "sailantis/volucer-worker",
@@ -1139,5 +1142,5 @@
         "ext-pdo": "*"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

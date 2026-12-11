@@ -7,12 +7,12 @@
     "php": ">=8.2",
     "ext-mbstring": "*",
     "ext-pdo": "*",
-    "sailantis/azera-framework": "v0.4.0",
-    "sailantis/clarity-engine": "v0.4.2",
+    "nyholm/psr7": "^1.8",
+    "sailantis/azera-framework": "v0.8.0-rc.2",
+    "sailantis/clarity-engine": "^0.8.0-rc.1",
     "sailantis/volucer-worker": "v0.4.1",
-    "spiral/roadrunner-worker": "^3.5",
     "spiral/roadrunner-http": "^3.5",
-    "nyholm/psr7": "^1.8"
+    "spiral/roadrunner-worker": "^3.5"
   },
   "repositories": [
     {
