@@ -497,6 +497,86 @@ process a `php-upstream` run never starts — and nothing said so. It is now lab
 …)`, and an `ephpm jit: … (origin; …)` line was added beside it, so the two states cannot be
 mistaken for one another again.
 
+## `nginx` + ePHPm against `volucer` + `attach`
+
+Asked how nginx fronting ePHPm compares. **ePHPm has no FastCGI listener** — its only modes are
+`worker` and `per_request`, and the binary contains no FCGI accept path — so nginx cannot
+`fastcgi_pass` to it. The stack measured here is therefore nginx **reverse-proxying HTTP** to
+ePHPm (`proxy_pass` + `keepalive 128` in an `upstream` block), which is the only nginx+ePHPm stack
+that exists.
+
+That shape also gives a clean decomposition, because it shares its origin with `php-upstream`:
+
+| | front-end | origin |
+|---|---|---|
+| 1 | nginx | ePHPm |
+| 2 | volucer | ePHPm |
+| 3 | volucer | attach |
+
+1 vs 2 isolates the **front-end** (same origin). 2 vs 3 isolates the **origin** (same front-end).
+
+### Method, and two runs that were thrown away
+
+Every round starts and stops both processes, so no rep inherits a warm origin or a listen queue.
+Four reps, alternating, `c=768`, `wrk -t2` on cores 10-11, server on 0-9 — the recipe this file
+already uses.
+
+**Thrown away: a `c`-sweep that pinned the server to 8 cores and the client to 4 threads.** In it
+nginx *fell* to 47k at `c=1536` while volucer rose to 186k. nginx has no such cliff, and that run
+also counted only nginx's own CPU while ePHPm ran as a separate process — so its `us/req` was the
+proxy's cost, not the stack's.
+
+**Thrown away: three benches back-to-back on one origin.** `volucer -> ePHPm` read 107k / 162k /
+178k at the same concurrency depending on which pass it was, an ordering effect from reusing an
+origin across cells rather than a property of the stack.
+
+### Results, `c=768`, four isolated reps
+
+| stack | rep 1 | rep 2 | rep 3 | rep 4 | median | p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| **`volucer-ephpm`** | 203,164 | 175,908 | 150,685 | 208,079 | **175,908** | 3.01–3.62 ms |
+| `nginx-ephpm` | 163,341 | 166,411 | 162,237 | 166,076 | **163,341** | 3.96–4.14 ms |
+| `volucer-attach` | 125,841 | 121,876 | 123,683 | 123,722 | **123,683** | 5.47–5.67 ms |
+
+**nginx+ePHPm is not the fastest stack here, and neither is volucer+attach — volucer+ePHPm is.**
+Two things follow that are worth separating:
+
+- **nginx is not ahead of volucer as a front-end on this host.** Median 163k against 176k, and
+  nginx's spread is the tighter of the two (162–166k against 151–208k). On a 59-byte proxied page
+  both are front-end-light; the difference is inside the noise `volucer-ephpm` shows.
+- **`attach` is the slowest of the three on this page**, by 20–30%. Its rate follows its children —
+  one request per child — so 96 children is 96 requests in flight, and it stops climbing above
+  ~768 client connections. That is the model, not a defect, but it is the reason this stack does
+  not win here.
+
+### What this does and does not say
+
+- **Does:** on this 12-core VM, a 59-byte constant page, `c=768`, `volucer` fronting an ePHPm
+  origin beats `nginx` fronting the same origin, and both beat `volucer` fronting an `attach` pool.
+- **Does not:** say anything about nginx's advantage on static files, TLS, HTTP/2, compression or
+  many-connection workloads. None of those are in this benchmark, and nginx is not configured for
+  them here.
+- **Not measured:** `us/req` for the nginx stack as a whole. ePHPm runs as a separate process
+  there, so a per-stack CPU figure needs both trees summed; the previous attempt counted only one
+  and was discarded rather than corrected.
+
+### The origin's JIT is now on
+
+`conf/php-upstream.ephpm.toml.template` stamped `opcache_jit = "disable"` under a comment saying the
+two PHP arms must not differ by a setting — so they did. Measured at `c=384, W=96`, 3 rounds, two
+passes: `disable` 102,050 rps / 51.2 µs backend, `function` 104,646 / 49.5, `tracing` 105,112 / 48.6.
+
+It is now **`function`**, not `tracing`. ePHPm warns that PHP's tracing JIT (8.5.5+) dereferences a
+freed `op_array` when it compiles a side trace in a later request and kills the process with no PHP
+error. Measured over six 30-second rounds and two 20-second ones it did survive — 0 errors, 0 origin
+restarts — but `function` is the same speed here (104,646 against 105,112, inside the spread) with no
+crash mode, and this grid runs unattended. A crash that costs one cell is not worth 0.4% the spread
+cannot resolve.
+
+`opcache_jit_buffer_size` is set to `64` — ePHPm reads a bare integer as **megabytes** and refuses a
+`"64M"` string (`invalid type: found string, expected u32`); PHP refuses anything above 2048 on
+x86_64.
+
 ## Reproducing
 
 ```bash

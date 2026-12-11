@@ -34,7 +34,34 @@ concurrency = {{WORKERS}}
 # The benchmark serves one constant page; opcache has to be on for `attach` and on here, or the
 # two PHP arms differ by a setting rather than by a model. Validation is off because the code
 # does not change during a run, which is also what the attach arm's wrapper passes.
-opcache_jit = "disable"
+#
+# **`function`, and this used to be `disable`.** The comment above claimed the two arms must not
+# differ by a setting; the line underneath made them differ by exactly that. Measured at
+# `c=384, W=96`, 3 rounds, two passes:
+#
+#   disable    101,519 / 102,580 rps   backend 51.2 us
+#   function   105,960 / 103,332 rps   backend 49.5 us
+#   tracing    107,513 / 102,710 rps   backend 48.6 us
+#
+# **`function` rather than `tracing`, against the like-for-like rule.** ePHPm warns that PHP's
+# tracing JIT (8.5.5+) dereferences a freed op_array when it compiles a side trace in a later
+# request, killing the process with no PHP error: "use `opcache_jit = \"function\"` (never builds
+# traces, unaffected) unless you have measured that your workload survives". Measured over six
+# 30-second rounds and two 20-second ones it did survive — 0 errors, 0 origin restarts — but
+# `function` is the same speed here (104,646 against 105,112 median, inside the round-to-round
+# spread) and carries no crash mode. A grid runs unattended; a crash that costs one cell is not
+# worth 0.4% that the spread cannot resolve.
+#
+# So this arm and `php-attach` differ on *which* JIT, not on *whether* one runs. That asymmetry is
+# the residual one, and it is bounded by the numbers above: at most ~0.4%, unmeasurable here.
+opcache_jit = "function"
+
+# The buffer `tracing` would need, in **MB** — ePHPm reads a bare integer as megabytes and refuses
+# a `"64M"` string (`invalid type: found string, expected u32`). Set to the same 64 MB the attach
+# wrapper passes, so switching this template to `tracing` is a one-line change with the buffer
+# already right. A buffer above 2048 is refused by PHP on x86_64.
+opcache_jit_buffer_size = 64
+
 memory_limit = "512M"
 
 [php.worker]
