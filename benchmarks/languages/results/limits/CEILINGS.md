@@ -214,6 +214,69 @@ sets it silently runs JIT-off and reports the 84k figure as if it were the 110k 
 been recreated with `opcache.jit=tracing` and a 64 MB buffer, beside a `jit-off` twin, so the two
 cells above are reproducible as written.
 
+## Where a routed request's `dispatch()` goes, and what is recoverable
+
+The bisect above says the regression is `Dispatcher` work. Breaking one `dispatch()` apart answers
+which part of it, and separates what can be recovered from what is the arm's own design.
+
+**First, the pipeline machinery was rebuilt per request.** `buildPipeline()` normalised the global
+middleware list and re-wrapped the chain on every dispatch, for a chain that cannot change. Caching
+it per (controller class, action, groups) — with route-variable routes excluded so the map stays
+bounded, and both registration methods invalidating — gives:
+
+| at `php-attach`, W=32, c=96, t=12, JIT on | rps |
+|---|---:|
+| `v0.8.0-rc.2` | 97,536 / 99,291 / 98,754 |
+| chain cached (now in the framework) | 99,742 / 99,273 / 100,049 |
+| **delta** | **+1.0% to +1.6%** |
+
+In-process the same change is 4,940 → 4,290 ns of `dispatch()` (**−13%**), and a route with two
+global middleware 3,683 → 2,022 ns. The HTTP number is smaller because transport dilutes it, which
+is the same dilution seen throughout this file.
+
+**Second, and larger: this arm pays for middleware its page never uses.** `apps/azera/Bootstrap.php`
+installs two global middleware, as a realistic full-stack app would:
+
+- `SecurityHeadersMiddleware` — sets five response headers.
+- `RequestContextMiddleware` — parses `Accept-Language` and `User-Agent`, runs two `preg_match`
+  calls, and stamps three view variables.
+
+`/echo` reads neither. Removing both from the same framework build:
+
+| at `php-attach`, W=32, c=96, t=12, JIT on | rps |
+|---|---:|
+| with both middleware | 99,709 / 99,907 |
+| with neither | **104,084 / 104,664** |
+| **delta** | **+4.5% to +4.8%** |
+
+That is the single largest recoverable item found, and it is a **benchmark-design** decision rather
+than a framework one: an arm that measures "the framework floor" should not pay for security headers
+and locale detection on a constant-body page, while an arm that measures "a realistic application"
+should. Either is defensible; publishing it without saying which is not. The `/echo` row is currently
+the framework floor and pays for both.
+
+**What is *not* worth recovering, measured rather than assumed:**
+
+| candidate | cost of the check | verdict |
+|---|---:|---|
+| the route's `contexts` check (`?? []` + compare) | **17 ns** of 4,946 | keep it |
+| `finalizeResponse()`'s cookie merge | 5,770 → 5,724 ns when removed | keep it; it is free |
+| per-request `Request` construction | 412 → 473 ns since v0.4.2 (+61 ns) | minor |
+
+**And the two-stage pipeline itself is not the problem.** With the chain cached, the two-stage
+structure costs whatever the middleware costs; the stage split exists so a group middleware can
+reject before the controller is constructed, which is a correctness property (`testGroupMiddlewareRejectsWithoutConstructingTheController`)
+and not a performance one. Collapsing it would save the closure indirection of a chain that is now
+built once, which the numbers above say is in the noise.
+
+**The honest summary of what is left.** After the chain cache and the header index, `dispatch()` is
+~4,290 ns of which the middleware bodies are ~1,700 ns and are application code. What remains in the
+framework is the router match (~750 ns, already the subject of its own cache) and the
+`ResolvedRoute`/controller-resolution path (~700 ns). The `v0.4.2` floor is ~3,400 ns, so **~900 ns
+of dispatch cost is still unrecovered** — it is spread across the two-stage pipeline plumbing and
+per-route context activation rather than concentrated in one call, which is why it took a per-phase
+instrument to see at all.
+
 ### About the `JIT is incompatible with third party extensions` warning
 
 It is **not about these arms, and nothing in this stack overrides `zend_execute_ex`.** It comes from
