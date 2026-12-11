@@ -17,10 +17,15 @@ This run pushes both axes until each arm stops gaining, and then reports where t
 | client mode | `CLIENT_SSH=root@192.168.9.139 CLIENT_TARGET_HOST=192.168.9.138` |
 
 **Both guests are on one physical machine, so co-tenancy had to be measured rather than assumed.**
-It does not interfere: a fixed CPU workload on the server took 2,998 ms idle and 2,995 ms while the
-client pushed 405,043 rps at it, and `steal` stayed at 0.0000% across a 90 s all-core burn. The
-client also has headroom — `wrk` from `.139` reached 309,176 rps against a static probe, and the
-fastest arm here is 105,775.
+It does not interfere at the CPU-scheduling level: a fixed CPU workload on the server took 2,998 ms
+idle and 2,995 ms while the client pushed 405,043 rps at it, and `steal` stayed at 0.0000% across a
+90 s all-core burn. The client also has headroom — `wrk` from `.139` reached 309,176 rps against a
+static probe.
+
+**But CPU co-tenancy is not the same question as the wire, and the wire is not free.** Measuring
+the same arm with and without `CLIENT_SSH` shows the remote client costs 19–22% above ~90k rps.
+See [`WHY-105K-AND-NOT-110K.md`](WHY-105K-AND-NOT-110K.md); the earlier version of this section
+called the client "non-interfering" on the strength of the CPU measurement alone, which was wrong.
 
 `DUR=10s`, `ROUNDS=3`, `WARMUP=3s`, `THREADS=8`, `max_connections=0`.
 
@@ -37,7 +42,8 @@ the ladder on the five arms that climb**, at the worker counts where they peak.
 
 ## Phase 1 — the worker axis at `c=384`
 
-Median rps of three rounds.
+Median rps of three rounds. **Every cell here is `c=384`** — this is the worker axis, not a
+concurrency ladder; the ladder is phase 2.
 
 | arm | W=16 | W=32 | W=64 | where it peaks |
 |---|---:|---:|---:|---|
@@ -103,6 +109,11 @@ Two things changed at once — twice the cores, and a ladder that reaches satura
 a like-for-like replacement for the published grid. What it establishes is the *shape*: at the
 published grid's top rung the origins were nowhere near their ceilings, which is why its
 cross-model ordering flipped depending on whether peak or median was used.
+
+**Read [`WHY-105K-AND-NOT-110K.md`](WHY-105K-AND-NOT-110K.md) before quoting any number above.**
+The remote client costs 19–22% above ~90k rps, so the fastest arms here — `node-upstream` at
+105,775 above all — are **under-measured**. The same arm with `wrk` on this host reaches 132,095 at
+`W=16, c=384`. The cause, the measurements, and the local-versus-remote trade-off are in that file.
 
 **`php-attach` at 77,272 rps against `python-attach` at 38,958** is now a fair comparison in a way
 the old grid's 50,079 / 19,685 was not: both are `attach`, both are climbing, both got the same
