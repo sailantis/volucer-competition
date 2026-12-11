@@ -182,3 +182,16 @@ benchmarks/languages/results/saturation/*.log
 !benchmarks/languages/results/saturation/saturation.tsv
 !benchmarks/languages/results/saturation/saturate.tsv
 !benchmarks/languages/results/saturation/saturate.sorted.tsv
+
+# The limits run (`run-limits.sh` on the 12-core guest) is a fourth deliverable and its own
+# directory. It pushes `WORKERS` and `CONC` until each arm stops gaining, which the published grid
+# cannot do at its `c=64` top rung. One directory per grid: `run.sh` truncates its TSV wherever it
+# is pointed, so `p1-w16`, `p1-w32` and `p1-w64` must not share one. The rows and the write-up are
+# committed; the per-grid `cfg/`, `log/` and `sock/` are scratch.
+benchmarks/languages/results/limits/*/cfg/
+benchmarks/languages/results/limits/*/log/
+benchmarks/languages/results/limits/*/sock/
+benchmarks/languages/results/limits/*/origin-winner.env
+!benchmarks/languages/results/limits/*/languages.tsv
+!benchmarks/languages/results/limits/*/meta.txt
+!benchmarks/languages/results/limits/README.md
