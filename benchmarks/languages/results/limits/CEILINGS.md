@@ -285,6 +285,56 @@ the stored spelling and writes a nested array. **That ~800 ns is the price of th
 and it is the price of cookies**, which cannot be expressed any other way without a lossy join (see
 below).
 
+## The framework floor, and why the languages benchmark is not a faster version of it
+
+`/echo` in this grid and `/text` in `benchmarks/languages/` are both "one route, one constant body",
+so it is tempting to expect the languages benchmark to post a *higher* number. **Measured, it posts
+a lower one**, and the reason matters more than the number.
+
+In-process, same framework build, same instrument:
+
+| app | route | framework cost |
+|---|---|---:|
+| `benchmarks/languages/php` | `/text`, no middleware | **2,150–2,330 ns** |
+| `apps/azera` | `/echo`, `SecurityHeaders` only (now) | 4,242–4,434 ns |
+| `apps/azera` | `/echo`, both middleware (before) | 4,902–5,092 ns |
+
+The languages app is **~1.9× cheaper in framework terms** and has no middleware at all. Its route
+table is also uncached, but a one-route table matches in **180 ns**, so that is not the difference
+either.
+
+**And yet, served:**
+
+| at `CONC=96`, `php-attach`, JIT on | rps |
+|---|---:|
+| languages `/text`, W=32 | 96,400 |
+| languages `/text`, W=96 | 106,772 / 105,982 |
+| `apps/azera` `/echo`, W=96 | **112,968 / 113,190** |
+
+Neither is CPU-bound: `php-attach` uses ~7.5 of 12 cores at W=32 and the backend cost is **33.7 µs
+for both apps** — identical, to two significant figures. The framework difference is real in-process
+(~2,000 ns) but it is **~2% of a request that the transport dominates**, so the two configurations
+land inside each other's noise and the languages arm's smaller worker pool decides the ordering.
+
+**The conclusion is that framework cost is not what this benchmark measures, and it should not be.**
+Its question is "what does `attach` cost against `upstream`, per language", and for that the app has
+to be *identical across languages* rather than *minimal*. That is why the languages app has no
+middleware: a middleware stack would have to be reimplemented in Falcon, Roda and Fastify and
+matched line for line, and the first thing it would do is make four arms less comparable in order to
+make one number bigger. The framework floor is measured here, in this grid, where every arm is the
+same application.
+
+**What this grid changed as a result.** `RequestContextMiddleware` was running globally even though
+it only stamps view variables, so `/echo` was paying for two header reads and two `preg_match` calls
+it never used. It is now scoped to the routes that render a view (`view-context` group), which is
+**+2.4% on `/echo`** — 98,444 → 100,885 rps — with the pages verified unchanged. `SecurityHeaders`
+stays global, because every page needs its response headers.
+
+**One thing deliberately not done.** The 100-route filler table exists so `Router::match()` pays a
+realistic search cost, and it is cached through `cached()`. Making `/echo` use a one-route table
+would add a few thousand rps and would measure a router nobody ships.
+
+
 ## A header change that measured worse, and was reverted
 
 `v0.8.0-rc.2`'s `Response` constructor lowercases every field and builds a lookup index that a
