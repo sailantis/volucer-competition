@@ -113,14 +113,40 @@ where the upstream path proxies a socket, so it is not comparable without contro
 
 **Two things this investigation ruled out, by measurement rather than argument:**
 
-- **JIT.** `matrix.sh`'s log says it outright: `JIT is incompatible with third party extensions that
-  override zend_execute_ex(). JIT disabled.` Enabling `opcache.jit=tracing` and a 64 MB buffer made
-  no difference (83,366 rps against 83,192 with it off), because the extension set vetoes it
-  regardless of the ini.
+- **JIT.** Measured properly and it makes no difference here: with `opcache.enable_cli=1`,
+  `opcache.jit=tracing` and a 64 MB buffer the arm gives 83,366 rps against 83,192 with JIT off. JIT
+  *is* running in the fork model — a probe shows `enabled=true on=true` in both the master and its
+  forked child — so this is a null result, not a blocked feature.
 - **`opcache.enable_cli=0` in the fork model.** `run.sh` sets it deliberately — a forked child
   inherits the master's bytecode, so opcache in a child only pays to write a segment it never reads.
   Measured with it on and off at the exact `/echo` cell: 84,191 / 84,553 (on) against
   83,951 / 83,192 (off). No effect, and the flag is doing what its comment claims.
+
+### About the `JIT is incompatible with third party extensions` warning
+
+It is **not about these arms, and nothing in this stack overrides `zend_execute_ex`.** It comes from
+`php-cgi`, which the harness probes while printing its header because the `spawn_cgi` and fpm arms
+need it:
+
+```
+/etc/php/8.5/cgi/conf.d/20-xdebug.ini  ->  zend_extension=xdebug.so
+```
+
+The CLI SAPI — which is what every `attach` and `worker` arm actually runs under — has **no xdebug**,
+reports `JIT => On`, and lists `Zend OPcache` as its only Zend extension. So the warning was
+cosmetic for these rows, and reading it as "JIT is off in our measurement" would have been wrong in
+both directions: it was the wrong SAPI, and the right SAPI was already using JIT.
+
+Two things follow that are worth knowing before reproducing any JIT figure:
+
+- **`/home/competition/jit-on` no longer exists**, and that is the directory
+  `docs/framework-cost.md` says supplies JIT via `PHP_INI_SCAN_DIR`. A reproduction that relies on it
+  silently runs with JIT off. It is not needed on this build: `-d opcache.jit=tracing` alone yields
+  `enabled=true on=true`.
+- **The two harnesses differ on opcache for the attach arm.** `matrix.sh`'s `on` mode uses
+  `opcache.enable_cli=1`; `run.sh` uses `opcache.enable_cli=0` for the supervisor. With opcache off,
+  JIT cannot run at all — so a JIT-on comparison has to override the wrapper, as the measurement
+  above does.
 
 ## `110,321` and `84,000` are not the same `/echo`
 
