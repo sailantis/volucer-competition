@@ -484,10 +484,41 @@ ROUNDS=1 CONC=32 DUR=3s bash scripts/run.sh    # a quick real run
 | `WARMUP` | `2s` | first touch, discarded |
 | `THREADS` | `nproc` | wrk threads, fixed across cells, clamped to `-c` |
 | `WORKERS` | `nproc` | processes per arm: dialled connections *and* forked children on `attach`, origin workers on `upstream` |
+| `PHP_JIT` | `on` | whether the PHP arms run with OPcache's JIT compiler — see below |
+| `PHP_JIT_MODE` | `tracing` when on, `disable` when off | `opcache.jit`; override to pin a mode |
+| `PHP_JIT_BUFFER` | `64M` when on, `0` when off | `opcache.jit_buffer_size` |
 | `VOLUCER` | `$HOME/volucer-bench/target/release/volucer` | the binary under test |
 | `ARMS` | all nine | a comma list, for measuring one pair or one language |
 | `ROUND_ROBIN` | `1` | interleave arms and rotate which goes first |
 | `RUNDIR` | `benchmarks/languages/results` | TSV, meta, logs, stamped configs |
+
+### `PHP_JIT`, and why the default changed
+
+`PHP_JIT` is `on` by default so that a languages run is comparable with the published `/echo`
+matrix, which runs with JIT on. The two harnesses had silently diverged: `matrix.sh` uses
+`opcache.enable_cli=1` plus `PHP_INI_SCAN_DIR`, while this one set `opcache.enable_cli=0` for the
+attach supervisor — and with opcache off, the JIT buffer is never initialised, so every forked child
+ran interpreted. `PHP_JIT=off` reproduces a pre-JIT run; the supervisor wrapper's probe fails the run
+if the requested state did not take effect, because a JIT flag that silently does nothing is invisible
+in every column of `results/languages.tsv`.
+
+The size of the effect depends on how much application work a page does, and both halves are measured
+in [`results/limits/CEILINGS.md`](results/limits/CEILINGS.md):
+
+| page | JIT off | JIT on | effect |
+|---|---:|---:|---:|
+| `/text` (this benchmark: one route, constant body) | 82,927 | 83,242 | **+0.4%** |
+| `/echo` (`apps/azera`: 119 routes, full framework boot) | 84,218 | 98,837 | **+17.4%** |
+
+A one-route constant-body page has no loop for tracing to compile, so JIT cannot help it. That is
+also why this benchmark's own rows are *not* invalidated by the change: for `/text` the difference is
+inside the round-to-round spread. It matters when a languages row is compared against a published
+`/echo` figure, which is the case that motivated the default.
+
+On `/text` the change is mostly visible in the backend column rather than the rate: backend CPU drops
+from ~51.8 µs to ~33.7 µs per request, so the arm is genuinely cheaper per request even where the
+rate does not move.
+
 
 `WORKERS` is added to `CONC` if it is not already there, because `c = WORKERS` is the only cell
 where all three concurrency models have the same number of requests in flight. A run cannot
