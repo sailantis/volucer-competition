@@ -1,19 +1,19 @@
 language	server	status	median_rps	conc	rounds	min_rps	max_rps
-python	gunicorn	OK	12813.07	64	3	12763.02	12821.06
-python	granian	OK	55470.12	64	3	54579.40	55707.63
+python	gunicorn	OK	24563.61	64	3	24119.22	24593.35
+python	granian	OK	56528.90	64	3	56442.36	56953.45
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	34263.32	64	3	34240.57	34563.24
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:24:25.282454Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:25:28.411489Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	granian	OK	54263.03	64	3	54160.75	54494.07
+ruby	puma	OK	33945.12	64	3	33899.66	34036.38
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-11T01:37:40.901894Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-11T01:38:43.019231Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+python	granian	OK	58039.48	64	3	56835.91	58950.71
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	34494.92	64	3	33898.51	34709.09
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:27:40.982497Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:28:44.088559Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	gunicorn	OK	12682.53	64	3	12312.27	12740.73
+ruby	puma	OK	33746.42	64	3	33626.37	33973.92
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-11T01:40:54.543774Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-11T01:41:56.661485Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+python	gunicorn	OK	24195.11	64	3	24161.47	24281.20
 python	uvicorn	INCOMPATIBLE	0	0	0	0	ASGI only; this arm's framework is WSGI (Falcon)
-ruby	puma	OK	34447.86	64	3	34094.17	34735.04
-ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-10T15:30:56.646640Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-10T15:31:59.732093Z ERROR volucer: /usr/bin/ruby exited during startup with exit status: 1 
-python	gunicorn	OK	12745.88	64	3	12726.68	12800.56
-python	granian	OK	55165.71	64	3	54164.64	55470.71
+ruby	puma	OK	34495.93	64	3	34295.95	34605.18
+ruby	falcon	NOT-STARTED	0	0	0	0	2026-12-11T01:44:08.454734Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+ruby	agoo	NOT-STARTED	0	0	0	0	2026-12-11T01:45:10.536868Z ERROR volucer: /home/competition/ruby-3.3.14/bin/ruby exited during startup with exit status: 1 
+python	gunicorn	OK	24319.63	64	3	24219.67	24428.31
+python	granian	OK	59589.52	64	3	59416.03	60105.58
