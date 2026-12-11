@@ -573,7 +573,12 @@ preflight() {
         # Recorded because a JIT flag that did not take effect is invisible in every column of the
         # TSV, and it is worth 17.4% on /echo. The value comes from the supervisor wrapper's own
         # probe — the same process the arm runs — not from an ini query made here.
-        echo "  php jit:     ${JIT_STATE:-(not probed: no attach arm)}   (PHP_JIT=$PHP_JIT, mode=$PHP_JIT_MODE)"
+        #
+        # **It describes `php-attach` only**, and saying so is a correction rather than pedantry:
+        # the line used to read "php jit" for every run, so a `php-upstream`-only run printed
+        # `jit-on` while the ePHPm origin it actually measured was stamped `opcache_jit =
+        # "disable"`. The two arms' JIT states come from two different places and can disagree.
+        echo "  php jit:     ${JIT_STATE:-(not probed: no attach arm)}   (attach child; PHP_JIT=$PHP_JIT, mode=$PHP_JIT_MODE)"
         "$PYTHON" --version 2>&1 | head -1 | sed 's/^/  python:      /'
         "$RUBY" --version 2>/dev/null | head -1 | sed 's/^/  ruby:        /'
         "$NODE" --version 2>/dev/null | head -1 | sed 's/^/  node:        /'
@@ -582,6 +587,10 @@ preflight() {
         # Recording only one of them would leave the two PHP arms' interpreters unaccounted for.
         if [ -n "$EPHPM" ]; then
             "$EPHPM" --version 2>/dev/null | head -1 | sed 's/^/  ephpm:       /'
+            # The origin's JIT mode, read from the template it will be stamped from. Without this
+            # the only JIT figure in `meta.txt` is the attach child's, which is a different
+            # process and may disagree — see the note on `php jit` above.
+            echo "  ephpm jit:   $(awk -F' *= *' '/^opcache_jit/ {gsub(/"/, "", $2); print $2; f=1} END{if (!f) print "(unset: ephpms own default)"}' "$BENCH/conf/php-upstream.ephpm.toml.template") (origin; stamped into php-upstream.ephpm.toml)"
         else
             echo "  ephpm:       (not set; php-upstream cannot start)"
         fi

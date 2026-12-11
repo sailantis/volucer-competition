@@ -421,6 +421,82 @@ Two things follow that are worth knowing before reproducing any JIT figure:
   above does. On this build `-d opcache.jit=tracing` alone is enough; `-d opcache.enable_cli=1` is
   what makes it take effect, and `jit-on` is only needed because `run.sh`'s wrapper overrides it.
 
+## `php-attach` against `php-upstream`, and the three variables that are not the transport
+
+Asked to compare the two PHP arms again. **They are not a clean transport comparison**, and the
+reasons are measurable rather than arguable.
+
+Both at the same cell — `c=384`, `W=96`, `SERVER_CPUS=0-9`, `CLIENT_CPUS=10-11`, `THREADS=2`,
+interleaved, 5 rounds per cell, 3 passes:
+
+| arm | pass 1 | pass 2 | pass 3 | backend µs | front µs | cores |
+|---|---:|---:|---:|---:|---:|---:|
+| `php-attach` | 113,576 | 114,807 | 113,609 | **34.4** | 40.0 | 8.45 |
+| `php-upstream` | 102,339 | 102,848 | 103,284 | **50.7** | 29.3 | 8.25 |
+
+Median of the three passes' medians: **113,609 against 102,848, which is 10.5%.**
+
+`php-attach` is **~10.5% ahead**, and both gates pass with identical bytes.
+
+### `c=96` flatters `attach` and must not be used for this pair
+
+At `c=96` the same arms read 111.6k against 67.0k — a 40% gap that is an artifact. `php-upstream`
+there used **6.4 of 10 cores** with `p50 = 1.3 ms`, and Little's law on 96 origin workers gives
+`96 / 0.0013 ≈ 73,800`, which is the measured rate. It was limited by in-flight requests, not by
+CPU. `attach` does not show this because its rate follows its *children* (1 request each, 96
+children) rather than its origins. **A pair where one arm is concurrency-limited and the other is
+not is not a measurement of either.**
+
+### Variable 1 — the origin's JIT is off, and the attach child's is on
+
+`conf/php-upstream.ephpm.toml.template` stamps `opcache_jit = "disable"`, while the attach child
+runs `opcache.jit=tracing` with a 64 MB buffer. The template's own comment says this must not
+happen — *"opcache has to be on for `attach` and on here, or the two PHP arms differ by a setting
+rather than by a model"* — and then the setting underneath contradicts it.
+
+Measured at `c=384, W=96`, 3 rounds, two passes:
+
+| origin `opcache_jit` | pass 1 rps | pass 2 rps | backend µs |
+|---|---:|---:|---:|
+| `disable` (current) | 101,519 | 102,580 | 51.2 |
+| `function` | 105,960 | 103,332 | 49.5 |
+| `tracing` (matches attach) | 107,513 | 102,710 | 48.6 |
+
+**~2–4% of the gap, not all of it.** Worth fixing on principle; not the explanation.
+
+### Variable 2 — two different PHP builds
+
+| | PHP |
+|---|---|
+| attach child (`$PHP`) | **8.5.11** |
+| ePHPm's linked Zend (`ephpm 0.20.1`) | **8.5.13** |
+
+Neither arm is "the PHP arm" of a single build. This is not adjusted for, and should be read as a
+caveat on the µs columns rather than a correction to them.
+
+### Variable 3 — the backend µs measure different things
+
+The 16.3 µs gap (34.4 → 50.7) is where the answer is, and it is not simply "ePHPm is slower":
+
+- **`attach`'s backend µs is the forked child's own CPU** — fork overhead, the frame round trip, and
+  the `to_cgi`-free path a child takes.
+- **`upstream`'s is the ePHPm origin's**, which parses a real HTTP request, runs `parse_url` on the
+  URI, and re-serialises a response — while the proxy's own HTTP handling is charged to *front*
+  (29.3 µs against attach's 40.0 µs, since attach's front does the relay and the frame work).
+
+So the two columns are not two prices for one thing; they are two different splits of the same
+request. Summing them gives 74.4 µs (attach) against 80.0 µs (upstream), which is the honest
+per-request comparison and is a **7.5% difference**, not 10.5% — the rest of the rate gap is the
+slightly lower core utilisation on the upstream side.
+
+### The meta line that hid all of this
+
+`preflight` printed `php jit: … jit-on` for **every** run, including a `php-upstream`-only run
+whose origin was JIT-disabled. `JIT_STATE` comes from the attach supervisor wrapper's probe — a
+process a `php-upstream` run never starts — and nothing said so. It is now labelled `(attach child;
+…)`, and an `ephpm jit: … (origin; …)` line was added beside it, so the two states cannot be
+mistaken for one another again.
+
 ## Reproducing
 
 ```bash
