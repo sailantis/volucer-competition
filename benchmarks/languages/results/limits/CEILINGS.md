@@ -145,16 +145,74 @@ get wrong". Every number in this file above was **JIT-off**, because `run.sh` se
 So the 110k → 84k "regression" was partly a configuration comparison, not a performance one. At the
 same settings, `/echo` still reaches **98,837**, and the remaining gap to 110,321 is **10.4%**.
 
-That residue is **version drift and it is unresolved.** The 110k run was `volucer 0.4.1` with
-`azera 0.3.1`; this is `volucer 0.8.0` with `azera 0.8.0-rc.2`. I could not bisect it: installing
-`azera v0.3.1` (which needs `clarity-engine ^0.4`) makes `apps/azera/Bootstrap.php` fail to boot,
-because that Bootstrap is written against rc.2. Isolating it needs a checkout of the repo at
-`0f6c90e`, not a dependency downgrade.
+That residue is **version drift, and it is now bisected.** The 110k run was `volucer 0.4.1` with
+`azera 0.3.1`; this is `volucer 0.8.0` with `azera 0.8.0-rc.2`.
 
-**One trap that made this hard to reproduce:** `/home/competition/jit-on` — the directory that
-document names as JIT's source — **did not exist** on this host. A reproduction that sets
-`INI_SCAN_DIR` to it silently runs JIT-off and reports the 84k figure as if it were the 110k one.
-It has been recreated with `opcache.jit=tracing` and a 64 MB buffer, beside a `jit-off` twin.
+The earlier version of this section said the bisect was impossible because installing
+`azera v0.3.1` makes `apps/azera/Bootstrap.php` fail to boot. That is true of a *dependency
+downgrade*, and it is the wrong instrument. What works is holding the **application** fixed and
+swapping only the framework sources under the same composer autoloader: the app tree is a copy of
+this checkout with `vendor/sailantis/azera-framework` and `vendor/sailantis/clarity-engine` replaced
+by symlinks to per-tag clones. `BenchApp`, `Bootstrap`, the route table, the autoloader and the
+data are then identical in every cell, and the framework version is the only variable.
+
+Two instruments, two questions. In-process (one warmed boot, N dispatches of `GET /echo`, no
+server, no transport) says *where in the framework* the cost is; the real harness says *how much
+survives transport*.
+
+**In-process, `GET /echo` through the real `BenchApp::dispatch()`:**
+
+| framework | ns/request | `Dispatcher` | header ctor |
+|---|---:|---:|---:|
+| v0.4.0 | 3,613 | — | — |
+| v0.4.2 | 3,583 | 3,388 | 65 |
+| **v0.5.0** | **4,970** | **4,761** | 191 |
+| v0.6.0 | 4,884 | — | 189 |
+| v0.7.0 | 4,843 | — | 188 |
+| v0.8.0-rc.2 | 4,924 | 5,055 | 189 |
+
+**The entire regression is `v0.4.2 → v0.5.0`, +39%, and nothing after it moves.** `v0.6.0` through
+`rc.2` are flat within noise. Two commits in that range carry it, both in `v0.5.0`:
+
+- `caa998e` — the cookie refactor. Adds `Response::finalize()` to `dispatch()`, which resolves the
+  per-request `Cookies` jar and merges it onto every response.
+- `05abc69` — store response headers by field name. The constructor begins lowercasing every field
+  and building `$headerIndex`.
+
+**`Dispatcher` is the cost centre, not headers.** 3,388 → 4,761 ns is +1,373 of the ~1,390 ns step;
+`Request` construction adds 61 ns and the header constructor 126 ns. The `finalizeResponse()` cookie
+merge was measured by removing it entirely: **5,770 → 5,724 ns, i.e. nothing**, because the bench app
+never creates a jar, so `serviceInstances[Cookies::class]` is never populated and the merge is
+skipped by the `!== null` guard. What is left is the two-stage middleware pipeline and the per-route
+context activation those commits introduced.
+
+**Through the real harness** (`php-attach`, W=32, c=96, t=12, JIT on, 3 rounds per cell), the same
+three trees:
+
+| framework | rps | vs `v0.4.2` |
+|---|---:|---:|
+| v0.4.2 | 104,250 | — |
+| v0.5.0 | 101,250 | −3.0% |
+| v0.8.0-rc.2 | 101,000 | −4.1% |
+
+So the in-process 39% is **diluted to 4.1%** by transport, which is exactly why the arm-level
+regression read as unexplained. It is not a mystery and it is not volucer: it is one minor release
+of the framework, and it is dispatch work.
+
+**A cheaper header representation exists and is not worth much.** `v0.8.0-rc.2`'s constructor builds
+a lowercased index that a constructed-and-read response never uses. Making the index lazy and
+normalising with `(array)` alone drops a one-header response's constructor from **150 ns to 99 ns**
+(measured in a single file so both variants share one JIT state — separate files do *not* compare,
+because the JIT compiles them differently and produced 8,400 ns for byte-identical code). At HTTP
+level that is **100,943 against 101,273 rps, inside the 2% spread**: 50 ns is 0.05% of the request.
+It is committed in the framework because it is strictly less work for an identical result, not
+because it recovers anything.
+
+**One measurement trap worth recording.** `PHP_INI_SCAN_DIR=/home/competition/jit-on` — the directory
+`docs/framework-cost.md` names as JIT's source — **did not exist** on this host. A reproduction that
+sets it silently runs JIT-off and reports the 84k figure as if it were the 110k one. It has since
+been recreated with `opcache.jit=tracing` and a 64 MB buffer, beside a `jit-off` twin, so the two
+cells above are reproducible as written.
 
 ### About the `JIT is incompatible with third party extensions` warning
 
@@ -173,14 +231,11 @@ both directions: it was the wrong SAPI, and the right SAPI was already using JIT
 
 Two things follow that are worth knowing before reproducing any JIT figure:
 
-- **`/home/competition/jit-on` no longer exists**, and that is the directory
-  `docs/framework-cost.md` says supplies JIT via `PHP_INI_SCAN_DIR`. A reproduction that relies on it
-  silently runs with JIT off. It is not needed on this build: `-d opcache.jit=tracing` alone yields
-  `enabled=true on=true`.
 - **The two harnesses differ on opcache for the attach arm.** `matrix.sh`'s `on` mode uses
   `opcache.enable_cli=1`; `run.sh` uses `opcache.enable_cli=0` for the supervisor. With opcache off,
   JIT cannot run at all — so a JIT-on comparison has to override the wrapper, as the measurement
-  above does.
+  above does. On this build `-d opcache.jit=tracing` alone is enough; `-d opcache.enable_cli=1` is
+  what makes it take effect, and `jit-on` is only needed because `run.sh`'s wrapper overrides it.
 
 ## Reproducing
 
