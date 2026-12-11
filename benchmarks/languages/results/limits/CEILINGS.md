@@ -257,25 +257,42 @@ the framework floor and pays for both.
 
 **What is *not* worth recovering, measured rather than assumed:**
 
-| candidate | cost of the check | verdict |
+| candidate | cost | verdict |
 |---|---:|---|
 | the route's `contexts` check (`?? []` + compare) | **17 ns** of 4,946 | keep it |
-| `finalizeResponse()`'s cookie merge | 5,770 → 5,724 ns when removed | keep it; it is free |
+| `finalizeResponse()`'s cookie merge | 5,770 → 5,724 ns when removed | keep it; free |
 | per-request `Request` construction | 412 → 473 ns since v0.4.2 (+61 ns) | minor |
 
-**And the two-stage pipeline itself is not the problem.** With the chain cached, the two-stage
-structure costs whatever the middleware costs; the stage split exists so a group middleware can
-reject before the controller is constructed, which is a correctness property (`testGroupMiddlewareRejectsWithoutConstructingTheController`)
-and not a performance one. Collapsing it would save the closure indirection of a chain that is now
-built once, which the numbers above say is in the noise.
+**And the two-stage pipeline itself is not the problem.** With the chain cached, the two no-op
+middleware that `phases3.php` wraps cost **+469 ns**, against **+521 ns** for the single-stage
+pipeline on `v0.4.2`. The stage split is now free; it exists so group middleware can reject before
+the controller is constructed, which is a correctness property
+(`testGroupMiddlewareRejectsWithoutConstructingTheController`), not a performance one. Collapsing it
+would save the closure indirection of a chain that is built once, which these numbers put in the
+noise.
 
-**The honest summary of what is left.** After the chain cache and the header index, `dispatch()` is
-~4,290 ns of which the middleware bodies are ~1,700 ns and are application code. What remains in the
-framework is the router match (~750 ns, already the subject of its own cache) and the
-`ResolvedRoute`/controller-resolution path (~700 ns). The `v0.4.2` floor is ~3,400 ns, so **~900 ns
-of dispatch cost is still unrecovered** — it is spread across the two-stage pipeline plumbing and
-per-route context activation rather than concentrated in one call, which is why it took a per-phase
-instrument to see at all.
+### A header change that measured worse, and was reverted
+
+`v0.8.0-rc.2`'s `Response` constructor lowercases every field and builds a lookup index that a
+constructed-and-read response never uses. Making that index lazy looks like an obvious win, and it
+is — **on the wrong path**. The three representations, in one file so they share a JIT state:
+
+| constructor + five `setHeader` (what `SecurityHeadersMiddleware` does) | rc.2 eager | **lazy index** | lowercase-keyed |
+|---|---:|---:|---:|
+| cost of the middleware | **+465 ns** | **+866 ns** | +619 ns |
+| plain `ctor` + `getHeaders` (no middleware) | 182 ns | 133 ns | 231 ns |
+
+The lazy index is cheapest when a response is only built and read, and **~400 ns/request more
+expensive** on the path this arm actually takes, because a middleware that sets five headers pays
+for the index build and then five times for keeping it coherent. It was committed on the strength of
+the plain-path number alone and **reverted** (`aa7ced3`) once the middleware path was measured. The
+lesson is the measurement, not the code: the lifecycle a change is priced on has to be the lifecycle
+the workload performs.
+
+**The lesson for anything else tried here.** The remaining ~900 ns is not a single call. `echo.php`
+now reports 3,533–3,688 ns (`v0.4.2`), 4,916–5,116 (`rc.2`) and 4,475–4,582 (chain cached), so
+**~940 ns is still spread across `ResolvedRoute` construction and per-route context activation** —
+each small, none dominant, which is why it took a per-phase instrument to see at all.
 
 ### About the `JIT is incompatible with third party extensions` warning
 
