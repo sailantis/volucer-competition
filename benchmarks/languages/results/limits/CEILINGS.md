@@ -263,15 +263,29 @@ the framework floor and pays for both.
 | `finalizeResponse()`'s cookie merge | 5,770 → 5,724 ns when removed | keep it; free |
 | per-request `Request` construction | 412 → 473 ns since v0.4.2 (+61 ns) | minor |
 
-**And the two-stage pipeline itself is not the problem.** With the chain cached, the two no-op
-middleware that `phases3.php` wraps cost **+469 ns**, against **+521 ns** for the single-stage
-pipeline on `v0.4.2`. The stage split is now free; it exists so group middleware can reject before
-the controller is constructed, which is a correctness property
+**And the two-stage pipeline itself is not the problem.** With the chain cached, wrapping two no-op
+middleware costs **+520–619 ns**, against **+508 ns** for the single-stage pipeline on `v0.4.2` — the
+same number. The stage split is now free; it exists so group middleware can reject before the
+controller is constructed, which is a correctness property
 (`testGroupMiddlewareRejectsWithoutConstructingTheController`), not a performance one. Collapsing it
 would save the closure indirection of a chain that is built once, which these numbers put in the
 noise.
 
-### A header change that measured worse, and was reverted
+**But a header-setting middleware is genuinely more expensive than it was**, and that is the real
+cost inside those +1,700 ns:
+
+| in-process, single tree, `phases3.php` | v0.4.2 | rc.2 (+ chain cache) |
+|---|---:|---:|
+| `SecurityHeadersMiddleware` (5 × `setHeader`) | +458 ns | **+1,176 … +1,343 ns** |
+| `RequestContextMiddleware` | +641 ns | +896 … +1,100 ns |
+
+`v0.4.2` kept a flat `name => value` map, so `setHeader` was one array assignment. `v0.5.0` moved to
+`name => list<string>` to support repeated fields, so `setHeader` now lowercases the name, looks up
+the stored spelling and writes a nested array. **That ~800 ns is the price of the multi-value model —
+and it is the price of cookies**, which cannot be expressed any other way without a lossy join (see
+below).
+
+## A header change that measured worse, and was reverted
 
 `v0.8.0-rc.2`'s `Response` constructor lowercases every field and builds a lookup index that a
 constructed-and-read response never uses. Making that index lazy looks like an obvious win, and it
