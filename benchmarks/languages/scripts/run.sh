@@ -206,6 +206,40 @@ fi
 # debugger.
 INI_SCAN_DIR="${INI_SCAN_DIR:-}"
 
+# Whether the PHP arms run with OPcache's JIT compiler.
+#
+# **`on` by default, because that is what the published `/echo` matrix runs.** The two harnesses
+# had silently diverged: `matrix.sh` uses `opcache.enable_cli=1` and supplies JIT through
+# `PHP_INI_SCAN_DIR`, while this one set `opcache.enable_cli=0` for the attach supervisor — and with
+# opcache off, JIT cannot run at all. A `/echo` cell measured here then read 84,218 rps against
+# 98,837 for the identical server and settings, and that 17.4% gap looked like a regression when it
+# was a configuration difference. Interleaved, three rounds each: JIT off 84,218 / 83,858 / 84,954,
+# JIT on 98,837 / 98,740 / 99,100.
+#
+# The difference is application work, not the transport. JIT is worth **nothing** on this
+# benchmark's own `/text` — three interleaved rounds across opcache-off, opcache-on and
+# opcache+JIT gave medians of 82,927 / 82,782 / 83,242, a 0.4% spread, because a one-route
+# constant-body page has no loop for tracing to compile. It is worth +17.4% on `/echo`, which
+# dispatches through `apps/azera`'s 119-route table. Both are recorded in
+# `benchmarks/languages/results/limits/CEILINGS.md`.
+#
+# So this is off by default only if you ask for it. `PHP_JIT=off` reproduces a pre-JIT run, and the
+# probe in `write_php_supervisor_wrapper` fails the run if the setting did not take effect — a JIT
+# flag that silently does nothing is how the 17.4% went unnoticed the first time.
+PHP_JIT="${PHP_JIT:-on}"
+
+# What `PHP_JIT=on` means: the tracing compiler, with a buffer large enough for a framework boot.
+#
+# `tracing` rather than `function` because tracing compiles hot *loops* — a router's match loop, a
+# dispatcher's iteration — which is where `/echo`'s 17.4% comes from. Both are overridable so a
+# bisect can pin a mode rather than edit this file.
+PHP_JIT_MODE="${PHP_JIT_MODE:-$([ "$PHP_JIT" = "on" ] && echo tracing || echo disable)}"
+PHP_JIT_BUFFER="${PHP_JIT_BUFFER:-$([ "$PHP_JIT" = "on" ] && echo 64M || echo 0)}"
+
+# Proved by the supervisor wrapper's own probe and printed in `meta.txt`. Empty until then, and
+# `${JIT_STATE:-...}` in the preflight so `set -u` is satisfied before an attach arm is started.
+JIT_STATE=""
+
 RUNDIR="${RUNDIR:-$BENCH/results}"
 TEXT="$BENCH/text.txt"
 # CONTENT_TYPE comes from lib.sh so the gate and the harness cannot disagree about it.
@@ -536,6 +570,10 @@ preflight() {
         echo "  kernel:      $(uname -sr)"
         echo "  filesystem:  $(stat -f -c '%T' "$ROOT" 2>/dev/null) at $ROOT"
         "$PHP" --version 2>/dev/null | head -1 | sed 's/^/  php:         /'
+        # Recorded because a JIT flag that did not take effect is invisible in every column of the
+        # TSV, and it is worth 17.4% on /echo. The value comes from the supervisor wrapper's own
+        # probe — the same process the arm runs — not from an ini query made here.
+        echo "  php jit:     ${JIT_STATE:-(not probed: no attach arm)}   (PHP_JIT=$PHP_JIT, mode=$PHP_JIT_MODE)"
         "$PYTHON" --version 2>&1 | head -1 | sed 's/^/  python:      /'
         "$RUBY" --version 2>/dev/null | head -1 | sed 's/^/  ruby:        /'
         "$NODE" --version 2>/dev/null | head -1 | sed 's/^/  node:        /'
@@ -679,19 +717,27 @@ WRAPPER
 # pool forks children, and the arm answers two requests and then stalls forever. Measured here,
 # that is exactly what happened before this variable was set.
 #
-# **`opcache.enable_cli=0`.** The forked children inherit the bytecode the master compiled, so
-# opcache in a child only pays to *write* a shared segment it never reads back — and a child that
-# wrote to a segment the next child inherits is a cache that changes under a running pool. Off is
-# the honest setting for the fork model: what `attach` saves is the compile in the master, not the
-# cache in the child.
+# **`opcache.enable_cli` follows `PHP_JIT`, and it used to be `0` unconditionally.** The reasoning
+# was that a forked child inherits the bytecode the master compiled, so opcache in a child only pays
+# to *write* a shared segment it never reads back. That is true of the *bytecode cache* and it is
+# why the master still compiles before the fork. It is **not** true of the JIT: with
+# `enable_cli=0` the engine never initialises the JIT buffer at all, so a forked child silently ran
+# interpreted. Turning it on is worth +17.4% on `/echo` — see `PHP_JIT` above for the numbers.
 write_php_supervisor_wrapper() {
     PHP_SUPERVISOR_WRAPPER="$CFG/php-attach-supervisor"
     local scan=""
     [ -n "$INI_SCAN_DIR" ] && scan="PHP_INI_SCAN_DIR=$INI_SCAN_DIR"
+    # `opcache.enable_cli=1` only when the run asked for JIT: the JIT is initialised by the same
+    # flag that enables opcache on the CLI SAPI, so asking for one without the other is the state
+    # that produced a silent 17.4% difference between two harnesses.
+    local oc=0
+    [ "$PHP_JIT" = "on" ] && oc=1
     cat > "$PHP_SUPERVISOR_WRAPPER" <<WRAPPER
 #!/bin/sh
 exec env GRPC_ENABLE_FORK_SUPPORT=1 $scan $PHP \\
-    -d opcache.enable_cli=0 -d memory_limit=512M -d date.timezone=UTC -d display_errors=0 "\$@"
+    -d opcache.enable_cli=$oc -d opcache.validate_timestamps=0 \\
+    -d opcache.jit=$PHP_JIT_MODE -d opcache.jit_buffer_size=$PHP_JIT_BUFFER \\
+    -d memory_limit=512M -d date.timezone=UTC -d display_errors=0 "\$@"
 WRAPPER
     chmod +x "$PHP_SUPERVISOR_WRAPPER"
 
@@ -701,15 +747,30 @@ WRAPPER
     #
     # A probe *file* rather than `-r`: the wrapper's `exec env NAME=value php` line is part of what
     # is being checked, and a probe that bypassed it would pass while the wrapper was wrong.
+    #
+    # The probe runs a hot loop before reading `opcache_get_status()`, because the JIT reports
+    # `enabled` without having compiled anything — the honest question is whether the engine
+    # *ran*, and a page too small to trace would answer "yes" to the wrong one.
     local out
-    printf '<?php echo (extension_loaded("grpc") ? "grpc" : "nogrpc"), ":", getenv("GRPC_ENABLE_FORK_SUPPORT") ?: "unset", ":", @opcache_get_status(false) ? "oc-on" : "oc-off";' \
+    printf '<?php function hott($n){$s=0;for($i=0;$i<$n;$i++){$s+=($i*31)%%7;}return $s;} for($i=0;$i<20000;$i++){hott(80);} $j=@opcache_get_status(false)["jit"]??null; echo (extension_loaded("grpc") ? "grpc" : "nogrpc"), ":", getenv("GRPC_ENABLE_FORK_SUPPORT") ?: "unset", ":", @opcache_get_status(false) ? "oc-on" : "oc-off", ":", (($j["on"]??false) ? "jit-on" : "jit-off");' \
         > "$CFG/supervisor-probe.php"
     out="$("$PHP_SUPERVISOR_WRAPPER" "$CFG/supervisor-probe.php" 2>/dev/null)"
     case "$out" in
-        *:1:oc-off) : ;;
-        *) fail "the attach supervisor wrapper reports '$out', expected '<grpc>:1:oc-off'.
-       The '1' is GRPC_ENABLE_FORK_SUPPORT; without it a forked PHP child deadlocks in exit()." ;;
+        *:1:oc-off:*) fail "the attach supervisor wrapper reports '$out', expected oc-on.
+       `opcache.enable_cli=0` means the JIT buffer is never initialised, so a forked child runs
+       interpreted and the arm is 17.4% slower on /echo for a reason no column of the TSV shows." ;;
     esac
+    case "$PHP_JIT:$out" in
+        on:*:jit-off) fail "PHP_JIT=on but the attach supervisor wrapper reports '$out'.
+       Either the ini scan dir excluded opcache, or this PHP has no JIT — check
+       \`$PHP -i | grep -E 'JIT =>|opcache.jit =>'\` before trusting any PHP number." ;;
+        off:*:jit-on) fail "PHP_JIT=off but the attach supervisor wrapper reports '$out'." ;;
+    esac
+    case "$out" in
+        *:unset:*) fail "GRPC_ENABLE_FORK_SUPPORT is unset in the supervisor wrapper ('$out').
+       Without it a forked PHP child with the grpc extension deadlocks in exit()." ;;
+    esac
+    JIT_STATE="$out"
 }
 
 # The origin command for the upstream arms: the sweep's winner, or the template default.
