@@ -1333,11 +1333,15 @@ N_CELLS=${#CELLS[@]}
 # a hole must not exit 0 — see the note on `run_cell_block`'s return value.
 SKIPPED=0
 
-preflight
+# **The wrappers are written before `preflight`, not after it.** The supervisor wrapper's probe is
+# the only evidence that JIT actually took effect, and `preflight` is what records it in `meta.txt`;
+# writing them afterwards printed "not probed" for a run whose JIT state was known and passing.
 if [ -n "$PHP" ]; then
     write_php_wrapper
     write_php_supervisor_wrapper
 fi
+
+preflight
 
 MEMFILE="$RUNDIR/memory.tsv"
 if [ "$SMOKE" = "0" ]; then
