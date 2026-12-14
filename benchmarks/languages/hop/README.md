@@ -48,6 +48,14 @@ server reaching `embedded_language`'s throughput without an in-process interpret
 `PROCESS` mode is **not** a per-request hop: the master passes the connection's file descriptor to a
 worker once, which is why it does not pay what `worker` pays.
 
+**Their coroutines stay off, and that is a correctness setting rather than a tuning one.** A warm
+framework container is process-scoped state — `AppContext::instance()` is a static, rebuilt by
+`bootstrap()` once per worker and mutated per request — which is only safe while nothing yields inside
+a request. Measured with `SWOOLE_COROUTINE=1` on the dispatch loop's own object: no yield inside the
+request gives 400/400 correct answers, a 2 ms yield gives **0 correct out of 25 that returned, the
+rest fatal**, each having read a different request's container entry. `GET /text` does no I/O, so the
+gate cannot see this; `RESULTS-swoole.md` has the table and the three ways out.
+
 ## Running it
 
 ```bash
@@ -87,6 +95,7 @@ scripts/build-php-sdk.sh ~/php-8.5.13 ~/phpbuild/sdk-8.5.13-nts shared nts
 | `SWOOLE_UPSTREAM_ON` | add `swoole-upstream` (separate flag: it is a different question) |
 | `SWOOLE_PHP` | the interpreter that loads the extension; defaults to `PHP` |
 | `SWOOLE_WORKERS` | Swoole worker processes; defaults to `WORKERS` |
+| `SWOOLE_COROUTINE` | `1` turns Swoole's coroutines on. **Breaks this application** — a warm container is process-scoped state and cannot survive a yield; see `RESULTS-swoole.md`. |
 | `PHP_INI_SCAN_DIR_ARM` | a scan dir **without** `swoole.so`, applied to the `attach` baseline so an unused extension cannot inflate it |
 | `CGROUP_ROOT` | where cgroup v2 lives, `/sys/fs/cgroup` by default — see the CPU note below |
 

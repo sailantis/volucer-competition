@@ -104,3 +104,68 @@ ROUNDS=3 CONC=192,384 DUR=10s WORKERS=48 EMBED_LANES=8 \
 `SWOOLE_ON` and `SWOOLE_UPSTREAM_ON` are separate flags on purpose: the standalone rows and the
 proxied row answer different questions, and a default set containing both would invite a reader to
 compare a server with no front against one with.
+
+## Turning coroutines on: measured, and it breaks the application
+
+`enable_coroutine => false` is what makes the Swoole rows comparable with `worker`/`attach` — one
+request in flight per worker. The obvious next question is whether Swoole's coroutines buy anything
+here, since that is the feature Swoole is mostly chosen for. Set `SWOOLE_COROUTINE=1`.
+
+**Throughput first, on the real entrypoint, 48 workers, `c=384`, 8 s** (`base`, one run each, so this
+is a shape rather than a published cell):
+
+| | rps | p99 | fatal |
+|---|---:|---:|---:|
+| coroutines off | 161,214 | 2.74 ms | 0 |
+| coroutines on | 145,957 | 2.94 ms | 0 |
+
+and at 8 workers, `c=384`: 146,696 off against 157,022 on. The two sizes disagree, which is the real
+information: **coroutines only pay when the worker count is below the concurrency, and here 48
+workers already cover `c=384`.** With one request per worker and no I/O to overlap, a coroutine is
+bookkeeping around work that never blocks. This arm has nothing to multiplex.
+
+**But that measurement is not valid, and finding out why is the useful part.** The application's
+container is a process-scoped singleton — `AppContext::instance()` is `private static ?AppContext
+$instance`, built once per worker — and `App::dispatch()` writes the current request into it while
+`App::cleanup()` unsets that entry and calls `resetState()` on every request-scoped service. With
+coroutines off, a worker serves one request at a time, so those cannot interleave. With coroutines
+on, they can.
+
+Measured directly, on the exact object the dispatch loop uses (`AppContext::instance()`, `set()`,
+then `get()` after a yield), 2 workers, 400 requests, 100 in flight:
+
+| yield inside the request | crossed | correct | fatal |
+|---|---:|---:|---:|
+| **none** | **0** | **400** | 0 |
+| none (1 worker) | 0 | 400 | 0 |
+| **2 ms** | **25** | **0** | 50 |
+| **20 ms** | 20 | 0 | 24 |
+
+A "crossed" response is one that read back a **different request's** container entry. With no yield
+there is no interleaving and nothing crosses; with a 2 ms yield, **every request that returned had
+somebody else's state**, and the rest died on
+`AppContext::resolveRegisteredService(): Return value must be of type ?object, string returned`
+because `cleanup()` had nulled the entry another coroutine was about to read.
+
+Why the throughput numbers above show no failures: `GET /text` does no I/O, so there is no yield
+point inside the measured path, and the corruption needs one. **The moment the application does
+anything that blocks — a database call, a file read, an HTTP client — coroutines turn the container
+into shared mutable state and requests corrupt each other.** A `GET /text` benchmark cannot see that
+by construction.
+
+So the honest answer is not "coroutines are slower here". It is **this application is not
+coroutine-safe, and coroutines make a bug that is dormant under one-request-per-worker reachable.**
+Making it safe is one of:
+
+- **a context per coroutine** — `AppContext` resolved from `Swoole\Coroutine::getContext()` rather
+  than a static, which is the real fix and touches every `instance()` call site;
+- **a context per request** — build and tear down the container inside `onRequest`, which pays the
+  boot per request and is exactly the mistake `--serve --serve-mode per-request` made on the volucer
+  side (68% gone);
+- **leave coroutines off**, which is where this harness is, and which the Swoole documentation
+  permits because `SWOOLE_BASE`/`SWOOLE_PROCESS` are `fork`-based servers regardless.
+
+The rule worth carrying: **a warm framework container is process-scoped state, and process-scoped
+state is only safe when nothing yields inside a request.** That is true of RoadRunner and Octane
+too — they are not coroutine runtimes — and it is the reason "we support Swoole" and "we are safe on
+Swoole with coroutines" are two different claims.
