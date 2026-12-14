@@ -446,13 +446,17 @@ start_embedded() {
 # It is a separate arm rather than a flag on `attach` because the two differ in the relay's owner,
 # in the interpreter's SAPI, and in whether `supervisor.php` runs at all — three variables, so
 # folding them into one arm would make the row unattributable.
+# `--serve-mode per-request` is passed **explicitly** rather than left to the default, because the
+# default changed and this arm is the evidence for why it changed. Leaving it implicit would make the
+# arm silently measure whatever the default happened to be, which is the failure this whole directory
+# exists to avoid.
 start_serve() {
     rm -f "$RELAY"
     local bind="$RELAY"
     [ -n "${SERVE_TCP:-}" ] && bind="host:port"   # documented form; unused by default
     start_bg "$LOG/serve-master.log" env \
         LD_LIBRARY_PATH="${PHP_LIB_DIR:-}" GRPC_ENABLE_FORK_SUPPORT=1 \
-        "$SERVE_HOST" --serve --listen "unix:$RELAY" \
+        "$SERVE_HOST" --serve --serve-mode per-request --listen "unix:$RELAY" \
         -i "opcache.enable=1" -i "opcache.enable_cli=1" \
         -i "opcache.validate_timestamps=0" -i "opcache.jit=function" \
         -i "opcache.jit_buffer_size=64M" \
@@ -467,10 +471,32 @@ start_serve() {
     start_bg "$LOG/serve.log" "$VOLUCER" serve -c "$CFG/serve.toml"
 }
 
+# The same `--serve` master, but a child holds one resident PHP request and loops over the connection
+# instead of re-entering PHP per request. This is the mode that makes `--serve` mean what "one boot
+# shared by every child" says.
+start_serve_resident() {
+    rm -f "$RELAY"
+    start_bg "$LOG/serve-resident-master.log" env \
+        LD_LIBRARY_PATH="${PHP_LIB_DIR:-}" GRPC_ENABLE_FORK_SUPPORT=1 \
+        "$SERVE_HOST" --serve --serve-mode resident --listen "unix:$RELAY" \
+        -i "opcache.enable=1" -i "opcache.enable_cli=1" \
+        -i "opcache.validate_timestamps=0" -i "opcache.jit=function" \
+        -i "opcache.jit_buffer_size=64M" \
+        -i "opcache.memory_consumption=128" \
+        --script "$HERE/serve_resident.php"
+    if ! wait_socket "$RELAY"; then
+        NOTES+=("serve-resident: the host never created $RELAY")
+        return 1
+    fi
+    stamp "$BENCH/conf/attach.toml.template" "$CFG/serve-resident.toml" \
+        "BIND=$SERVER_BIND" "PORT=$PORT_ATTACH" "APP_DIR=$HERE" "RELAY=$RELAY" "WORKERS=$WORKERS"
+    start_bg "$LOG/serve-resident.log" "$VOLUCER" serve -c "$CFG/serve-resident.toml"
+}
+
 port_of() { # arm
     case "$1" in
-        attach|serve) echo "$PORT_ATTACH" ;;
-        *)            echo "$PORT_FRONT" ;;
+        attach|serve|serve-resident) echo "$PORT_ATTACH" ;;
+        *)                           echo "$PORT_FRONT" ;;
     esac
 }
 
@@ -480,6 +506,7 @@ start_arm() { # arm
         worker)       start_worker ;;
         attach)       start_attach ;;
         serve)        start_serve ;;
+        serve-resident) start_serve_resident ;;
         embedded)     start_embedded ;;
         *) fail "unknown arm '$1'" ;;
     esac
@@ -497,7 +524,7 @@ SERVE_HOST="${SERVE_HOST:-}"
 PHP_LIB_DIR="${PHP_LIB_DIR:-}"
 
 if [ -n "$SERVE_HOST" ]; then
-    ARMS="$ARMS serve"
+    ARMS="$ARMS serve serve-resident"
     [ -x "$SERVE_HOST" ] || fail "SERVE_HOST is set but not executable: $SERVE_HOST"
 fi
 
@@ -528,7 +555,7 @@ origin_comm() { # arm
         embedded)     echo "" ;;
         # The host binary's `comm` is truncated to 15 characters by the kernel
         # ("volucer-php-hos"), so it is matched by prefix rather than by equality.
-        serve)        echo "volucer-php" ;;
+        serve|serve-resident) echo "volucer-php" ;;
     esac
 }
 
@@ -547,7 +574,7 @@ measure() { # arm round conc
     f_comm="$(front_comm "$arm")"
     i_comm="$(origin_comm "$arm")"
     i_mode="exact"
-    [ "$arm" = serve ] && i_mode="prefix"
+    case "$arm" in serve|serve-resident) i_mode="prefix" ;; esac
 
     local ids pid_count base_front base_origin
     ids="$(tree_pids "${ROOTS[@]}")"

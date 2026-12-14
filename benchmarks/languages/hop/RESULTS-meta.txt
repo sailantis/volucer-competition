@@ -8,7 +8,7 @@
   workers: 48 (pipe)   embedded lanes: 8   conc: 192,384   rounds: 3   duration: 10s   threads: 2
   client:  remote via 'root@192.168.9.139', load reaches this host at 192.168.9.138
   serve:   volucer-php-host --serve, built with --features host,serve
-           PHP_SDK_PATH=/home/competition/phpbuild/sdk-8.5.13-nts (8.5.13, NTS:
-           main/php_config.h has "/* #undef ZTS */", libphp.so exports executor_globals)
-           null-script ceiling 90,140 rps @c=384; real app 55,105
-  cpu/pss: cgroup v2 cpu.stat usage_usec; summed Pss from smaps_rollup (see README)
+           PHP_SDK_PATH=/home/competition/phpbuild/sdk-8.5.13-nts (8.5.13, NTS)
+           per-request null-script ceiling 90,140 rps @c=384
+  modes:   serve = --serve-mode per-request (script re-run per HTTP request)
+           serve-resident = --serve-mode resident (one PHP request per child, script loops)

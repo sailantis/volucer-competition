@@ -1,4 +1,4 @@
-# The hop, measured five ways
+# The hop, measured six ways
 
 `run-hop.sh` answers one question: **what does it cost to put a PHP request outside the process that
 owns the socket?**
@@ -17,18 +17,26 @@ number contains.
 | `ephpm-direct` | ePHPm serving HTTP itself. The denominator. | none |
 | `worker` | volucer `kind = "worker"`: one PHP process per slot, reached over a socket or pipe | yes |
 | `attach` | volucer `kind = "attach"`: a plain **CLI** PHP supervisor forks per connection from one booted heap | yes |
-| `serve` | `attach` again, but the master is `volucer-php-host --serve`: an **embedded NTS engine** forks per connection | yes |
+| `serve` | `attach` again, but the master is `volucer-php-host --serve`: an **embedded NTS engine** forks per connection, re-entering PHP per HTTP request | yes |
+| `serve-resident` | the same host, but each child holds **one resident PHP request** and loops over its connection | yes |
 | `embedded` | volucer `kind = "embedded_language"`: the interpreter inside volucer's process | none |
 
-All five serve the same application (`../php/`), the same route and the same 59-byte body, and every
+All six serve the same application (`../php/`), the same route and the same 59-byte body, and every
 arm is gated on the **bytes** it returns — not on a 200. An arm that answered with PHP's source or
 with a different payload fails the gate rather than being timed.
 
-`serve` is the arm that answers "would an embedded NTS PHP that forks beat a plain CLI PHP that
-forks?" It is not in the default arm set because it needs a `volucer-php-host` built with
+The two `serve` arms are the point of the directory: same backend, same transport, same
+fork-per-connection shape, differing only in **where the application boot lands**. `serve` re-enters
+PHP per request, so the bootstrap runs every time; `serve-resident` boots once per child and the
+entrypoint loops. On the rig that is 54,147 against 90,793 rps at `c=384` — the same code, 68% apart,
+and the reason `resident` became the default.
+
+They are not in the default arm set because they need a `volucer-php-host` built with
 `--features host,serve` against an **NTS** SDK, and it refuses to start under a ZTS one by design
-(`fork_requires_nts`). Making it a default would turn a missing prerequisite into a missing row in a
-table that otherwise looks complete.
+(`fork_requires_nts`). Making them defaults would turn a missing prerequisite into a missing row in a
+table that otherwise looks complete. `run-hop.sh` pins `--serve-mode` explicitly on both arms for the
+same reason: a mode left to default would silently measure whatever the default happened to be, which
+is the failure this whole directory exists to avoid.
 
 ## Running it
 
@@ -136,43 +144,39 @@ On the 12-core rig, one client VM, medians of three rotated rounds, 48 slots and
 
 | arm | rps @c=192 | rps @c=384 | p50 @c=384 | p99 @c=384 | total cores | PSS |
 |---|---:|---:|---:|---:|---:|---:|
-| ePHPm direct | 149,085 | 155,278 | 1.90 ms | 4.88 ms | 10.72 | 169 MB |
-| `worker` (pipe) | 83,888 | 87,913 | 3.94 ms | 13.10 ms | 10.24 | 930 MB |
-| `attach` (fork from CLI PHP) | 94,525 | 93,249 | 4.02 ms | 10.61 ms | 9.60 | 107 MB |
-| `serve` (fork from embedded NTS) | 55,709 | 55,105 | 6.85 ms | 19.06 ms | 10.69 | 75 MB |
-| `embedded_language` | **156,518** | **152,710** | **1.36 ms** | **3.16 ms** | 8.76 | 61 MB |
-
+| ePHPm direct | 146,831 | 156,731 | 1.91 ms | 4.88 ms | 10.78 | 168 MB |
+| `worker` (pipe) | 82,314 | 88,250 | 3.96 ms | 13.06 ms | 10.30 | 934 MB |
+| `attach` (fork from CLI PHP) | 93,187 | 89,604 | 4.17 ms | 10.83 ms | 9.58 | 111 MB |
+| `serve` (per-request) | 54,126 | 54,147 | 6.98 ms | 19.49 ms | 10.61 | 81 MB |
+| `serve-resident` | 91,532 | **90,793** | 4.04 ms | 10.49 ms | 9.54 | **82 MB** |
+| `embedded_language` | **157,550** | **159,721** | **1.53 ms** | **3.20 ms** | 9.11 | 66 MB |
 Four things worth keeping:
 
-- **The hop costs roughly half the throughput — not 2.4%.** The cleanest isolation is the same
-  server with and without a transport: `worker` / `embedded` is 0.536 at `c=192` and 0.576 at
-  `c=384`. Divided by ePHPm direct instead it is 0.563 / 0.566, so "about half" holds either way.
-  `embedded_language` is level with ePHPm and marginally ahead, which is the claim the docs were
-  trying to support.
-- **The `worker` arm is capped by its transport, not by the application.** A null entrypoint — no
-  boot, no dispatch, a constant answer — reached 50,661 rps against 47,525 for the real one, so the
-  application is ~6% of that arm's cost and the frame round trip is the rest.
-- **An embedded NTS engine that forks does not beat a plain CLI PHP that forks.** `serve` is 40%
-  *slower* than `attach` — and the engine is not the reason. With a null script `serve` reaches
-  **90,140 rps**, within 2.2% of `attach`'s 93,249, so the transport is identical and the whole gap
-  is the boot. `attach` boots the application in the master and then forks, so its children inherit a
-  built container; `--serve` forks from a master that never ran the application script, and the embed
-  SAPI gives a script no state that outlives one request — a global, a `function_exists` definition
-  and a class static all reset on every request in the same child. So it pays one framework boot per
-  request. **A design that forked the application state, rather than only the interpreter, would not
-  have this cost — that is not the design implemented.**
-- **`attach`'s memory advantage is the reason to choose it.** 8.7× less PSS than `worker`: a
-  `worker` slot is a whole PHP process with its own OPcache segment (19 MB each), while an `attach`
-  child is a fork of one booted heap. Against `embedded` it is 1.74× *more*, so `attach` buys
-  isolation and a real SAPI for 46 MB over the in-process mode and saves 823 MB against the
-  per-slot-process mode. `serve` is smallest (75 MB) because it keeps one shared engine — and pays
-  for that in every other row.
+- **`--serve` was 40% slow because of its *mode*, and the mode is now fixed.** Per-request answers
+  54,147 rps; **resident** answers **90,793**, a 68% improvement that puts it within 1.3% of
+  `attach`. Same backend, same transport, same fork-per-connection shape — only the boot placement
+  differs: per-request re-enters PHP's lifecycle for every HTTP request, so the bootstrap runs 100,000
+  times; resident opens one PHP request per *child* and the entrypoint loops, so it runs 48 times.
+- **The engine was never the variable.** The per-request arm's null-script ceiling was 90,140 rps —
+  within 2.2% of `attach` — and `resident` lands in the same place. So an embedded NTS engine and a
+  plain CLI PHP reach the same rate through the same hop, and the only thing that ever separated the
+  arms was where the boot sat. **Prefork's whole value is that the fork follows the application
+  boot**; `attach` does that in its master, `resident` does it in its child, `per-request` did neither.
+- **`serve-resident` is the smallest process arm and matches the fastest of them.** 82 MB summed PSS
+  against `attach`'s 111 MB at the same rate, because its master holds only the embed engine while
+  its 48 children are COW forks sharing the application pages they booted. `attach`'s master must hold
+  the booted application for its children to inherit it, which is the same memory seen from the other
+  side. Against `worker` either is ~8.4× lighter: a `worker` slot is a whole PHP process with its own
+  OPcache segment (19 MB each). Neither reaches `embedded_language` (66 MB), which is in-process.
+- **The hop costs about 40% of direct, and it is a fixed per-request cost.** `worker` is 0.561 of
+  ePHPm at `c=192` and 0.563 at `c=384`; `attach` 0.635 and 0.572. Near-flat across a doubling of
+  concurrency is the signature of a per-request toll, not a capacity limit — and the docs' old claim
+  of "2.4%" was comparing two numbers with no transport in either.
 
-`attach` and `worker` are within 6% of each other at `c=384` (93,249 against 87,913). That is not a
-win for either: the two differ in boot model *and* in that an `attach` child inherits a booted engine
-and an OPcache segment. **Neither closes the gap to `embedded_language`, and that gap is the
-transport** — which is also why `serve` cannot close it by changing which engine does the forking.
-
+`attach` and `worker` land within 6% of each other at `c=384`, which is worth stating plainly rather
+than reading as a win for either: they differ in boot model as well as in memory. **None of the three
+process arms closes the gap to `embedded_language`, and that gap is the transport** — which is also why
+`serve` could not close it by changing which engine does the forking.
 ## Reproducing the null-script isolation
 
 The two claims above that depend on *why* an arm is slow, rather than on how slow, come from pointing
