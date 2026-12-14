@@ -137,7 +137,32 @@ PORT_FRONT="${PORT_FRONT:-18700}"
 PORT_ORIGIN="${PORT_ORIGIN:-18701}"
 PORT_ATTACH="${PORT_ATTACH:-18702}"
 PORT_EMBEDDED="${PORT_EMBEDDED:-18703}"
+PORT_SWOOLE="${PORT_SWOOLE:-18704}"
+PORT_SWOOLE_UP="${PORT_SWOOLE_UP:-18705}"
 RELAY="$SOCK/php-attach.relay"
+
+# The `swoole` arms' knobs. `SWOOLE_MODE` is what distinguishes the two of them and is the whole
+# experiment; see `hop/swoole_server.php`. Opt-in like `SERVE_HOST`, because it needs an extension
+# the host may not have and a missing prerequisite must not become a silently missing row.
+SWOOLE_MODE="${SWOOLE_MODE:-base}"
+SWOOLE_WORKERS="${SWOOLE_WORKERS:-$WORKERS}"
+
+# A scan dir for the PHP-CLI arms that must *not* carry the swoole extension.
+#
+# Installing the extension puts `extension=swoole.so` in `conf.d`, where it loads into every CLI
+# process — including `attach` and `worker`, which are the baselines this whole directory exists to
+# produce. An unused extension costs throughput it is hard to notice but inflates summed PSS, which
+# is a published column. Pointing those arms at a scan dir without it is the difference between
+# measuring `attach` and measuring `attach plus a vendor extension nobody asked for`.
+#
+# Empty means "use the host's own scan dir", which is right on a host without swoole installed.
+PHP_INI_SCAN_DIR_ARM="${PHP_INI_SCAN_DIR_ARM:-}"
+
+# Declared with the other opt-in flags below, but initialised here because the report banner reads
+# them and `set -u` turns an unset read into a fatal error — which is how a `SWOOLE_ON` that was
+# simply absent aborted the script instead of meaning "off".
+SWOOLE_ON="${SWOOLE_ON:-}"
+SWOOLE_UPSTREAM_ON="${SWOOLE_UPSTREAM_ON:-}"
 
 fail() { echo "FATAL: $*" >&2; exit 1; }
 note() { echo "  $*"; }
@@ -264,6 +289,30 @@ cgroup_admit() { # pid
     echo "$1" | sudo -n tee "$CG/cgroup.procs" >/dev/null 2>&1 || true
 }
 
+# Admit every process an arm has by now, not just the one `start_bg` forked.
+#
+# **cgroup v2 membership is inherited by children, but not by children that already exist.** Writing
+# one pid to `cgroup.procs` moves that thread group and nothing else. An arm that forks all of its
+# workers in the first milliseconds of its life therefore races `cgroup_admit`: when the fork wins,
+# the workers stay in whatever group the shell was in and the cell is measured against a counter that
+# sees only the master.
+#
+# Measured, and how it surfaced: `swoole-base` reported `interp 4.95 cores` from `/proc` (which walks
+# the tree and so cannot miss a worker) beside `total 2.45 cores` from the cgroup in one round and
+# `5.19` in the next. A column that disagrees with itself by 2x across rounds is a race, not noise.
+# `attach` and `serve` never showed it because they fork from an *already admitted* master, so
+# inheritance covers them; Swoole forks before anybody admits anything.
+#
+# Called after the arm is ready, when its fork storm is over. Admissible more than once by design.
+cgroup_admit_tree() {
+    [ -n "$CG" ] || return 0
+    [ "${#ROOTS[@]}" -gt 0 ] || return 0
+    local p
+    for p in $(tree_pids "${ROOTS[@]}"); do
+        echo "$p" | sudo -n tee "$CG/cgroup.procs" >/dev/null 2>&1 || true
+    done
+}
+
 cgroup_usage_usec() {
     [ -n "$CG" ] || { echo 0; return; }
     awk '/^usage_usec/ {print $2}' "$CG/cpu.stat" 2>/dev/null || echo 0
@@ -351,12 +400,12 @@ stop_all() {
 wait_ports_free_hop() {
     local i n
     for i in $(seq 1 60); do
-        n="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" '
-            NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d) k++ } END{ print k+0 }')"
+        n="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" '
+            NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f) k++ } END{ print k+0 }')"
         [ "$n" = "0" ] && return 0
         sleep 0.25
     done
-    NOTES+=("a port in $PORT_FRONT/$PORT_ORIGIN/$PORT_ATTACH/$PORT_EMBEDDED stayed bound after teardown")
+    NOTES+=("a port in $PORT_FRONT/$PORT_ORIGIN/$PORT_ATTACH/$PORT_EMBEDDED/$PORT_SWOOLE/$PORT_SWOOLE_UP stayed bound after teardown")
 }
 
 # Refuse to start if a port is already bound by someone who is not this run.
@@ -372,8 +421,8 @@ wait_ports_free_hop() {
 # teardown failure and `wait_ports_free_hop` already reports that one by name.
 refuse_bound_ports() {
     local n ports
-    ports="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" '
-        NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d) printf "%s ", p }')"
+    ports="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" '
+        NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f) printf "%s ", p }')"
     [ -z "$ports" ] && return 0
     echo "FATAL: these ports are already bound: $ports" >&2
     ss -ltnp 2>/dev/null | awk -v want=" $(echo "$ports" | tr -s ' ') " '
@@ -413,7 +462,9 @@ start_worker() {
 
 start_attach() {
     rm -f "$RELAY"
-    start_bg "$LOG/attach-supervisor.log" env GRPC_ENABLE_FORK_SUPPORT=1 "$PHP" \
+    # `PHP_INI_SCAN_DIR_ARM` keeps the swoole extension out of this baseline; see its definition.
+    start_bg "$LOG/attach-supervisor.log" env GRPC_ENABLE_FORK_SUPPORT=1 \
+        ${PHP_INI_SCAN_DIR_ARM:+PHP_INI_SCAN_DIR="$PHP_INI_SCAN_DIR_ARM"} "$PHP" \
         -d opcache.enable_cli=1 -d opcache.validate_timestamps=0 -d xdebug.mode=off \
         "$BENCH/php/supervisor.php" "unix:$RELAY"
     if ! wait_socket "$RELAY"; then
@@ -493,9 +544,71 @@ start_serve_resident() {
     start_bg "$LOG/serve-resident.log" "$VOLUCER" serve -c "$CFG/serve-resident.toml"
 }
 
+# ---------------------------------------------------------------------------------------------
+# The Swoole arms: a warm, multi-process, no-(explicit-)transport server somebody else wrote
+# ---------------------------------------------------------------------------------------------
+#
+# **What these are for, and what they are not.** They are not a candidate backend for volucer: a
+# Swoole server owns its own listening socket, so the equivalent of `attach` would be
+# `kind = "upstream"` and would pay the hop by construction, exactly like `swoole-upstream` below.
+# They exist because they are the one shape this directory has never measured — a warm server with
+# N OS processes and no per-request transport — and because its two modes are a controlled
+# reproduction of this directory's entire finding, written by a vendor who shares no code with us.
+#
+# `SWOOLE_BASE` accepts and serves in the worker process: no transport. `SWOOLE_PROCESS` accepts in
+# the master's reactor threads and hands each connection to a worker over a Unix socket: the same
+# architecture as `worker`. If `BASE` lands near `embedded_language` and `PROCESS` near `worker`,
+# then the gap is a property of sending a request to another process, not of volucer — which is the
+# claim all six existing arms can support but none of them can *test*, because they are all ours.
+#
+# `PROCESS` is Swoole's default. Measuring only the default is how a vendor's architecture gets
+# blamed for an arm that was really measuring our own transport.
+require_swoole() { # arm-name
+    local php="${SWOOLE_PHP:-$PHP}"
+    if ! "$php" -d extension=swoole \
+        -r 'exit(class_exists("Swoole\\Http\\Server") ? 0 : 1);' >/dev/null 2>&1; then
+        NOTES+=("$1: no swoole extension available to $php; arm skipped")
+        return 1
+    fi
+}
+
+start_swoole() { # arm mode port
+    local arm="$1" mode="$2" port="$3"
+    require_swoole "$arm" || return 1
+    start_bg "$LOG/$arm.log" env \
+        SWOOLE_MODE="$mode" SWOOLE_HOST="$SERVER_BIND" SWOOLE_PORT="$port" \
+        SWOOLE_WORKERS="$SWOOLE_WORKERS" \
+        "${SWOOLE_PHP:-$PHP}" -d extension=swoole \
+            -d opcache.enable_cli=1 -d opcache.validate_timestamps=0 -d xdebug.mode=off \
+            "$HERE/swoole_server.php"
+}
+
+# Swoole behind volucer: the fourth corner of the lattice, and the one that keeps this from being a
+# standalone-server comparison. `BASE` here — the fastest standalone mode — so the row isolates the
+# hop's cost on a server that is not volucer's own code at all.
+#
+# **The port reaches the origin through `env`, not through a stamped file.** `volucer`'s `command`
+# is split into a program and arguments with no shell (see `volucer_core::program::split_command`),
+# so `FOO=1 prog` would be an attempt to execute a program named `FOO=1`. Naming `env` as the program
+# is the one spelling that sets a variable without a shell, and it keeps the config a pure function
+# of this arm's settings.
+start_swoole_upstream() {
+    require_swoole swoole-upstream || return 1
+    stamp "$BENCH/conf/php-upstream.toml.template" "$CFG/swoole-upstream.toml" \
+        "BIND=$SERVER_BIND" "PORT=$PORT_FRONT" "APP_DIR=$BENCH/php" \
+        "ORIGIN_PORT=$PORT_SWOOLE_UP" \
+        "ORIGIN_COMMAND=env SWOOLE_MODE=base SWOOLE_HOST=127.0.0.1 SWOOLE_PORT=$PORT_SWOOLE_UP SWOOLE_WORKERS=$SWOOLE_WORKERS ${SWOOLE_PHP:-$PHP} -d extension=swoole $HERE/swoole_server.php" \
+        "PHP_DIR=$HERE" "WORKERS=$WORKERS"
+    start_bg "$LOG/swoole-upstream.log" "$VOLUCER" serve -c "$CFG/swoole-upstream.toml"
+}
+
 port_of() { # arm
     case "$1" in
         attach|serve|serve-resident) echo "$PORT_ATTACH" ;;
+        # Both Swoole modes bind the same port: they are never up at the same time, and giving them
+        # separate ones only to have `wait_ready` probe the wrong number is how an arm reports
+        # "never answered" while it is in fact serving.
+        swoole-base|swoole-process)     echo "$PORT_SWOOLE" ;;
         *)                           echo "$PORT_FRONT" ;;
     esac
 }
@@ -507,6 +620,9 @@ start_arm() { # arm
         attach)       start_attach ;;
         serve)        start_serve ;;
         serve-resident) start_serve_resident ;;
+        swoole-base)    start_swoole swoole-base base "$PORT_SWOOLE" ;;
+        swoole-process) start_swoole swoole-process process "$PORT_SWOOLE" ;;
+        swoole-upstream) start_swoole_upstream ;;
         embedded)     start_embedded ;;
         *) fail "unknown arm '$1'" ;;
     esac
@@ -528,6 +644,29 @@ if [ -n "$SERVE_HOST" ]; then
     [ -x "$SERVE_HOST" ] || fail "SERVE_HOST is set but not executable: $SERVE_HOST"
 fi
 
+# The same rule for the Swoole arms, and the same reason: a missing extension must be a skipped arm
+# with a note, never a plausible-looking row. `SWOOLE_PHP` defaults to the measured interpreter, so
+# the arms read `-d extension=swoole` off the same PHP the baselines use and the only variable is
+# the extension.
+#
+# `swoole-upstream` is separate because it answers a different question — the hop on somebody
+# else's server — and including it by default would make the standalone rows look like they had a
+# volucer front when they do not.
+if [ -n "$SWOOLE_ON" ]; then
+    ARMS="$ARMS swoole-base swoole-process"
+    SWOOLE_PHP="${SWOOLE_PHP:-$PHP}"
+    [ -x "$SWOOLE_PHP" ] || fail "SWOOLE_PHP is set but not executable: $SWOOLE_PHP"
+fi
+
+# `swoole-upstream` is opt-in on its own flag because it answers a different question — "what does
+# the hop cost on a server that is not volucer's?" — and a run that mixed it into the default set
+# would let a reader compare a standalone row with a proxied one as if they were the same shape.
+if [ -n "$SWOOLE_UPSTREAM_ON" ]; then
+    ARMS="$ARMS swoole-upstream"
+    SWOOLE_PHP="${SWOOLE_PHP:-$PHP}"
+    [ -x "$SWOOLE_PHP" ] || fail "SWOOLE_PHP is set but not executable: $SWOOLE_PHP"
+fi
+
 if [ -n "$ARMS_ONLY" ]; then
     for a in ${ARMS_ONLY//,/ }; do
         case " $ARMS " in
@@ -541,14 +680,23 @@ fi
 #: Which `comm` is the front and which the interpreter. `worker` and `attach` run one binary that
 #: spawns PHP (or forks it), so the front is `volucer` and the interpreter is `php`. `embedded` is
 #: the interesting one: the interpreter is *inside* volucer, so there is no second process to
-#: charge, and that is precisely the property being measured.
+#: charge, and that is precisely the property being measured. The standalone `swoole` rows are in
+#: that same category: one vendor's server doing both halves in one tree.
 front_comm() { # arm
     case "$1" in
         ephpm-direct) echo "" ;;
+        # A standalone Swoole server *is* the application: its master runs reactors and its workers
+        # run PHP, and there is no second party to charge. Splitting it would be inventing a
+        # front/origin divide that the process model does not have, so the whole tree is charged to
+        # `interp` and the `front` column is left at zero — the same treatment `embedded` gets, for
+        # the same reason.
+        swoole-base|swoole-process) echo "" ;;
         *)            echo "volucer" ;;
     esac
 }
 origin_comm() { # arm
+    local phpcomm
+    phpcomm="$(basename "${SWOOLE_PHP:-$PHP}")"
     case "$1" in
         ephpm-direct) echo "ephpm" ;;
         worker|attach) echo "php" ;;
@@ -556,6 +704,10 @@ origin_comm() { # arm
         # The host binary's `comm` is truncated to 15 characters by the kernel
         # ("volucer-php-hos"), so it is matched by prefix rather than by equality.
         serve|serve-resident) echo "volucer-php" ;;
+        # Swoole forks `php` for its workers too, so the same `comm` serves both halves and only
+        # the standalone rows need it.
+        swoole-base|swoole-process) echo "$phpcomm" ;;
+        swoole-upstream) echo "php" ;;
     esac
 }
 
@@ -675,7 +827,7 @@ measure() { # arm round conc
 }
 
 echo "=============================================================="
-echo " the hop: ePHPm, worker (pipe), attach (fork), serve (embedded NTS + fork), embedded"
+echo " the hop: ePHPm, worker (pipe), attach (fork), serve (embedded NTS + fork), embedded, swoole"
 echo "=============================================================="
 # Decided before the banner so the banner can state which quantity the CPU column is.
 cgroup_init || true
@@ -692,6 +844,12 @@ cgroup_init || true
         echo "  cpu:     from /proc deltas — approximate; ${CG_WHY:-unknown reason}"
     fi
     echo "  workers: $WORKERS ($WORKER_TRANSPORT)   embedded lanes: $EMBED_LANES   conc: $CONC   rounds: $ROUNDS   duration: $DUR   threads: $THREADS"
+    if [ -n "$SWOOLE_ON" ]; then
+        echo "  swoole:  $("${SWOOLE_PHP:-$PHP}" -d extension=swoole -r 'echo SWOOLE_VERSION;' 2>/dev/null || echo '?') via ${SWOOLE_PHP:-$PHP}, $SWOOLE_WORKERS workers, modes base+process"
+    fi
+    if [ -n "$PHP_INI_SCAN_DIR_ARM" ]; then
+        echo "  baselines: PHP_INI_SCAN_DIR=$PHP_INI_SCAN_DIR_ARM (no swoole in the measured baselines)"
+    fi
     if [ -n "$CLIENT_SSH" ]; then
         echo "  client:  remote via '$CLIENT_SSH', load reaches this host at ${CLIENT_TARGET_HOST:-(unset)}"
     else
@@ -720,8 +878,12 @@ for round in $(seq 1 "$ROUNDS"); do
         fi
         if ! gate_response "$(port_of "$arm")" "$arm" "$TEXT" "$CONTENT_TYPE"; then
             stop_all
+            cgroup_close
             continue
         fi
+        # The arm is up and its workers exist; admit the whole tree so the cgroup counter sees every
+        # process from the first measured request. See `cgroup_admit_tree`.
+        cgroup_admit_tree
         run_wrk /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" "$(client_url "$(port_of "$arm")")"
         for conc in ${CONC//,/ }; do
             measure "$arm" "$round" "$conc"
@@ -790,17 +952,32 @@ for r in rows:
         by[(r["arm"], int(r["conc"]))].append(r)
 
 concs = sorted({int(r["conc"]) for r in rows})
-order = ["ephpm-direct", "worker", "attach", "embedded"]
+order = [
+    "ephpm-direct",
+    "swoole-base",
+    "swoole-process",
+    "swoole-upstream",
+    "worker",
+    "attach",
+    "serve",
+    "serve-resident",
+    "embedded",
+]
 _transport = sys.argv[4] if len(sys.argv) > 4 else "socket"
 label = {
     "ephpm-direct": "ePHPm direct (no front, no hop)",
+    "swoole-base": "**Swoole `BASE`** (own server, workers accept — no hop)",
+    "swoole-process": "**Swoole `PROCESS`** (reactors accept, hand over a socket — the hop)",
+    "swoole-upstream": "Swoole `BASE` behind volucer (the hop, on somebody else's server)",
     "worker": f"volucer `worker`, {_transport} (the hop)",
     "attach": "volucer `attach`, fork (the hop)",
+    "serve": "`attach` + `--serve --serve-mode per-request` (the hop, boot per request)",
+    "serve-resident": "`attach` + `--serve --serve-mode resident` (the hop, boot per child)",
     "embedded": "volucer `embedded_language` (no hop)",
 }
 
 lines = [
-    "# What the hop costs, four ways",
+    "# What the hop costs",
     "",
     "One application, one page, one host, one client VM. `ephpm-direct` is the denominator: ePHPm",
     "serving HTTP itself, with no proxy and no hop. `worker` and `attach` are the two ways volucer",
@@ -809,6 +986,13 @@ lines = [
     "Medians across rounds, arm order rotated each round. `front` and `interp` are the CPU each half",
     "actually used. **`interp` is empty for `embedded` by construction** — the interpreter is inside",
     "volucer, so there is no second process to charge, and that is the property being measured.",
+    "",
+    "The `swoole` rows are a control, not a candidate backend. Swoole is the one warm multi-process",
+    "server here that volucer did not write, and its two modes bracket the finding: `BASE` has each",
+    "worker accept its own connection (no hop), `PROCESS` has reactor threads accept and pass the",
+    "socket to a worker (the hop, and `worker`'s architecture). If `BASE` lands near `embedded` and",
+    "`PROCESS` near `worker`, the difference is a property of the transport rather than of this",
+    "project's code — which the six volucer-written arms can support but cannot test.",
     "",
 ]
 

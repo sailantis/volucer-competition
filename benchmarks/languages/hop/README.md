@@ -1,4 +1,4 @@
-# The hop, measured six ways
+# The hop, measured nine ways
 
 `run-hop.sh` answers one question: **what does it cost to put a PHP request outside the process that
 owns the socket?**
@@ -10,18 +10,21 @@ both `embedded_language` **modes** — no transport in either — and the first 
 project's. Quoting them as "the hop, over a pipe" against "no hop" priced a transport that neither
 number contains.
 
-## The five arms
+## The arms
 
 | arm | what it is | hop? |
 |---|---|---|
 | `ephpm-direct` | ePHPm serving HTTP itself. The denominator. | none |
-| `worker` | volucer `kind = "worker"`: one PHP process per slot, reached over a socket or pipe | yes |
-| `attach` | volucer `kind = "attach"`: a plain **CLI** PHP supervisor forks per connection from one booted heap | yes |
-| `serve` | `attach` again, but the master is `volucer-php-host --serve`: an **embedded NTS engine** forks per connection, re-entering PHP per HTTP request | yes |
-| `serve-resident` | the same host, but each child holds **one resident PHP request** and loops over its connection | yes |
+| `worker` | volucer `kind = "worker"`: one PHP process per slot, reached over a socket or pipe | yes, **per request** |
+| `attach` | volucer `kind = "attach"`: a plain **CLI** PHP supervisor forks per connection from one booted heap | yes, per request on a socket |
+| `serve` | `attach` again, but the master is `volucer-php-host --serve`: an **embedded NTS engine** forks per connection, re-entering PHP per HTTP request | yes, per request |
+| `serve-resident` | the same host, but each child holds **one resident PHP request** and loops over its connection | yes, per request |
 | `embedded` | volucer `kind = "embedded_language"`: the interpreter inside volucer's process | none |
+| `swoole-base` | `SWOOLE_BASE`: each worker `accept()`s and serves in-process (control) | **none** |
+| `swoole-process` | `SWOOLE_PROCESS`: reactors `accept()` and pass the **fd** to a worker (control) | one handover **per connection** |
+| `swoole-upstream` | `swoole-base` behind volucer, `kind = "upstream"` (control) | one volucer hop, per request |
 
-All six serve the same application (`../php/`), the same route and the same 59-byte body, and every
+All arms serve the same application (`../php/`), the same route and the same 59-byte body, and every
 arm is gated on the **bytes** it returns — not on a 200. An arm that answered with PHP's source or
 with a different payload fails the gate rather than being timed.
 
@@ -37,6 +40,13 @@ They are not in the default arm set because they need a `volucer-php-host` built
 table that otherwise looks complete. `run-hop.sh` pins `--serve-mode` explicitly on both arms for the
 same reason: a mode left to default would silently measure whatever the default happened to be, which
 is the failure this whole directory exists to avoid.
+
+The three `swoole` arms are **controls, not candidates**: a Swoole server owns its listening socket, so
+the volucer equivalent is `kind = "upstream"` and it pays the hop. See
+[`RESULTS-swoole.md`](RESULTS-swoole.md) — the short version is that they show a warm, multi-process
+server reaching `embedded_language`'s throughput without an in-process interpreter, and that Swoole's
+`PROCESS` mode is **not** a per-request hop: the master passes the connection's file descriptor to a
+worker once, which is why it does not pay what `worker` pays.
 
 ## Running it
 
@@ -66,13 +76,18 @@ scripts/build-php-sdk.sh ~/php-8.5.13 ~/phpbuild/sdk-8.5.13-nts shared nts
 | variable | meaning |
 |---|---|
 | `CLIENT_SSH`, `CLIENT_TARGET_HOST` | put `wrk` on another machine. Without it the generator shares the measured host and charges its own cache pressure to every arm. |
-| `WORKERS` | processes for `worker`/`attach` |
+| `WORKERS` | processes for `worker`/`attach`. `SWOOLE_WORKERS` defaults to it, so the Swoole arms are sized identically and the comparison is not a worker-count comparison. |
 | `EMBED_LANES` | `lanes` for `embedded`. **Not the same number as `WORKERS`** — see below. |
 | `WORKER_TRANSPORT` | `pipe` (default) or `socket` — see below, the trade is host-specific |
 | `ARMS_ONLY` | e.g. `worker,embedded`, so one arm's curve does not cost four arms' runtime |
 | `OUT_DIR` | where the TSV, the report and the per-arm logs go |
 | `MODULE` | path to `libvolucer_php.so`; default is the plugin's `target/release` |
 | `SERVE_HOST`, `PHP_LIB_DIR` | the `--serve` host binary and the `lib` directory of the NTS engine it links |
+| `SWOOLE_ON` | add `swoole-base` and `swoole-process` |
+| `SWOOLE_UPSTREAM_ON` | add `swoole-upstream` (separate flag: it is a different question) |
+| `SWOOLE_PHP` | the interpreter that loads the extension; defaults to `PHP` |
+| `SWOOLE_WORKERS` | Swoole worker processes; defaults to `WORKERS` |
+| `PHP_INI_SCAN_DIR_ARM` | a scan dir **without** `swoole.so`, applied to the `attach` baseline so an unused extension cannot inflate it |
 | `CGROUP_ROOT` | where cgroup v2 lives, `/sys/fs/cgroup` by default — see the CPU note below |
 
 ## Two measurements that are easy to get wrong, and are wrong by default
@@ -105,6 +120,19 @@ costs nothing. The `front` / `interp` split is still `/proc`-derived and is labe
 total is not. If the `cpu` controller is unavailable the harness falls back to the delta method, says
 so in `meta.txt`, and leaves the column out for `serve` rather than printing a number it cannot
 defend.
+
+**cgroup membership is inherited, but not retroactively.** Writing one pid to `cgroup.procs` moves
+that thread group and nothing else — a child that already exists stays where it was. An arm that
+forks all of its workers in its first few milliseconds therefore *races* the admission, and when the
+fork wins, the workers are outside the measured group. This surfaced as `swoole-base` reporting
+`interp 4.95 cores` from `/proc` (which walks the tree, so it cannot miss a worker) beside
+`total 2.45 cores` from the cgroup in one round and `5.19` in the next: a column disagreeing with
+itself by 2× across rounds is a race, not noise.
+
+`attach` and `serve` never showed it because they fork from an *already admitted* master, so
+inheritance covers them; Swoole forks before anybody admits anything. The harness now calls
+`cgroup_admit_tree` after the arm is ready and its fork storm is over, which is why a `total` that
+disagrees with `front + interp` is a bug to investigate rather than a rounding artefact.
 
 ## Three settings that are not free choices
 
