@@ -1,0 +1,62 @@
+# The `worker` arm: volucer spawns one PHP process per slot and talks to it over a pipe.
+#
+# This is the arm the docs call "the hop, over a pipe". It existed only as a prose reference in
+# `volucer/docs/02-BACKENDS.md` — there was no configuration in this repository that ran it, which
+# is why the pair quoted there could not be re-measured. See `README.md` in this directory.
+#
+# `max_requests = 0` means never recycle. Written explicitly rather than left out because this arm
+# is the alternative to a php-fpm pool, and an operator arriving from one looks for it; a recycled
+# worker pays a boot the other warm arms do not.
+[server]
+# `{{BIND}}`, not a literal loopback address. The load generator is a *separate VM*, so a
+# loopback-only listener is unreachable from it — `wrk` reports `Connection refused` and the cell is
+# recorded as a failed arm rather than as a bind mistake. The harness stamps `0.0.0.0` when a remote
+# client is configured and `127.0.0.1` when it is not, so a local run is not exposed on the LAN.
+http = "{{BIND}}:{{PORT}}"
+default_backend = "app"
+document_root = "{{ROOT}}/benchmarks/languages/php"
+# `threads` is deliberately **not** stamped. volucer sizes the runtime from the machine and, when a
+# backend also runs interpreter lanes, from half the cores; a `worker` backend has no lanes, so the
+# default here is `tokio`'s own sizing. Writing a number would be a tuning hypothesis, and a
+# mistuned arm is indistinguishable from a slower backend — the failure mode this repository has
+# published once already.
+
+# No client-connection ceiling. The default is 512 and above it the front-end *refuses* a
+# connection rather than queueing it, which silently loses throughput while every non-2xx counter
+# stays at zero.
+max_connections = 0
+
+# Off, and every arm here turns it off. It sits ahead of dispatch on every path that names no file
+# and charges a `spawn_blocking` hop; leaving it on would make this the only arm that consults a
+# document root and would charge a deployment-model difference to the server.
+#
+# The one-key spelling on `[server]` rather than a `[server.static_files]` table: a bare
+# `enabled = false` under a table header works too, but any key written *after* that header would
+# join the table rather than `[server]` — which is how the first version of this file put
+# `max_connections` inside `static_files` and got `data did not match any variant of untagged enum
+# StaticsSetting` instead of a server.
+static_files = false
+
+[backends.app]
+kind = "worker"
+command = "{{PHP}} {{ROOT}}/benchmarks/languages/hop/worker.php"
+workers = {{WORKERS}}
+working_dir = "{{ROOT}}"
+max_requests = 0
+# `pipe` or `socket`. **The default is `pipe`, and it is measured rather than inherited.**
+#
+# This is not a preference, it is the thing that decides whether a slot can be awaited: a pipe has no
+# descriptor a runtime can register, so a pipe slot parks an *exchange thread* on it, while a socket
+# slot is awaited exactly as an `attach` slot is. `volucer-competition/scripts/arms.sh` records the
+# socket winning on front-end CPU — 45.6 µs against a pipe's 56.4 µs, with `attach` at 45.1 µs — from
+# a run at 96 workers on a different host.
+#
+# Re-measured here at 48 workers and `c=384`, two interleaved pairs per transport, the pipe is ahead:
+#
+#     pipe    82,160 / 82,128 rps   front 5.51 / 5.52 cores   p50 4.26 / 4.28 ms
+#     socket  75,221 / 75,835 rps   front 4.49 / 4.47 cores   p50 4.94 / 4.88 ms
+#
+# So the socket does what it promises — 1.0 core less of front-end CPU — and still loses ~9% here,
+# because the exchange thread it saves is cheaper than the syscall it replaces on this host. The
+# harness overrides this through `WORKER_TRANSPORT`, and prints the value used.
+transport = "{{TRANSPORT}}"

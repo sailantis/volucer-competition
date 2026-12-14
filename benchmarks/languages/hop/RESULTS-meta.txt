@@ -1,0 +1,14 @@
+  host:    12 cores, 7910 MB
+  kernel:  Linux 6.8.0-139-generic
+  volucer: volucer 0.9.0
+  ephpm:   ephpm 0.20.1
+  php:     PHP 8.5.11 (cli) (built: Sep 24 2026 13:49:29) (NTS)
+  module:  /home/competition/volucer-php-plugin/target/release/libvolucer_php.so
+  cpu:     from cgroup v2 cpu.stat — exact, and a reaped child still counts
+  workers: 48 (pipe)   embedded lanes: 8   conc: 192,384   rounds: 3   duration: 10s   threads: 2
+  client:  remote via 'root@192.168.9.139', load reaches this host at 192.168.9.138
+  serve:   volucer-php-host --serve, built with --features host,serve
+           PHP_SDK_PATH=/home/competition/phpbuild/sdk-8.5.13-nts (8.5.13, NTS:
+           main/php_config.h has "/* #undef ZTS */", libphp.so exports executor_globals)
+           null-script ceiling 90,140 rps @c=384; real app 55,105
+  cpu/pss: cgroup v2 cpu.stat usage_usec; summed Pss from smaps_rollup (see README)

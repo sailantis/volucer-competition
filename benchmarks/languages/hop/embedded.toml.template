@@ -1,0 +1,49 @@
+# The `embedded_language` arm: the interpreter loaded into volucer's own process.
+#
+# This is "no hop". A request is handed to a shared library through a versioned C ABI and its
+# answer comes back in memory, so there is no transport and no second process.
+#
+# **`ini` is not optional, and the values are the ones a benchmark needs.** `Config::validate`
+# warns at startup when OPcache is absent — every request recompiles from source, which is a
+# different measurement rather than a different server. `opcache.enable=1` here is the *system*
+# directive (this is an embed SAPI, so the CLI-specific spelling is not what applies); the engine is
+# started with these lines and never sees an ini change afterwards.
+#
+# `mode = "worker"` plus `entrypoint` is what makes this comparable with `worker` and `attach`: all
+# three boot the application once and then dispatch per request. Left at the default
+# (`per_request`) this arm would pay a full bootstrap per request and the hop would be measured
+# across a different deployment model.
+[server]
+# `{{BIND}}` for the same reason as the `worker` template: the client is a separate VM.
+http = "{{BIND}}:{{PORT}}"
+default_backend = "app"
+document_root = "{{ROOT}}/benchmarks/languages/php"
+# No `threads` here either: volucer already sizes the runtime from the lane count when a backend runs
+# interpreter lanes, and its own docs measure that default as the better choice than one-per-core.
+max_connections = 0
+static_files = false
+
+[backends.app]
+kind = "embedded_language"
+module = "{{MODULE}}"
+request_timeout_ms = 30000
+lanes = {{WORKERS}}
+mode = "worker"
+# Absolute, because a relative `entrypoint` resolves against the *configuration file's* directory
+# first and then against the process's working directory — and this config is stamped into a
+# results directory, so the first would miss and the second would depend on where the harness was
+# launched from. Stamped from `{{ROOT}}` so it cannot drift.
+entrypoint = "{{ENTRYPOINT}}"
+
+# `expect_version` is the SDK the module was built against, filled in by the harness from the
+# module's own report. Stated rather than omitted because the warning it silences is the one that
+# asks a reader to trust that the engine at `module` is the engine the configuration meant.
+ini = '''
+opcache.enable=1
+opcache.validate_timestamps=0
+opcache.jit=function
+opcache.jit_buffer_size=64M
+memory_limit=512M
+date.timezone=UTC
+display_errors=0
+'''
