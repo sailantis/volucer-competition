@@ -55,8 +55,8 @@ working_dir = "{{PYTHON_DIR}}"
 # Wait for the origin to accept a connection before completing startup. 30 s is Falcon's and
 # gunicorn's own startup on a cold import, measured; a shorter value turns a slow first boot into
 # a `SKIP` row that looks like a broken server.
-ready_timeout_ms = 30000
+ready_timeout = "30s"
 # The one deadline volucer applies to an upstream origin, and it bounds the wait for the response
 # head only. This page answers in microseconds; a value here is a guard against a wedged origin,
 # not a measurement.
-request_timeout_ms = 10000
+request_timeout = "10s"

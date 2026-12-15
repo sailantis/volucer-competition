@@ -139,6 +139,8 @@ PORT_ATTACH="${PORT_ATTACH:-18702}"
 PORT_EMBEDDED="${PORT_EMBEDDED:-18703}"
 PORT_SWOOLE="${PORT_SWOOLE:-18704}"
 PORT_SWOOLE_UP="${PORT_SWOOLE_UP:-18705}"
+PORT_CACHE="${PORT_CACHE:-18706}"
+PORT_CACHE_UP="${PORT_CACHE_UP:-18707}"
 RELAY="$SOCK/php-attach.relay"
 
 # The `swoole` arms' knobs. `SWOOLE_MODE` is what distinguishes the two of them and is the whole
@@ -400,12 +402,12 @@ stop_all() {
 wait_ports_free_hop() {
     local i n
     for i in $(seq 1 60); do
-        n="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" '
-            NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f) k++ } END{ print k+0 }')"
+        n="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" -v g="$PORT_CACHE" -v h="$PORT_CACHE_UP" '
+            NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f || p==g || p==h) k++ } END{ print k+0 }')"
         [ "$n" = "0" ] && return 0
         sleep 0.25
     done
-    NOTES+=("a port in $PORT_FRONT/$PORT_ORIGIN/$PORT_ATTACH/$PORT_EMBEDDED/$PORT_SWOOLE/$PORT_SWOOLE_UP stayed bound after teardown")
+    NOTES+=("a port in $PORT_FRONT/$PORT_ORIGIN/$PORT_ATTACH/$PORT_EMBEDDED/$PORT_SWOOLE/$PORT_SWOOLE_UP/$PORT_CACHE/$PORT_CACHE_UP stayed bound after teardown")
 }
 
 # Refuse to start if a port is already bound by someone who is not this run.
@@ -421,8 +423,8 @@ wait_ports_free_hop() {
 # teardown failure and `wait_ports_free_hop` already reports that one by name.
 refuse_bound_ports() {
     local n ports
-    ports="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" '
-        NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f) printf "%s ", p }')"
+    ports="$(ss -ltn 2>/dev/null | awk -v a="$PORT_FRONT" -v b="$PORT_ORIGIN" -v c="$PORT_ATTACH" -v d="$PORT_EMBEDDED" -v e="$PORT_SWOOLE" -v f="$PORT_SWOOLE_UP" -v g="$PORT_CACHE" -v h="$PORT_CACHE_UP" '
+        NR>1 { p=$4; sub(/.*:/, "", p); if (p==a || p==b || p==c || p==d || p==e || p==f || p==g || p==h) printf "%s ", p }')"
     [ -z "$ports" ] && return 0
     echo "FATAL: these ports are already bound: $ports" >&2
     ss -ltnp 2>/dev/null | awk -v want=" $(echo "$ports" | tr -s ' ') " '
@@ -602,6 +604,47 @@ start_swoole_upstream() {
     start_bg "$LOG/swoole-upstream.log" "$VOLUCER" serve -c "$CFG/swoole-upstream.toml"
 }
 
+# ---------------------------------------------------------------------------------------------
+# The cache arms: is the cache worth having, measured against the arm it is meant to help
+# ---------------------------------------------------------------------------------------------
+#
+# **A cache is not an arm, it is a multiplier on one**, so measuring it alone would say nothing. These
+# two rows exist to price the multiplier: `attach-cache` is the same `attach` arm with `[server.cache]`
+# on, and `upstream-cache` is `swoole-base` behind a caching volucer, which is the shape a deployment
+# with an expensive origin actually has.
+#
+# **`/text` is the honest route to point them at**, and it is worth being explicit about why, because
+# a cached static page is an easy number to make look good. `TextController::indexAction` re-renders
+# the same constant through the framework's router and dispatcher on every request — no database, no
+# I/O — so the arm prices a warm application that is still doing its work, and the saving is the
+# render itself. It is the *cheapest* origin this harness has, which makes the cache's contribution
+# a **floor** rather than a flattering figure: a real page that reads a database gains more.
+#
+# **The origin must not send `Set-Cookie`,** because that is one of the four refusals no rule can
+# override. Every arm's application answers with one constant `Content-Type` and nothing else, and
+# the gate checks the body rather than the headers, so this is a property of the fixture rather than
+# something the arm has to arrange.
+#
+# `upstream-cache` reuses the `swoole-upstream` origin verbatim — the same `swoole_server.php` in
+# `BASE` mode on its own port — so the pair isolates exactly one variable, and a reader comparing the
+# two rows is comparing a cache with the absence of a cache rather than two origin shapes.
+start_upstream_cache() {
+    require_swoole upstream-cache || return 1
+    stamp "$BENCH/conf/php-cache.toml.template" "$CFG/upstream-cache.toml" \
+        "BIND=$SERVER_BIND" "PORT=$PORT_CACHE" "APP_DIR=$BENCH/php" \
+        "ORIGIN_PORT=$PORT_CACHE_UP" "POOL_BYTES=$CACHE_POOL_BYTES" \
+        "ORIGIN_COMMAND=env SWOOLE_MODE=base SWOOLE_HOST=127.0.0.1 SWOOLE_PORT=$PORT_CACHE_UP SWOOLE_WORKERS=$SWOOLE_WORKERS ${SWOOLE_PHP:-$PHP} -d extension=swoole $HERE/swoole_server.php" \
+        "PHP_DIR=$HERE" "WORKERS=$WORKERS"
+    start_bg "$LOG/upstream-cache.log" "$VOLUCER" serve -c "$CFG/upstream-cache.toml"
+}
+
+start_attach_cache() {
+    stamp "$BENCH/conf/attach-cache.toml.template" "$CFG/attach-cache.toml" \
+        "BIND=$SERVER_BIND" "PORT=$PORT_CACHE" "APP_DIR=$BENCH/php" "RELAY=$RELAY" \
+        "WORKERS=$WORKERS" "POOL_BYTES=$CACHE_POOL_BYTES"
+    start_bg "$LOG/attach-cache.log" "$VOLUCER" serve -c "$CFG/attach-cache.toml"
+}
+
 port_of() { # arm
     case "$1" in
         attach|serve|serve-resident) echo "$PORT_ATTACH" ;;
@@ -609,6 +652,9 @@ port_of() { # arm
         # separate ones only to have `wait_ready` probe the wrong number is how an arm reports
         # "never answered" while it is in fact serving.
         swoole-base|swoole-process)     echo "$PORT_SWOOLE" ;;
+        # The two cache arms share one port for the same reason, and it is what makes them cheap to
+        # add: either one is up alone, and `wait_ready` probes one number.
+        attach-cache|upstream-cache) echo "$PORT_CACHE" ;;
         *)                           echo "$PORT_FRONT" ;;
     esac
 }
@@ -623,6 +669,8 @@ start_arm() { # arm
         swoole-base)    start_swoole swoole-base base "$PORT_SWOOLE" ;;
         swoole-process) start_swoole swoole-process process "$PORT_SWOOLE" ;;
         swoole-upstream) start_swoole_upstream ;;
+        attach-cache)   start_attach_cache ;;
+        upstream-cache) start_upstream_cache ;;
         embedded)     start_embedded ;;
         *) fail "unknown arm '$1'" ;;
     esac
@@ -667,6 +715,23 @@ if [ -n "$SWOOLE_UPSTREAM_ON" ]; then
     [ -x "$SWOOLE_PHP" ] || fail "SWOOLE_PHP is set but not executable: $SWOOLE_PHP"
 fi
 
+# `CACHE_ON` adds both cache arms, for the reason `SWOOLE_ON` adds both Swoole ones: an arm that adds
+# the cache is only interpretable beside the arm it is a variant of, so a run that mixed one without
+# the other would produce a ratio with nothing on the other side of it. They are *opt-in* rather
+# than defaults because they roughly double a run's duration and because a deployment that has not
+# written `[server.cache]` is the one this directory has always measured.
+#
+# The pool is sized generously — 64 MiB against a 59-byte page — so a run cannot turn into a test of
+# the eviction path by accident. What a miss costs inside a nearly full pool is a separate question
+# that a throughput harness is the wrong instrument for.
+CACHE_ON="${CACHE_ON:-}"
+CACHE_POOL_BYTES="${CACHE_POOL_BYTES:-64MiB}"
+if [ -n "$CACHE_ON" ]; then
+    ARMS="$ARMS attach-cache upstream-cache"
+    SWOOLE_PHP="${SWOOLE_PHP:-$PHP}"
+    [ -x "$SWOOLE_PHP" ] || fail "SWOOLE_PHP is set but not executable: $SWOOLE_PHP"
+fi
+
 if [ -n "$ARMS_ONLY" ]; then
     for a in ${ARMS_ONLY//,/ }; do
         case " $ARMS " in
@@ -691,6 +756,13 @@ front_comm() { # arm
         # `interp` and the `front` column is left at zero — the same treatment `embedded` gets, for
         # the same reason.
         swoole-base|swoole-process) echo "" ;;
+        # `attach-cache` is `attach` with a cache in front of it, so it has the same two halves for
+        # the same reason: `volucer` is the front and `php` is the interpreter it forked.
+        attach-cache) echo "volucer" ;;
+        # `upstream-cache` is a proxied origin, so its tree is volucer plus the vendor server behind
+        # it — the same split `swoole-upstream` gets, and the reason it is not treated like the
+        # standalone rows: somebody other than volucer owns the listening socket.
+        upstream-cache) echo "volucer" ;;
         *)            echo "volucer" ;;
     esac
 }
@@ -700,6 +772,7 @@ origin_comm() { # arm
     case "$1" in
         ephpm-direct) echo "ephpm" ;;
         worker|attach) echo "php" ;;
+        attach-cache) echo "php" ;;
         embedded)     echo "" ;;
         # The host binary's `comm` is truncated to 15 characters by the kernel
         # ("volucer-php-hos"), so it is matched by prefix rather than by equality.
@@ -707,7 +780,7 @@ origin_comm() { # arm
         # Swoole forks `php` for its workers too, so the same `comm` serves both halves and only
         # the standalone rows need it.
         swoole-base|swoole-process) echo "$phpcomm" ;;
-        swoole-upstream) echo "php" ;;
+        swoole-upstream|upstream-cache) echo "$phpcomm" ;;
     esac
 }
 
@@ -957,8 +1030,10 @@ order = [
     "swoole-base",
     "swoole-process",
     "swoole-upstream",
+    "upstream-cache",
     "worker",
     "attach",
+    "attach-cache",
     "serve",
     "serve-resident",
     "embedded",
@@ -969,8 +1044,10 @@ label = {
     "swoole-base": "**Swoole `BASE`** (own server, workers accept — no hop)",
     "swoole-process": "**Swoole `PROCESS`** (reactors accept, hand over a socket — the hop)",
     "swoole-upstream": "Swoole `BASE` behind volucer (the hop, on somebody else's server)",
+    "upstream-cache": "Swoole `BASE` behind volucer **with `[server.cache]`** (the same origin, answered from memory)",
     "worker": f"volucer `worker`, {_transport} (the hop)",
     "attach": "volucer `attach`, fork (the hop)",
+    "attach-cache": "volucer `attach`, fork **with `[server.cache]`** (the same backend, answered from memory)",
     "serve": "`attach` + `--serve --serve-mode per-request` (the hop, boot per request)",
     "serve-resident": "`attach` + `--serve --serve-mode resident` (the hop, boot per child)",
     "embedded": "volucer `embedded_language` (no hop)",

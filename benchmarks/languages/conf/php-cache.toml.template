@@ -1,0 +1,53 @@
+# The `upstream-cache` arm: `swoole-upstream`, with `[server.cache]` in front of it.
+#
+# The shape is `php-upstream.toml.template`'s, and the backend section is that template's
+# **verbatim** — same `kind`, same `command` shape, same `ready_timeout_ms`. The pair
+# `swoole-upstream` / `upstream-cache` therefore differs by exactly one table, which is what makes
+# the two rows a measurement of the cache rather than a comparison of two origin arrangements.
+#
+# Read `php-upstream.toml.template` for why volucer starts the origin, why `command` has no shell
+# and is written as `env ...` when it needs a variable, and why `workers = 1` is deliberate. None of
+# that changes here.
+#
+# ## Why this arm is the interesting one
+#
+# `attach-cache` prices a cache in front of a backend volucer forks itself. This one prices it in
+# front of a **server somebody else wrote**, reached over a socket: two real processes, one hop, and
+# an origin that would charge fully for every request. That is what a deployment with a heavyweight
+# origin looks like, and it is the arrangement where a cache has the most to save — so if the
+# saving is invisible here, the feature is not earning its complexity.
+#
+# `respect_origin_headers = false` for the reason `attach-cache.toml.template` gives at length: this
+# application states no lifetime, so with the default the rule's `ttl` would be a fallback and the
+# arm would be measuring whatever the fixture happened to send.
+[server]
+http = "{{BIND}}:{{PORT}}"
+default_backend = "app"
+document_root = "{{APP_DIR}}"
+
+# No client-connection ceiling, matching every other arm; see `attach.toml.template`.
+max_connections = 0
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "upstream"
+origin = "http://127.0.0.1:{{ORIGIN_PORT}}"
+command = "{{ORIGIN_COMMAND}}"
+working_dir = "{{PHP_DIR}}"
+ready_timeout = "30s"
+request_timeout = "10s"
+
+[server.cache]
+enabled = true
+max_bytes = "{{POOL_BYTES}}"
+max_object_bytes = "1MiB"
+diagnostic = false
+
+[[server.cache.rules]]
+name = "bench-text"
+description = "The benchmark's one route, cached for the duration of a run"
+paths = ["/text"]
+ttl = "1h"
+respect_origin_headers = false

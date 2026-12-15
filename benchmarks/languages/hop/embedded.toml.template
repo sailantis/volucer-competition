@@ -26,7 +26,7 @@ static_files = false
 [backends.app]
 kind = "embedded_language"
 module = "{{MODULE}}"
-request_timeout_ms = 30000
+request_timeout = "30s"
 lanes = {{WORKERS}}
 mode = "worker"
 # Absolute, because a relative `entrypoint` resolves against the *configuration file's* directory

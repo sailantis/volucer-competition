@@ -24,5 +24,5 @@ kind = "upstream"
 origin = "http://127.0.0.1:{{ORIGIN_PORT}}"
 command = "{{ORIGIN_COMMAND}}"
 working_dir = "{{NODE_DIR}}"
-ready_timeout_ms = 30000
-request_timeout_ms = 10000
+ready_timeout = "30s"
+request_timeout = "10s"

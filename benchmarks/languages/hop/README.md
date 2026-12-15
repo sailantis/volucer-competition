@@ -48,6 +48,30 @@ server reaching `embedded_language`'s throughput without an in-process interpret
 `PROCESS` mode is **not** a per-request hop: the master passes the connection's file descriptor to a
 worker once, which is why it does not pay what `worker` pays.
 
+## The cache arms, and why they are variants rather than arms
+
+`CACHE_ON=1` adds two rows: `attach-cache` and `upstream-cache`. Each is the arm it is named for
+**with `[server.cache]` in front of it and nothing else changed** — same backend, same application,
+same `/text`, same pool of worker processes. That is deliberate: a cache is not an arm, it is a
+multiplier on one, and two rows whose baselines also differed would be a comparison between two
+things rather than a cost.
+
+| arm | is | compared against |
+|---|---|---|
+| `attach-cache` | volucer `attach`, fork, with a cache in front | `attach` |
+| `upstream-cache` | `swoole-base` behind a caching volucer | `swoole-upstream` |
+
+**`/text` is the honest route, not a convenient one.** `TextController::indexAction` re-renders the
+same constant through the framework's router and dispatcher on every request — no database, no I/O —
+so these arms price a *warm application that is still doing its work*. It is the cheapest origin here,
+which makes the reported saving a **floor**: a real page that reads a database gains more. A static
+file would have measured the filesystem instead, and a cached static file is the easiest number in
+this area to make look good.
+
+The arms are opt-in because they roughly double a run, and because a deployment that has never written
+`[server.cache]` is the one this directory has always measured. `CACHE_POOL_BYTES` (default `64MiB`)
+sizes the pool against a 59-byte page, so a run cannot silently become a test of the eviction path.
+
 **Their coroutines stay off, and that is a correctness setting rather than a tuning one.** A warm
 framework container is process-scoped state — `AppContext::instance()` is a static, rebuilt by
 `bootstrap()` once per worker and mutated per request — which is only safe while nothing yields inside
