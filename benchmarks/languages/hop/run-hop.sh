@@ -463,6 +463,22 @@ start_worker() {
 }
 
 start_attach() {
+    start_attach_supervisor || return 1
+    stamp "$BENCH/conf/attach.toml.template" "$CFG/attach.toml" \
+        "BIND=$SERVER_BIND" "PORT=$PORT_ATTACH" "APP_DIR=$BENCH/php" "RELAY=$RELAY" "WORKERS=$WORKERS"
+    start_bg "$LOG/attach.log" "$VOLUCER" serve -c "$CFG/attach.toml"
+}
+
+# The forking supervisor both `attach` arms need, started once per arm.
+#
+# **A function because the two arms must not differ in it.** `attach-cache` is `attach` with
+# `[server.cache]` in front of it, and the whole design of that pair is that a reader comparing the
+# rows is comparing a cache with the absence of one. It was written with its own `start_attach_cache`
+# that stamped the config and started volucer — and never started the supervisor — so the relay it
+# named did not exist, volucer exited with *"could not connect to its relay … No such file or
+# directory"*, and the arm reported "never answered 200" instead of a number. Two copies of a start-up
+# sequence is how that happened; one function is what makes it not happen again.
+start_attach_supervisor() {
     rm -f "$RELAY"
     # `PHP_INI_SCAN_DIR_ARM` keeps the swoole extension out of this baseline; see its definition.
     start_bg "$LOG/attach-supervisor.log" env GRPC_ENABLE_FORK_SUPPORT=1 \
@@ -473,9 +489,6 @@ start_attach() {
         NOTES+=("attach: the supervisor never created $RELAY")
         return 1
     fi
-    stamp "$BENCH/conf/attach.toml.template" "$CFG/attach.toml" \
-        "BIND=$SERVER_BIND" "PORT=$PORT_ATTACH" "APP_DIR=$BENCH/php" "RELAY=$RELAY" "WORKERS=$WORKERS"
-    start_bg "$LOG/attach.log" "$VOLUCER" serve -c "$CFG/attach.toml"
 }
 
 start_embedded() {
@@ -639,6 +652,7 @@ start_upstream_cache() {
 }
 
 start_attach_cache() {
+    start_attach_supervisor || return 1
     stamp "$BENCH/conf/attach-cache.toml.template" "$CFG/attach-cache.toml" \
         "BIND=$SERVER_BIND" "PORT=$PORT_CACHE" "APP_DIR=$BENCH/php" "RELAY=$RELAY" \
         "WORKERS=$WORKERS" "POOL_BYTES=$CACHE_POOL_BYTES"
