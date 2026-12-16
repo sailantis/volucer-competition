@@ -434,6 +434,7 @@ Behaviour, measured against a real server rather than a unit test:
 | `verify-stall.sh` | does a stalled backend end the request, or hold the slot for ever? |
 | `verify-idle-fix.sh` | the read-deadline fix, in the shape that reproduced a mass death |
 | `verify-keepalive-rescue.sh` | does `idle_ping_ms` rescue a worker that reads a deadline as a close? |
+| `verify-shared-epoch.sh` | does one cache purge reach a second instance sharing a Redis epoch? |
 | `probe-franken-php.sh` | which interpreter does FrankenPHP actually execute? |
 
 ## The framework-boot investigation
