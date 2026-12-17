@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b5696ca9042fa4520f05fd1d1142c846",
+    "content-hash": "6e42251a388d4b9408bcbd2595cb8a44",
     "packages": [
         {
             "name": "google/protobuf",
@@ -692,6 +692,59 @@
             "time": "2026-12-08T02:36:04+00:00"
         },
         {
+            "name": "sailantis/azera-swoole",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "../azera-swoole",
+                "reference": "3088b2d3380e674b00f252b7569043e94d4501f5"
+            },
+            "require": {
+                "ext-swoole": "^5.0 || ^6.0",
+                "php": ">=8.2",
+                "sailantis/azera-framework": "^0.7 || ^0.8.0-rc.2 || dev-main"
+            },
+            "require-dev": {
+                "phpunit/phpunit": "^10.5"
+            },
+            "suggest": {
+                "ext-swoole": "Required at runtime; declared as a hard requirement so a missing extension fails at composer install rather than at the first request."
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Azera\\Swoole\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Azera\\Swoole\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "phpunit"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Sailantis"
+                }
+            ],
+            "description": "Application-server adapter that lets Azera run on Swoole. Serves HTTP from persistent PHP worker processes that reuse the Azera AppContext DI container, Router, Dispatcher and middleware pipeline, and exposes Swoole's shared-memory primitives to the application.",
+            "homepage": "https://github.com/sailantis/azera-swoole",
+            "support": {
+                "issues": "https://github.com/sailantis/azera-swoole/issues",
+                "source": "https://github.com/sailantis/azera-swoole"
+            },
+            "transport-options": {
+                "relative": true
+            }
+        },
+        {
             "name": "sailantis/clarity-engine",
             "version": "v0.8.0-rc.1",
             "source": {
@@ -1133,7 +1186,9 @@
     "packages-dev": [],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": {},
+    "stability-flags": {
+        "sailantis/azera-swoole": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {

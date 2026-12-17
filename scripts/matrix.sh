@@ -1,6 +1,10 @@
 #!/bin/bash
-# The worker-count x opcache x concurrency matrix, for the five servers this
-# repository already compares, on one host, with memory measured alongside.
+# The worker-count x opcache x concurrency matrix, for the servers this
+# repository compares, on one server host, with memory measured alongside.
+#
+# By default `wrk` runs on a separate client host (`CLIENT_SSH`, the rig's
+# client -> network -> server setup), so the numbers are lower than an earlier
+# same-host run but include the real network and let the server keep its cores.
 #
 # `bench.sh` answers "how fast is each deployment" at one configuration, and
 # `ab-perf.sh` answers "did this change move the needle" by interleaving variants
@@ -12,16 +16,16 @@
 # and neither reports memory, which is the cost side of the first knob. This
 # script exists for that grid:
 #
-#     for arm in <5 servers>:
-#       for workers in 12,16,20,24:
+#     for arm in <default arms>:
+#       for workers in 12,32,64,96:
 #         for opcache in on,off:
 #           start the server at that configuration
 #           for round in 1..ROUNDS:
-#             for conc in 16,32,48,64:
+#             for conc in 64,128,256,384:
 #               wrk -> rps, p50, p99, errors
 #             sample PSS + RSS of the whole process tree
 #
-# The arms are the same five `bench.sh` measures, with the same application:
+# The arms are these servers, with the same application:
 #
 #     volucer-worker   volucer `worker` backend       warm, pipe
 #     volucer-unix     volucer `worker` backend       warm, unix socket
@@ -29,12 +33,20 @@
 #     volucer-attach   volucer `attach` backend       warm, unix relay, one boot forked
 #     volucer-fastcgi  volucer `spawn_cgi` backend    cold, unix socket, 1 process/slot
 #     volucer-prefork  volucer `spawn_cgi` backend    cold, unix socket, n children/slot
-#     volucer-external volucer `external` backend     cold, unix socket, a real php-fpm pool
+#     volucer-attach-cache   volucer attach + HTTP cache (mixed hit/origin)
+#     volucer-prefork-cache  volucer spawn_cgi children + HTTP cache (mixed hit/origin)
+#     swoole-upstream  volucer `upstream` -> Swoole BASE  warm origin, one HTTP hop
+#     swoole-upstream-cache volucer upstream -> Swoole BASE + HTTP cache (mixed hit/origin)
 #     rr               RoadRunner `worker`            warm, pipe
 #     frankenphp       FrankenPHP worker mode         warm, embedded (PHP 8.5)
 #     fpm              nginx + php-fpm                cold, unix socket
+#     fpm-cache        nginx fastcgi_cache + php-fpm  cold origin, cache hit/origin mix
 #
-# The four volucer arms are one server in four shapes, so a difference between
+# The default ARMS is the measured matrix:
+# volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
+# swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache.
+#
+# The volucer arms are one server in several shapes, so a difference between
 # them is the shape and nothing else:
 #
 #     unix  vs worker    the transport alone: same process model, same SDK call
@@ -44,25 +56,10 @@
 #     prefork vs fastcgi the process model inside a slot: `children` forks under one
 #                        listening socket, so a slot serves that many at once
 #
-# `volucer-external` is the one arm that is a *decomposition* rather than a new
-# shape. The `fpm` arm is nginx + php-fpm, and neither half is independently
-# visible in any table: a gap between it and a volucer arm mixes "nginx or volucer"
-# with "php-fpm or one php-cgi per slot". `external` holds the pool, the socket,
-# `pm.max_children`, the ini and the front controller fixed and changes only the
-# thing in front of them:
-#
-#     fpm              nginx   -> php-fpm
-#     volucer-external volucer -> php-fpm      <- same pool, different front-end
-#     volucer-fastcgi  volucer -> php-cgi      <- same front-end, different model
-#
-# So `external` vs `fpm` is the front-end alone, and `external` vs `fastcgi` is the
-# application model alone. Quoting either without the other is quoting half of it.
-#
-# Its worker count is php-fpm's `pm.max_children`, not volucer's: `external` has no
-# `workers` key. It dials one address, and the pool behind it is the unit of
-# concurrency. That is why it gets its own pool and its own socket — two arms
-# cannot share one listener and one `pm.max_children` without one of them
-# measuring the other's configuration.
+# `volucer-external` (volucer in front of a php-fpm pool) was removed from the
+# matrix: it was a decomposition, not a candidate deployment, and on the
+# client->network->server rig it tracked `fpm` within a few percent while costing
+# a second php-fpm pool and a second volucer per cell.
 #
 # Two of them cannot be swept over `workers` the way the others are:
 #
@@ -71,10 +68,11 @@
 #               that differs from the fork count is either idle children or
 #               requests queued behind a connection nobody reads, so this arm
 #               starts `$n` children *and* dials `$n` — one number, both sides.
-#     prefork   `workers` is listening sockets and `children` is processes per
-#               socket. Sweeping `workers` alone would sweep total processes to
-#               32x64 on this host, so CHILDREN_LIST is an independent axis and the
-#               default sweeps it at a fixed worker count.
+#     prefork   one master per socket, with `children` processes behind it. The
+#               default is one slot (`workers = 1`) whose children are WORKERS_LIST,
+#               so at w=64 it is one master and 64 children - the same process
+#               shape as `attach` at w=64. CHILDREN_LIST overrides the children
+#               axis; the total is still capped by MAX_PHP_PROCESSES.
 #
 # Three things about the setup are deliberate and are the difference between a
 # matrix and a table of numbers that only look comparable:
@@ -112,26 +110,27 @@
 #
 # Usage:
 #   bash scripts/matrix.sh
-#   ARMS=volucer-worker,fpm WORKERS_LIST=12 CONC=16 ROUNDS=1 DUR=3s bash scripts/matrix.sh
+#   ARMS=volucer-attach,fpm WORKERS_LIST=12 CONC=64 ROUNDS=1 DUR=3s bash scripts/matrix.sh
 #
 # Environment (defaults in brackets):
-#   ARMS          comma list of arms                      [all eight]
-#   WORKERS_LIST  worker counts to sweep                  [12,16,20,24]
+#   ARMS          comma list of arms                      [the measured matrix]
+#   WORKERS_LIST  worker counts to sweep                  [12,32,64,96]
+#                 For prefork arms this is the number of children behind its one
+#                 master; for attach it is the number of dialled connections and
+#                 forked children.
 #   ARM_WORKERS   per-arm override of WORKERS_LIST        [empty]
 #                 arm=count[,count] pairs, arms separated
 #                 by `;`. On `volucer-prefork` `workers`
-#                 counts listening sockets, so the shared
-#                 list cannot hold the shape it is best at;
-#                 this gives that arm its own socket count.
+#                 counts listening sockets; it defaults to 1 (one master).
 #                 e.g. ARM_WORKERS="volucer-prefork=1"
-#   CHILDREN_LIST processes per spawn_cgi slot, volucer-prefork  [none: 4]
+#   CHILDREN_LIST processes per spawn_cgi slot, volucer-prefork [WORKERS_LIST]
 #                 A second axis, because `workers` there is sockets and this is
 #                 processes per socket. Cells whose product exceeds
 #                 MAX_PHP_PROCESSES are skipped and recorded in meta.txt, rather
 #                 than starting 512 PHP processes on a 12-core host.
 #   MAX_PHP_PROCESSES  cap for the product above          [128]
 #   OPCACHE_MODES on,off                                  [on,off]
-#   CONC          concurrency levels                      [16,32,48,64]
+#   CONC          concurrency levels                      [64,128,256,384]
 #   DUR           wrk duration per cell                   [5s]
 #   ROUNDS        repeats per cell                        [3]
 #   THREADS       wrk threads, FIXED across cells         [12]
@@ -147,6 +146,39 @@
 #                 four pages are four amounts of work and
 #                 pooling them would describe none of them.
 #   WARMUP        unmeasured load before each cell        [2s]
+#   CLIENT_SSH    ssh target running wrk                  [root@192.168.9.139]
+#                 Set it to empty (`CLIENT_SSH=`) to run wrk
+#                 locally. When set, every server arm binds
+#                 SERVER_BIND (default 0.0.0.0) so the client
+#                 VM can reach it; readiness probes stay on
+#                 loopback on this host.
+#   CLIENT_TARGET_HOST  address the client uses for the server  [192.168.9.138]
+#   CLIENT_CPUS   optional taskset cpu list on the client  [empty]
+#   SERVER_BIND   bind address for arm listeners           [0.0.0.0 remote / 127.0.0.1 local]
+#   SERVER_THREADS  `[server] threads` for every volucer arm [unset = Volucer's default]
+#                 Unset writes no key, so the arms run whatever the binary
+#                 defaults to (half the cores, rounded up; a `TOKIO_WORKER_THREADS`
+#                 in the environment overrides it). A number pins the HTTP
+#                 runtime's worker threads on every volucer arm so a grid can
+#                 measure the front-end/backend core split.
+#   CACHE_TTL     lifetime of the cache arms' rule         [1m]
+#                 Kept long so the mix comes from the bypass
+#                 ratio below, not from expiry storms.
+#   NGINX_CACHE_TTL  nginx fastcgi_cache_valid TTL       [$CACHE_TTL]
+#                 nginx's time parser has no milliseconds; use
+#                 seconds or larger. The hit/origin mix still
+#                 comes from CACHE_MISS_PERCENT, not the TTL.
+#   CACHE_MISS_PERCENT  percentage of requests bypassing the cache [15]
+#                 The cache arms then serve (100-M)% requests
+#                 from cache and send M% to the backend,
+#                 e.g. 15 = 85% cached / 15% origin, 10 = 90/10.
+#                 0 sends no bypass header (a pure hit run).
+#                 Implemented with [server.cache.bypass]
+#                 headers_present and a wrk Lua script on the
+#                 client; the Lua script uses an accumulator so
+#                 any integer percentage is exact over a run.
+#   CACHE_BYPASS_EVERY  legacy 1-in-N spelling; if set it wins and
+#                 is converted to the nearest integer percentage.
 #   BIN / RR / FP volucer, RoadRunner, FrankenPHP binaries
 #   PHP / PHP_CGI / PHP_FPM  the interpreter, per SAPI    [distro default]
 #   INI_SCAN_DIR  PHP_INI_SCAN_DIR for every PHP process  [unset]
@@ -199,25 +231,48 @@ default_fpm() {
     echo "$fpm"
 }
 PHP_FPM="${PHP_FPM:-$(default_fpm)}"
-NGINX="${NGINX:-$(command -v nginx || true)}"
+# Prefer a private nginx build (nginx.org stable) when present, so the benchmark
+# does not depend on the distro's older nginx. Fall back to PATH.
+if [ -z "${NGINX:-}" ]; then
+    if [ -x "$HOME/bin/nginx" ]; then NGINX="$HOME/bin/nginx"
+    else NGINX="$(command -v nginx || true)"; fi
+fi
 RUNDIR="${RUNDIR:-$HOME/matrix-run}"
+# The load generator lives on the sibling VM when CLIENT_SSH is set (the rig's
+# default). It used to run on the server host, which charges every arm the load
+# generator's CPU and makes the ranking a measurement of how well each server
+# tolerates sharing cores with wrk. Set CLIENT_SSH= (empty) for a local run.
+CLIENT_SSH="${CLIENT_SSH-root@192.168.9.139}"
+CLIENT_TARGET_HOST="${CLIENT_TARGET_HOST-192.168.9.138}"
+CLIENT_CPUS="${CLIENT_CPUS:-}"
+SERVER_BIND="${SERVER_BIND:-}"
+SERVER_THREADS="${SERVER_THREADS:-}"
+if [ -z "$SERVER_BIND" ]; then
+    if [ -n "$CLIENT_SSH" ]; then SERVER_BIND="0.0.0.0"; else SERVER_BIND="127.0.0.1"; fi
+fi
+# Readiness probes run on this host. A listener bound to 0.0.0.0 is reachable
+# on loopback too; a listener bound to one specific address is only reachable
+# on that address.
+case "$SERVER_BIND" in
+    0.0.0.0|127.0.0.1) PROBE_HOST="127.0.0.1" ;;
+    *)                 PROBE_HOST="$SERVER_BIND" ;;
+esac
 
-ARMS="${ARMS:-volucer-worker,volucer-unix,volucer-tcp,volucer-attach,volucer-fastcgi,volucer-prefork,volucer-external,rr,frankenphp,fpm}"
-WORKERS_LIST="${WORKERS_LIST:-12,16,20,24}"
+ARMS="${ARMS:-volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache}"
+WORKERS_LIST="${WORKERS_LIST:-12,32,64,96}"
 # `WORKERS_LIST` applies to every arm, and on most arms it means one thing: the
 # number of PHP processes serving the site. It cannot mean that everywhere.
 #
 # On `volucer-prefork` `workers` counts *listening sockets*, and `children`
 # counts the processes behind each socket - so the number of PHP processes is
 # the product, and `workers` on its own does not describe the amount of server.
-# Worse, `children` above 1 adds a master per socket, so `workers=16` with
-# `children=32` asks the host for 16 x (32 + 1) = 528 processes: over the cap
-# on this 3.8 GB box, and the cell is skipped rather than measured.
+# One master per socket means `workers=16` with `children=32` asks the host for
+# 16 x (32 + 1) = 528 processes, which is over the cap and skipped.
 #
-# The consequence is that the *best* prefork shape - one socket with many
-# children behind it - is unreachable in a grid whose `workers` is shared with
-# the other arms, because the shared value is 16 and 16 sockets cannot hold 32
-# children each.
+# Both prefork arms default to *one* socket (one master) with `children` taken
+# from WORKERS_LIST, matching `volucer-attach`: at w=64 attach is one supervisor
+# master and 64 forked children, and prefork is one php-cgi master and 64
+# children. `CHILDREN_LIST` overrides the children axis for a sweep of its own.
 #
 # `ARM_WORKERS` gives one arm its own worker list, so a run can hold the other
 # arms at a fixed worker count and still measure prefork at the shape it is
@@ -228,11 +283,6 @@ WORKERS_LIST="${WORKERS_LIST:-12,16,20,24}"
 #   ARM_WORKERS=volucer-prefork=1        one socket, many children
 #   ARM_WORKERS="volucer-prefork=1,2,4"  three socket counts
 #   ARM_WORKERS="volucer-prefork=1;volucer-attach=2"   two arms
-#
-# `volucer-attach` has the same shape of problem for a different reason: its
-# `workers` is the number of connections volucer dials AND the number of
-# children the supervisor forks, and the harness already starts `$n` children
-# and dials `$n` - one number, both sides. So it needs no override.
 ARM_WORKERS="${ARM_WORKERS:-}"
 # `children` is a second axis and not a second worker list: on `volucer-prefork`
 # `workers` counts listening sockets and `children` counts processes behind each,
@@ -242,7 +292,50 @@ ARM_WORKERS="${ARM_WORKERS:-}"
 CHILDREN_LIST="${CHILDREN_LIST:-}"
 MAX_PHP_PROCESSES="${MAX_PHP_PROCESSES:-128}"
 OPCACHE_MODES="${OPCACHE_MODES:-on,off}"
-CONC="${CONC:-16,32,48,64}"
+# Lifetime of the cache arms' rule and the cache mixture ratio.
+#
+# A TTL alone cannot make a meaningful mixture at benchmark rates: at ~300k rps a
+# 200 ms entry is expired and refilled a handful of times per second (measured ~5
+# origin refreshes/s out of 709k requests), so the arm measures almost pure cache
+# hits. The mixture is therefore explicit: CACHE_MISS_PERCENT% of requests carry
+# the bypass header configured in [server.cache.bypass], which skips both lookup
+# and fill for that request while leaving the cached copy fresh for the others.
+# The TTL is long (1m) so expiry does not add a second, uncontrolled source of
+# origin work.
+CACHE_TTL="${CACHE_TTL:-1m}"
+# nginx's fastcgi_cache_valid accepts s/m/h/d/w/M/y, not ms. Keep a separate
+# value so the Volucer arms can still be pinned to a sub-second TTL if asked.
+NGINX_CACHE_TTL="${NGINX_CACHE_TTL:-$CACHE_TTL}"
+case "$NGINX_CACHE_TTL" in
+    *ms)
+        echo "FATAL: NGINX_CACHE_TTL must use nginx time units (e.g. 1s or 1m); nginx does not accept milliseconds" >&2
+        exit 1
+        ;;
+esac
+# CACHE_MISS_PERCENT% of requests carry the bypass header and go to the origin.
+# 15 = an 85% hit / 15% origin mixture, the band a reverse-proxy cache serving
+# cacheable pages actually lives in (a typical CDN/proxy hit ratio is 80-95%);
+# 10 was the earlier 90/10 setting. 0 is a pure hit run. Validated below after
+# `fail` is defined. CACHE_BYPASS_EVERY is kept as a legacy 1-in-N spelling.
+CACHE_MISS_PERCENT="${CACHE_MISS_PERCENT:-}"
+CACHE_BYPASS_EVERY="${CACHE_BYPASS_EVERY:-}"
+if [ -n "$CACHE_BYPASS_EVERY" ]; then
+    case "$CACHE_BYPASS_EVERY" in
+        ''|*[!0-9]*) echo "FATAL: CACHE_BYPASS_EVERY must be a non-negative integer (got '$CACHE_BYPASS_EVERY')" >&2; exit 1 ;;
+        0) CACHE_MISS_PERCENT=0 ;;
+        *) CACHE_MISS_PERCENT=$(( 100 / CACHE_BYPASS_EVERY )) ;;
+    esac
+fi
+CACHE_MISS_PERCENT="${CACHE_MISS_PERCENT:-15}"
+case "$CACHE_MISS_PERCENT" in
+    ''|*[!0-9]*) echo "FATAL: CACHE_MISS_PERCENT must be an integer 0..100 (got '$CACHE_MISS_PERCENT')" >&2; exit 1 ;;
+esac
+[ "$CACHE_MISS_PERCENT" -le 100 ] || { echo "FATAL: CACHE_MISS_PERCENT must be 0..100 (got '$CACHE_MISS_PERCENT')" >&2; exit 1; }
+CACHE_BYPASS_HEADER="X-Bench-Cache-Bypass"
+# Path the client's wrk uses for the cache-mix script; empty means "run wrk
+# without a script" (pure hit run, or no bypass asked for).
+CACHE_LUA_REMOTE=""
+CONC="${CONC:-64,128,256,384}"
 DUR="${DUR:-5s}"
 ROUNDS="${ROUNDS:-3}"
 # wrk's thread count is FIXED rather than `-t$conc`. Every harness in this
@@ -312,10 +405,22 @@ PORT_U=$((PORT_BASE + 6))
 PORT_Q=$((PORT_BASE + 10))
 PORT_A=$((PORT_BASE + 7))
 PORT_P=$((PORT_BASE + 8))
-# `external` needs its own port for the same reason: it is a second volucer, in
-# front of a second php-fpm pool, and a stale listener left on this port would
-# answer the next cell's URL at the wrong configuration.
-PORT_X=$((PORT_BASE + 9))
+# `PORT_BASE + 9` was `volucer-external`, removed from the matrix.
+# The two cache arms are separate servers from the arms they multiply, and
+# `swoole-upstream` owns a listening socket of its own (like frankenphp) — same
+# rule: each gets its own port so a stale listener cannot answer a later cell's
+# URL.
+PORT_AC=$((PORT_BASE + 13))
+PORT_PC=$((PORT_BASE + 14))
+# Swoole behind volucer: the arm's HTTP front and the origin Swoole listens on
+# each need their own port, and the cached variant is a separate server config
+# for the same rule every other cache arm follows.
+PORT_SU=$((PORT_BASE + 15))
+PORT_SUO=$((PORT_BASE + 16))
+PORT_SC=$((PORT_BASE + 17))
+PORT_SCO=$((PORT_BASE + 18))
+# nginx + php-fpm with fastcgi_cache. Its own port, like every other arm.
+PORT_FC=$((PORT_BASE + 19))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -335,7 +440,19 @@ fail() { echo "FATAL: $*" >&2; exit 1; }
 [ -n "$PHP_CGI" ] || fail "no php-cgi on PATH"
 [ -n "$PHP_FPM" ] || fail "no php-fpm on PATH"
 [ -n "$NGINX" ] || fail "no nginx on PATH"
-command -v wrk >/dev/null 2>&1 || fail "no wrk on PATH"
+case "$SERVER_THREADS" in
+    '') ;;
+    *[!0-9]*) fail "SERVER_THREADS must be a positive integer or empty (got '$SERVER_THREADS')" ;;
+    0) fail "SERVER_THREADS=0 would give Volucer's runtime no worker threads; leave it empty for the default" ;;
+esac
+if [ -n "$CLIENT_SSH" ]; then
+    [ -n "$CLIENT_TARGET_HOST" ] ||
+        fail "CLIENT_SSH is set but CLIENT_TARGET_HOST is empty; the client needs an address to reach this host"
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_SSH" 'command -v wrk >/dev/null' \
+        || fail "no wrk on the client host '$CLIENT_SSH' (or ssh to it failed)"
+else
+    command -v wrk >/dev/null 2>&1 || fail "no wrk on PATH"
+fi
 
 # A stray listener from an earlier run occupies the port an arm is about to bind,
 # and the failure it produces is a whole cell of FAIL rows rather than an error
@@ -370,6 +487,80 @@ mkdir -p "$CFG" "$LOG" "$SOCK" "$NGX"
 mkdir -p "$NGX/tmp/client" "$NGX/tmp/proxy" "$NGX/tmp/fastcgi" "$NGX/tmp/uwsgi" "$NGX/tmp/scgi"
 chmod 0755 "$SOCK"
 
+# Which arms carry `[server.cache]` and therefore take the cache-mix script.
+is_cache_arm() { # arm
+    case "$1" in
+        *-cache) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# The URL the load generator dials. The client VM sees the server by its own
+# address; a local run dials loopback.
+client_url() { # port path
+    local host="127.0.0.1"
+    [ -n "$CLIENT_SSH" ] && host="$CLIENT_TARGET_HOST"
+    printf 'http://%s:%s%s' "$host" "$1" "$2"
+}
+
+# Run wrk either on the client VM or locally, writing its output to a file.
+# `$1` is the output file, the rest are wrk arguments.
+run_wrk() {
+    local out="$1"; shift
+    if [ -n "$CLIENT_SSH" ]; then
+        local pre=""
+        [ -n "$CLIENT_CPUS" ] && pre="taskset -c $CLIENT_CPUS "
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_SSH" \
+            "${pre}wrk $(printf '%q ' "$@")" >"$out" 2>&1 \
+            || printf 'client ssh failed (exit %s)\n' "$?" >>"$out"
+    elif [ -n "$CLIENT_CPUS" ] && command -v taskset >/dev/null 2>&1; then
+        taskset -c "$CLIENT_CPUS" wrk "$@" >"$out" 2>&1
+    else
+        wrk "$@" >"$out" 2>&1
+    fi
+}
+
+# Build the cache-mix wrk script and put it where wrk will run it.
+#
+# CACHE_MISS_PERCENT% of requests carry the bypass header; the others do not.
+# That gives an exact, controlled origin share for the whole cell (the TTL is
+# long, so expiry contributes nothing). The client runs one Lua VM per thread,
+# so each thread has its own accumulator; with a fixed thread count the ratio is
+# CACHE_MISS_PERCENT% per thread, which is the ratio overall. An accumulator
+# (add percent per request, fire when >= 100) keeps the ratio exact for any
+# integer percentage, not only 1/N.
+write_cache_lua() {
+    local percent="$CACHE_MISS_PERCENT"
+    [ "$percent" -gt 0 ] || return 0
+    local local_lua="$CFG/cache-mix.lua"
+    cat > "$local_lua" <<EOF
+-- $percent% of requests bypass the cache; the rest are served from it.
+-- The header is named in [server.cache.bypass] headers_present, so a bypassed
+-- request skips both the lookup and the fill, leaving the cached copy fresh
+-- for the other requests.
+local percent = $percent
+local acc = 0
+
+function request()
+    acc = acc + percent
+    if acc >= 100 then
+        acc = acc - 100
+        return wrk.format(nil, nil, { ["$CACHE_BYPASS_HEADER"] = "1" })
+    end
+    return wrk.format()
+end
+EOF
+    if [ -n "$CLIENT_SSH" ]; then
+        CACHE_LUA_REMOTE="/tmp/volucer-matrix-cache-mix-$PORT_BASE.lua"
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_SSH" "cat > $CACHE_LUA_REMOTE" \
+            < "$local_lua" \
+            || fail "could not copy the cache-mix wrk script to $CLIENT_SSH"
+    else
+        CACHE_LUA_REMOTE="$local_lua"
+    fi
+}
+write_cache_lua
+
 # ---------------------------------------------------------------------------
 # The ini wrappers. One per (SAPI, mode), so an arm's mode is a file name rather
 # than a `-d` list assembled at the call site and easy to get wrong in one arm.
@@ -398,7 +589,10 @@ write_wrappers() {
             "$scan" "$PHP" "$cli_flag" > "$CFG/php-worker-$mode"
         printf '#!/bin/sh\nexec %s %s %s -d memory_limit=512M -d date.timezone=UTC -d display_errors=0 "$@"\n' \
             "$scan" "$PHP_CGI" "$cgi_flag" > "$CFG/php-cgi-$mode"
-        chmod +x "$CFG/php-worker-$mode" "$CFG/php-cgi-$mode"
+        # The Swoole arms run through the same CLI wrapper, so the opcache mode applies identically.
+        printf '#!/bin/sh\nexec %s %s %s -d memory_limit=512M -d date.timezone=UTC -d display_errors=0 "$@"\n' \
+            "$scan" "$PHP" "$cli_flag" > "$CFG/php-swoole-$mode"
+        chmod +x "$CFG/php-worker-$mode" "$CFG/php-cgi-$mode" "$CFG/php-swoole-$mode"
     done
 }
 
@@ -500,7 +694,7 @@ wait_ready() { # port [path]
     local path="${2:-$ENDPOINT}"
     for _ in $(seq 1 240); do
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
-            "http://127.0.0.1:$1$path" 2>/dev/null)"
+            "http://$PROBE_HOST:$1$path" 2>/dev/null)"
         [ "$code" = "200" ] && return 0
         sleep 0.25
     done
@@ -512,7 +706,7 @@ wait_ready() { # port [path]
 sanity_page() { # port [path]
     local path="${2:-$ENDPOINT}"
     local body marker
-    body="$(curl -sS --max-time 20 "http://127.0.0.1:$1$path" 2>/dev/null)"
+    body="$(curl -sS --max-time 20 "http://$PROBE_HOST:$1$path" 2>/dev/null)"
     # The marker is a property of the page, not of the harness. `/items` renders
     # a list of items, `/` renders the landing page and `/api/items` renders a JSON
     # array, so the check follows the endpoint rather than insisting on one page's
@@ -634,13 +828,17 @@ wait_port_free() {
 # word would be no iteration at all, and those arms would silently vanish from the
 # grid rather than being measured once with no `children` setting.
 children_list_for() { # arm
-    if [ "$1" = "volucer-prefork" ]; then
+    if [ "$1" = "volucer-prefork" ] || [ "$1" = "volucer-prefork-cache" ]; then
         # Space-separated, because the caller iterates it with an unquoted
         # expansion: echoing the comma list verbatim produced one "value"
         # `1,4,8,16,24,32`, which went into the TOML as a single integer and made
         # every prefork cell fail to parse. The comma form stays the input
         # convention because it matches WORKERS_LIST.
-        echo "${CHILDREN_LIST:-4}" | tr ',' ' '
+        #
+        # Default to the shared worker list so one master forks the swept
+        # worker count (w=64 -> one master + 64 children), the same total
+        # process shape as attach. CHILDREN_LIST overrides it.
+        echo "${CHILDREN_LIST:-$WORKERS_LIST}" | tr ',' ' '
     else
         echo "-"
     fi
@@ -664,6 +862,19 @@ children_list_for() { # arm
 #   ARM_WORKERS="volucer-prefork=1"        one socket, many children
 #   ARM_WORKERS="volucer-prefork=1,2,4"    three socket counts
 #   ARM_WORKERS="volucer-prefork=1;volucer-attach=2"   two arms
+#
+# What `workers` defaults to for one arm. Prefork arms count listening sockets
+# there, and their shape is one master per socket with `children` processes
+# behind it (the children axis defaults to WORKERS_LIST, so one master forks
+# the swept worker count - the same process shape as attach). Every other arm
+# sweeps WORKERS_LIST directly.
+workers_default_for() { # arm
+    case "$1" in
+        volucer-prefork|volucer-prefork-cache) echo 1 ;;
+        *) echo "$WORKERS_LIST" | tr ',' ' ' ;;
+    esac
+}
+
 workers_list_for() { # arm
     if [ -z "$ARM_WORKERS" ]; then
         # Comma to space, like the shared list has always been expanded. The
@@ -671,7 +882,7 @@ workers_list_for() { # arm
         # whitespace only: a `1,16` left intact is one token, not two, and an
         # arm configured with a worker count of "1,16" fails in a way that
         # reads as a server problem rather than a list problem.
-        echo "$WORKERS_LIST" | tr ',' ' '
+        workers_default_for "$1"
         return
     fi
     local entry rest name value
@@ -688,7 +899,7 @@ workers_list_for() { # arm
             return
         fi
     done
-    echo "$WORKERS_LIST" | tr ',' ' '
+    workers_default_for "$1"
 }
 
 # The value to record in the TSVs: empty when the arm has no such setting.
@@ -713,27 +924,40 @@ recorded_children() { # children
 # not 32, because every slot carries a master as well as its children
 # (`workers * (children + 1)`); an `attach` row counts dialled connections against
 # a supervisor someone else forked; a `worker` row counts spawned processes each
-# with its own interpreter and its own OPcache segment; and an `external` row
-# counts nothing at all, because `external` has no `workers` key and the number
-# written there is php-fpm's `pm.max_children`.
+# with its own interpreter and its own OPcache segment; and an `fpm` row counts
+# php-fpm's `pm.max_children`.
 #
 # Recording the kind beside the number is what stops a reader — or a report — from
 # putting two different quantities in one column and calling the difference a
 # finding.
 proc_kind() { # arm
     case "$1" in
-        volucer-prefork)  echo "slots+children" ;;
-        volucer-attach)   echo "connections" ;;
-        volucer-external) echo "fpm-children" ;;
-        fpm)              echo "fpm-children" ;;
+        volucer-prefork|volucer-prefork-cache)  echo "slots+children" ;;
+        volucer-attach|volucer-attach-cache)    echo "connections" ;;
+        fpm|fpm-cache)    echo "fpm-children" ;;
         frankenphp)       echo "threads" ;;
         *)                echo "processes" ;;
     esac
 }
 
+# The Volucer cache arms are the four arms with [server.cache], and `fpm-cache`
+# is nginx's fastcgi_cache in front of the same php-fpm pool. Everything they
+# multiply shares its process shape: attach-cache is attach (a supervisor forks
+# the children), prefork-cache is prefork, swoole-upstream-cache is the
+# upstream front plus Swoole's own workers, and fpm-cache is fpm.
+cache_arm_shape() { # arm
+    case "$1" in
+        volucer-attach-cache)       echo "volucer-attach" ;;
+        volucer-prefork-cache)      echo "volucer-prefork" ;;
+        swoole-upstream-cache)      echo "swoole-upstream" ;;
+        fpm-cache)                  echo "fpm" ;;
+        *)                          echo "$1" ;;
+    esac
+}
+
 php_processes() { # arm workers children
     case "$1" in
-        volucer-prefork)
+        volucer-prefork|volucer-prefork-cache)
             # `children = 0` and `1` both mean one process per socket, and the pool
             # maps them to PHP_FCGI_CHILDREN=0 for that reason; anything above adds
             # one master plus `children` per socket.
@@ -744,10 +968,10 @@ php_processes() { # arm workers children
             fi
             ;;
         volucer-fastcgi) echo $(( $2 )) ;;
-        volucer-attach)  echo $(( $2 + 1 )) ;;
-        # `external` starts no PHP: the pool is php-fpm's, and it is started by the
-        # harness as its own process tree. Counting it here would double it.
-        volucer-external) echo $(( $2 )) ;;
+        volucer-attach|volucer-attach-cache) echo $(( $2 + 1 )) ;;
+        # Swoole upstream arms: volucer starts ONE origin process that itself forks
+        # N Swoole workers. Both sides are PHP, so the count is N.
+        swoole-upstream|swoole-upstream-cache) echo $(( $2 )) ;;
         *)               echo $(( $2 )) ;;
     esac
 }
@@ -773,13 +997,31 @@ wait_socket() { # path
 # Config generation. Every parameter of the matrix is a placeholder here, and the
 # reason for each setting sits with the value.
 # ---------------------------------------------------------------------------
+
+# The `[server] threads` line every volucer config carries when SERVER_THREADS
+# is set, and nothing at all when it is not. Unset leaves every config as it was
+# before the knob existed, which is what keeps it off the default path.
+#
+# The knob exists because the default can oversubscribe the host: Volucer's
+# HTTP runtime defaults to `available_parallelism()` threads, and the `attach`
+# / `worker` arms put one PHP process per `workers` on the same cores. On a
+# 12-core rig with 12 attach workers, `threads = 4` measured ~25-28 % more rps
+# than the default and ~5 % less CPU per request — but at 48 workers it was
+# slower, so it is a measurement to make per arm, not a constant.
+# Emitted directly after `default_backend = "app"`, so it renders as a new line
+# when set and as nothing at all when unset.
+server_threads_line() {
+    [ -n "$SERVER_THREADS" ] && printf '\nthreads = %s' "$SERVER_THREADS"
+    return 0
+}
+
 cfg_volucer_worker() { # file port workers mode
     cat > "$1" <<EOF
 # volucer + resident worker: warm model, pipe transport.
 [server]
-default_backend = "app"
+default_backend = "app"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 # Off, so this arm consults no document root: every other arm here runs PHP for
@@ -801,9 +1043,9 @@ cfg_volucer_cgi() { # file port workers mode
 # volucer + spawn_cgi: the cold CGI SAPI reset php-fpm performs, in a pool volucer
 # supervises, over the unix-socket transport.
 [server]
-default_backend = "cgi"
+default_backend = "cgi"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 [server.static_files]
@@ -826,9 +1068,9 @@ cfg_volucer_unix() { # file port workers mode
 # listens, and it is a PREFIX — slot i binds <prefix>.<i>.sock, which is what keeps
 # each slot recyclable and individually readable.
 [server]
-default_backend = "app"
+default_backend = "app"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 [server.static_files]
@@ -862,9 +1104,9 @@ cfg_volucer_tcp() { # file port workers mode
 # on Windows the default is already \`socket\` for a measured reason (~8 ms vs
 # ~0.09 ms median for a blocking read on a pipe, PHP's stream layer).
 [server]
-default_backend = "app"
+default_backend = "app"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 [server.static_files]
@@ -892,9 +1134,9 @@ cfg_volucer_attach() { # file port workers mode
 # differs is either idle children or requests queued behind a child that is not
 # there. The harness therefore passes the same $3 to both sides.
 [server]
-default_backend = "app"
+default_backend = "app"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 [server.static_files]
@@ -904,6 +1146,127 @@ enabled = false
 kind = "attach"
 relay = "unix:$SOCK/relay"
 workers = $3
+EOF
+}
+
+# The `[server.cache]` table every cache arm shares: one pool, one catch-all
+# rule, and the bypass header the client sends on CACHE_MISS_PERCENT% of requests.
+#
+# The mixture is controlled by the bypass header, not by the TTL. Measured, a
+# 200 ms TTL at benchmark rates serves ~99.9% hits (709k requests -> 21
+# revalidated) because an entry lives many thousands of requests, so TTL-driven
+# expiry cannot hold a meaningful origin share. The bypass table makes the share
+# exact: a bypassed request skips lookup and fill (no hit, no miss, no collapse
+# wait) and goes straight to the backend, and the cached entry is left untouched
+# and still fresh for the next request.
+cache_config_block() { # ttl
+    local ttl="$1"
+    echo "[server.cache]"
+    echo "enabled = true"
+    echo "max_bytes = \"64MiB\""
+    echo "max_object_bytes = \"1MiB\""
+    echo "diagnostic = false"
+    echo
+    if [ "$CACHE_MISS_PERCENT" -gt 0 ]; then
+        echo "[server.cache.bypass]"
+        echo "headers_present = [\"$CACHE_BYPASS_HEADER\"]"
+        echo
+    fi
+    echo "[[server.cache.rules]]"
+    echo "name = \"bench-all\""
+    echo "description = \"Every benchmark route, cached; the client bypasses $CACHE_MISS_PERCENT%\""
+    echo "paths = [\"/*\"]"
+    echo "ttl = \"$ttl\""
+    echo "respect_origin_headers = false"
+}
+
+# `attach` with `[server.cache]` in front of it: the same backend, the same
+# supervisor, the same workers — one table added.
+cfg_volucer_attach_cache() { # file port workers mode ttl
+    local ttl="${5:-$CACHE_TTL}"
+    cat > "$1" <<EOF
+# volucer + attach, behind \`[server.cache]\`: the cache arm's baseline.
+[server]
+default_backend = "app"$(server_threads_line)
+
+http = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "attach"
+relay = "unix:$SOCK/relay"
+workers = $3
+
+$(cache_config_block "$ttl")
+EOF
+}
+
+# `prefork` with `[server.cache]` in front of it: the same `spawn_cgi` pool, one
+# table added. The pool is the expensive origin here (a cold CGI reset per
+# request), so it is where the cache has the most to save.
+cfg_volucer_prefork_cache() { # file port workers mode children ttl
+    local ttl="${6:-$CACHE_TTL}"
+    cat > "$1" <<EOF
+# volucer + spawn_cgi with \`children\`, behind \`[server.cache]\`.
+[server]
+default_backend = "cgi"$(server_threads_line)
+
+http = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"
+
+[server.static_files]
+enabled = false
+
+[backends.cgi]
+kind = "spawn_cgi"
+binary = "$CFG/php-cgi-$4"
+workers = $3
+children = $5
+socket = "unix:$SOCK/cgi-prefork"
+max_requests = 0
+
+$(cache_config_block "$ttl")
+EOF
+}
+
+# `swoole-upstream`: volucer `upstream` in front of a standalone Swoole BASE
+# server running the same application.
+#
+# This is the complete configuration the earlier Swoole arms were a control for:
+# Swoole on its own answers "what does that server reach", and this answers "what
+# does volucer in front of it reach", which is a deployment someone can actually
+# run. The origin is started by volucer's `command`, split without a shell, so
+# the environment goes through `env` and every path is absolute. Swoole listens
+# on loopback on its own port; the client only ever reaches volucer.
+cfg_volucer_swoole_upstream() { # file port origin_port workers mode [cache|plain]
+    local cache_mode="${6:-plain}"
+    local cache=""
+    if [ "$cache_mode" = "cache" ]; then
+        cache="
+
+$(cache_config_block "$CACHE_TTL")"
+    fi
+    cat > "$1" <<EOF
+# volucer \`upstream\` -> Swoole BASE (standalone origin).
+[server]
+default_backend = "app"$(server_threads_line)
+
+http = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "upstream"
+origin = "http://127.0.0.1:$3"
+command = "env AZERA_SWOOLE_HOST=127.0.0.1 AZERA_SWOOLE_PORT=$3 AZERA_SWOOLE_WORKERS=$4 AZERA_SWOOLE_MODE=base $CFG/php-swoole-$5 $ROOT/swoole-worker.php"
+working_dir = "$ROOT"
+ready_timeout = "30s"
+request_timeout = "10s"$cache
 EOF
 }
 
@@ -919,9 +1282,9 @@ cfg_volucer_prefork() { # file port workers mode children
 # itself*, and the pool maps 0 and 1 to PHP_FCGI_CHILDREN=0 so that 1 means one
 # process rather than a hidden second one.
 [server]
-default_backend = "cgi"
+default_backend = "cgi"$(server_threads_line)
 
-http = "127.0.0.1:$2"
+http = "$SERVER_BIND:$2"
 document_root = "$ROOT/public"
 
 [server.static_files]
@@ -937,52 +1300,6 @@ max_requests = 0
 EOF
 }
 
-cfg_volucer_external() { # file port socket mode
-    # Two ini facts decide this arm's fairness, and neither can be expressed in
-    # the pool file:
-    #
-    #   opcache.enable          read by the zend_extension at STARTUP, so the mode
-    #                           goes to the php-fpm master as `-d` (see cfg_fpm) and
-    #                           is proved per cell by assert_mode_live.
-    #   opcache.enable_cli      php-cgi reads it and php-fpm does not. It is set on
-    #                           the front controller's own `php` for the same reason
-    #                           every other arm wraps its interpreter: an unwrapped
-    #                           `php` exposes this arm to whatever the host's CLI has
-    #                           installed (hazard 28 with a different pair of arms).
-    #
-    # `socket` is a full path, not a prefix. An `external` backend dials exactly
-    # what is written; `spawn_cgi` is the one that derives `{prefix}.{index}.sock`
-    # per slot. php-fpm binds one listener per pool, so the pool is the unit of
-    # address and there is exactly one to name.
-    #
-    # There is deliberately no `workers`: `external` has no pool of its own, and a
-    # number here would be a second opinion about a concurrency the pool already
-    # decided. The worker count of this arm IS `pm.max_children`.
-    cat > "$1" <<EOF
-# volucer + external -> a real php-fpm pool: the cold model (a full CGI SAPI reset
-# per request) with the front-end swapped for a PHP one.
-[server]
-default_backend = "app"
-
-http = "127.0.0.1:$2"
-document_root = "$ROOT/public"
-
-# Off for the same reason as every arm here: it is default-on, sits ahead of
-# dispatch, and nginx in the fpm arm has its own "location /" that never
-# reaches it. Leaving it on would charge this arm for a lookup no other arm does.
-# (No backticks in this heredoc: the delimiter is unquoted so that the port,
-# the ROOT and the socket placeholders expand, and an unquoted heredoc runs
-# backticks as command substitution. Do not write a dollar-brace or a backtick
-# in these comment lines either — they expand the same way.)
-[server.static_files]
-enabled = false
-
-[backends.app]
-kind = "external"
-socket = "unix:$3"
-EOF
-}
-
 cfg_rr() { # file port workers mode
     local scan=""
     [ -n "$INI_SCAN_DIR" ] && scan="env PHP_INI_SCAN_DIR=$INI_SCAN_DIR "
@@ -994,7 +1311,7 @@ server:
   relay: pipes
 
 http:
-  address: "127.0.0.1:$2"
+  address: "$SERVER_BIND:$2"
   pool:
     num_workers: $3
     max_jobs: 0
@@ -1006,7 +1323,8 @@ EOF
 }
 
 cfg_franken() { # file port workers mode
-    local oc; oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    local oc jit; oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    jit=$([ "$4" = "on" ] && echo tracing || echo disable)
     cat > "$1" <<EOF
 {
 	admin off
@@ -1018,12 +1336,15 @@ cfg_franken() { # file port workers mode
 		php_ini memory_limit 512M
 		php_ini opcache.enable $oc
 		php_ini opcache.validate_timestamps 0
+		php_ini opcache.jit $jit
+		php_ini opcache.jit_buffer_size 64M
 		php_ini display_errors Off
 		php_ini date.timezone UTC
 	}
 }
 
-http://127.0.0.1:$2 {
+http://:$2 {
+	bind $SERVER_BIND
 	root * $ROOT/public
 
 	# No encode, no file_server: the other arms run PHP for every request.
@@ -1042,10 +1363,8 @@ EOF
 }
 
 cfg_fpm() { # file workers mode socket [tag]
-    # `tag` separates the log files per arm. The `external` arm runs a second,
-    # identical pool beside this one, and two php-fpm masters writing the same
-    # error_log interleave their lines — which turns any per-cell diagnosis into
-    # a guess about which pool a line came from.
+    # `tag` separates the log files per arm, kept for callers that may run more
+    # than one pool beside this one.
     local tag="${5:-fpm}"
     # opcache is a zend_extension whose enable flag is read at STARTUP. Measured on
     # this host, `php_admin_flag[opcache.enable] = 0` in the pool sets ini_get() to
@@ -1092,7 +1411,17 @@ ${FPM_ENV_PASS}
 EOF
 }
 
-cfg_nginx() { # file port socket
+cfg_nginx() { # file port socket [cache_dir]
+    local cache_dir="${4:-}" cache_path="" cache_location=""
+    if [ -n "$cache_dir" ]; then
+        cache_path="    fastcgi_cache_path $cache_dir levels=1:2 keys_zone=bench:64m max_size=64m inactive=10m;"
+        cache_location="
+            fastcgi_cache bench;
+            fastcgi_cache_key \"\$scheme\$request_method\$host\$request_uri\";
+            fastcgi_cache_valid 200 $NGINX_CACHE_TTL;
+            fastcgi_cache_bypass \$http_x_bench_cache_bypass;
+            fastcgi_no_cache \$http_x_bench_cache_bypass;"
+    fi
     cat > "$1" <<EOF
 # A private nginx instance (-p/-c), not the host's: this matrix restarts the FPM
 # arm eight times and must not reload a server that is serving something else.
@@ -1125,9 +1454,10 @@ http {
 
     fastcgi_read_timeout 30s;
     fastcgi_send_timeout 30s;
+$cache_path
 
     server {
-        listen 127.0.0.1:$2;
+        listen $SERVER_BIND:$2;
         server_name bench.local;
         root $ROOT/public;
 
@@ -1140,7 +1470,7 @@ http {
             fastcgi_pass unix:$3;
             fastcgi_param SCRIPT_FILENAME $ROOT/public/index.php;
             fastcgi_param REQUEST_URI \$request_uri;
-            fastcgi_param DOCUMENT_ROOT $ROOT/public;
+            fastcgi_param DOCUMENT_ROOT $ROOT/public;$cache_location
         }
 
         # Diagnostic only: the pool's EFFECTIVE ini, read by a request rather than
@@ -1204,31 +1534,31 @@ start_arm() { # arm workers mode
             cfg_volucer_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_P" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
-        volucer-external)
-            rm -f "$SOCK/fpm-ext.sock"
-            cfg_fpm "$CFG/$arm-$n-$mode.conf" "$n" "$mode" "$SOCK/fpm-ext.sock" "fpm-ext"
-            cfg_volucer_external "$CFG/$arm-$n-$mode.toml" "$PORT_X" "$SOCK/fpm-ext.sock" "$mode"
-            # The pool FIRST, and waited for. volucer only dials: started the other
-            # way round, its backend fails on a socket that does not exist yet and
-            # the cell is recorded as "external does not work" rather than as an
-            # ordering mistake in the harness. This is the same lesson the `attach`
-            # arm already carries, one layer up.
-            #
-            # The opcache mode goes to the php-fpm MASTER as `-d` (cfg_fpm explains
-            # why the pool file cannot express it), and `env` is used for the scan
-            # dir because start_bg runs this in the background.
-            local xoc; xoc=$([ "$mode" = "on" ] && echo 1 || echo 0)
-            local xscan=()
-            [ -n "$INI_SCAN_DIR" ] && xscan=(env "PHP_INI_SCAN_DIR=$INI_SCAN_DIR")
-            start_bg "$LOG/$arm-$n-$mode-fpm.log" "${xscan[@]}" "$PHP_FPM" \
-                -y "$CFG/$arm-$n-$mode.conf" -F \
-                -d opcache.enable="$xoc" -d opcache.validate_timestamps=0
-            if ! wait_socket "$SOCK/fpm-ext.sock"; then
-                echo "  volucer-external: php-fpm never created $SOCK/fpm-ext.sock" |
-                    tee -a "$META" >&2
-                tail -4 "$LOG/$arm-$n-$mode-fpm.log" 2>/dev/null | sed 's/^/    /' >&2
+        volucer-attach-cache)
+            rm -f "$SOCK/relay"
+            cfg_volucer_attach_cache "$CFG/$arm-$n-$mode.toml" "$PORT_AC" "$n" "$mode"
+            # Same supervisor start as `volucer-attach`, from the same helper shape: the
+            # cache is in front of the same fork, and starting a second copy of this
+            # sequence by hand is how the non-caching arm was once left with no supervisor.
+            start_bg "$LOG/$arm-$n-$mode-supervisor.log" \
+                "$CFG/php-worker-$mode" "$ROOT/worker.php" --prefork "unix:$SOCK/relay"
+            if ! wait_socket "$SOCK/relay"; then
+                echo "  $arm: the supervisor never created $SOCK/relay" | tee -a "$META" >&2
+                tail -4 "$LOG/$arm-$n-$mode-supervisor.log" 2>/dev/null | sed 's/^/    /' >&2
                 return 1
             fi
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-prefork-cache)
+            cfg_volucer_prefork_cache "$CFG/$arm-$n-$mode.toml" "$PORT_PC" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")"
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        swoole-upstream)
+            cfg_volucer_swoole_upstream "$CFG/$arm-$n-$mode.toml" "$PORT_SU" "$PORT_SUO" "$n" "$mode"
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        swoole-upstream-cache)
+            cfg_volucer_swoole_upstream "$CFG/$arm-$n-$mode.toml" "$PORT_SC" "$PORT_SCO" "$n" "$mode" cache
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         rr)
@@ -1260,6 +1590,20 @@ start_arm() { # arm workers mode
             # then, and wait_ready below is what proves the pair works.
             start_bg "$LOG/$arm-$n-$mode-nginx.log" "$NGINX" -p "$NGX" -c "$CFG/nginx-$n-$mode.conf"
             ;;
+        fpm-cache)
+            rm -f "$SOCK/fpm.sock"
+            rm -rf "$NGX/cache"
+            mkdir -p "$NGX/cache"
+            cfg_fpm "$CFG/$arm-$n-$mode.conf" "$n" "$mode" "$SOCK/fpm.sock" "$arm"
+            cfg_nginx "$CFG/nginx-$arm-$n-$mode.conf" "$PORT_FC" "$SOCK/fpm.sock" "$NGX/cache"
+            local oc; oc=$([ "$mode" = "on" ] && echo 1 || echo 0)
+            local env_scan=()
+            [ -n "$INI_SCAN_DIR" ] && env_scan=(env "PHP_INI_SCAN_DIR=$INI_SCAN_DIR")
+            start_bg "$LOG/$arm-$n-$mode-fpm.log" "${env_scan[@]}" "$PHP_FPM" \
+                -y "$CFG/$arm-$n-$mode.conf" -F \
+                -d opcache.enable="$oc" -d opcache.validate_timestamps=0
+            start_bg "$LOG/$arm-$n-$mode-nginx.log" "$NGINX" -p "$NGX" -c "$CFG/nginx-$arm-$n-$mode.conf"
+            ;;
         *) fail "unknown arm '$arm'" ;;
     esac
 }
@@ -1270,12 +1614,16 @@ port_of() {
         volucer-unix)    echo "$PORT_U" ;;
         volucer-tcp)     echo "$PORT_Q" ;;
         volucer-attach)  echo "$PORT_A" ;;
+        volucer-attach-cache) echo "$PORT_AC" ;;
         volucer-fastcgi) echo "$PORT_T" ;;
         volucer-prefork) echo "$PORT_P" ;;
-        volucer-external) echo "$PORT_X" ;;
+        volucer-prefork-cache) echo "$PORT_PC" ;;
+        swoole-upstream) echo "$PORT_SU" ;;
+        swoole-upstream-cache) echo "$PORT_SC" ;;
         rr)              echo "$PORT_R" ;;
         frankenphp)      echo "$PORT_Z" ;;
         fpm)             echo "$PORT_F" ;;
+        fpm-cache)       echo "$PORT_FC" ;;
     esac
 }
 
@@ -1306,10 +1654,10 @@ assert_mode_live() { # arm workers mode
                 return 1
             fi
             ;;
-        fpm|volucer-external)
+        fpm|fpm-cache)
             local body probe_port
-            if [ "$arm" = "fpm" ]; then probe_port="$PORT_F"; else probe_port="$PORT_X"; fi
-            body="$(curl -sS --max-time 10 "http://127.0.0.1:$probe_port/.bench-ini-probe.php" 2>/dev/null)"
+            if [ "$arm" = "fpm-cache" ]; then probe_port="$PORT_FC"; else probe_port="$PORT_F"; fi
+            body="$(curl -sS --max-time 10 "http://$PROBE_HOST:$probe_port/.bench-ini-probe.php" 2>/dev/null)"
             case "$body" in
                 *"active=1"*) active=1 ;;
                 *"active=0"*) active=0 ;;
@@ -1343,7 +1691,15 @@ assert_mode_live() { # arm workers mode
 assert_arm_shape() { # arm workers mode children
     local arm="$1" n="$2" mode="$3" children="$4"
     case "$arm" in
-        volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-external) ;;
+        volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|swoole-upstream|swoole-upstream-cache) ;;
+        fpm-cache)
+            local ncfg="$CFG/nginx-$arm-$n-$mode.conf"
+            if ! grep -q "fastcgi_cache bench;" "$ncfg" 2>/dev/null || ! grep -q "fastcgi_cache_key" "$ncfg" 2>/dev/null; then
+                echo "  shape check [$arm]: nginx config has no fastcgi_cache" | tee -a "$META" >&2
+                return 1
+            fi
+            return 0
+            ;;
         *) return 0 ;;
     esac
 
@@ -1351,7 +1707,22 @@ assert_arm_shape() { # arm workers mode children
     [ -f "$cfg" ] || { echo "  shape check [$arm]: no config at $cfg" | tee -a "$META" >&2; return 1; }
     out="$("$BIN" check -c "$cfg" 2>&1)"
 
-    case "$arm" in
+    # A SERVER_THREADS pin is either in the config and resolved by `check`, or
+    # it was lost — and a run that records the wrong thread count measures a
+    # different front-end than every other row in the file without looking like one.
+    if [ -n "$SERVER_THREADS" ]; then
+        case "$out" in
+            *"http threads:     $SERVER_THREADS"*) ;;
+            *) echo "  shape check [$arm]: http threads is not $SERVER_THREADS:" | tee -a "$META" >&2
+               echo "$out" | grep -i 'http threads' | sed 's/^/    /' >&2
+               return 1 ;;
+        esac
+    fi
+
+    # The cache arms are checked under the shape of the arm they multiply, so the
+    # backend claims (relay, connections, prefork counts) apply to them too.
+    local shape; shape="$(cache_arm_shape "$arm")"
+    case "$shape" in
         volucer-unix)
             case "$out" in
                 *"transport:         socket on unix:"*) ;;
@@ -1446,28 +1817,86 @@ assert_arm_shape() { # arm workers mode children
                 return 1
             fi
             ;;
-        volucer-external)
-            # The claim this arm makes is "the front-end changed, the pool did
-            # not". Proved from the file the live server was started from: an
-            # `external` backend that silently fell back to `worker` or
-            # `spawn_cgi` would still answer 200 and still write a throughput
-            # number under this arm's name — the failure mode assert_mode_live
-            # exists to prevent for opcache, one layer up.
+        swoole-upstream)
+            # The arm's claim is that volucer is in front of a Swoole origin,
+            # started by volucer, on its own port. An arm that silently fell back
+            # to another backend or another mode would still answer 200.
             case "$out" in
-                *"app: external (default)"*) ;;
-                *) echo "  shape check [$arm]: the default backend is not external:" | tee -a "$META" >&2
-                   echo "$out" | grep -A3 "backends:" | sed 's/^/    /' >&2
+                *"app: upstream (default)"*) ;;
+                *) echo "  shape check [$arm]: the default backend is not upstream:" | tee -a "$META" >&2
+                   echo "$out" | grep -A4 "backends:" | sed 's/^/    /' >&2
                    return 1 ;;
             esac
-            case "$out" in
-                *"socket:            unix:$SOCK/fpm-ext.sock"*) ;;
-                *) echo "  shape check [$arm]: not dialling $SOCK/fpm-ext.sock" | tee -a "$META" >&2
-                   echo "$out" | grep -i socket | sed 's/^/    /' >&2
-                   return 1 ;;
-            esac
+            local origin_port="$PORT_SUO"
+            [ "$arm" = "swoole-upstream-cache" ] && origin_port="$PORT_SCO"
+            local want_origin
+            want_origin="origin = \"http://127.0.0.1:$origin_port\""
+            if ! grep -qF "$want_origin" "$cfg"; then
+                echo "  shape check [$arm]: config does not point at $want_origin" | tee -a "$META" >&2
+                grep -E '^(origin|command) =' "$cfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            if ! grep -qF 'AZERA_SWOOLE_MODE=base' "$cfg"; then
+                echo "  shape check [$arm]: origin command does not use Swoole BASE:" | tee -a "$META" >&2
+                grep -E '^command =' "$cfg" | sed 's/^/    /' >&2
+                return 1
+            fi
             ;;
     esac
+
+    # The cache arms' whole claim is that a cache is in front of the backend. A
+    # rule that silently failed to parse, or a cache that resolved disabled,
+    # would still answer 200 and produce a number under this arm's name — the
+    # same class of failure assert_mode_live guards against.
+    if is_cache_arm "$arm"; then
+        case "$out" in
+            *"bench-all:"*) ;;
+            *) echo "  shape check [$arm]: the cache rule is not resolved:" | tee -a "$META" >&2
+               echo "$out" | sed -n '/cache:/,$p' | sed 's/^/    /' >&2
+               return 1 ;;
+        esac
+        # `volucer check` renders durations in their largest unit (60s -> 1m), so
+        # the literal CACHE_TTL may not be what the report prints. Match the
+        # canonical form render_duration produces for it, by asking the binary
+        # itself for it on a scratch config is overkill: accept either the
+        # literal or the common m/s spellings.
+        local ttl_alt
+        ttl_alt="$(cache_ttl_rendered "$CACHE_TTL")"
+        case "$out" in
+            *"ttl $CACHE_TTL"*|*"ttl $ttl_alt"*) ;;
+            *) echo "  shape check [$arm]: the rule's ttl is not $CACHE_TTL:" | tee -a "$META" >&2
+               echo "$out" | grep -i "bench-all" | sed 's/^/    /' >&2
+               return 1 ;;
+        esac
+        if [ "$CACHE_MISS_PERCENT" -gt 0 ]; then
+            local bypass_lc; bypass_lc="$(echo "$CACHE_BYPASS_HEADER" | tr 'A-Z' 'a-z')"
+            case "$out" in
+                *"$bypass_lc"*) ;;
+                *) echo "  shape check [$arm]: the bypass header $CACHE_BYPASS_HEADER is not in the bypass list:" | tee -a "$META" >&2
+                   echo "$out" | grep -i "bypass" | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
+        fi
+    fi
     return 0
+}
+
+# The canonical rendering `volucer check` uses for a duration (largest unit that
+# divides exactly), so a TTL written as "60s" can be compared with "1m".
+cache_ttl_rendered() { # ttl
+    case "$1" in
+        *ms) echo "$1" ;;
+        *s)
+            local n="${1%s}"
+            if [ $((n % 60)) -eq 0 ]; then
+                local m=$((n / 60))
+                if [ $((m % 60)) -eq 0 ]; then echo "$((m / 60))h"; else echo "${m}m"; fi
+            else
+                echo "${n}s"
+            fi
+            ;;
+        *) echo "$1" ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------
@@ -1512,10 +1941,20 @@ run_cell() { # arm workers mode conc round [threads] [children] [path]
     # Retried rather than dropped: a missing row silently narrows the sample and
     # a recorded 0 silently biases a median. A retry that also records 0 still
     # fails the cell loudly.
+    # The cache arms run with the mix script: CACHE_MISS_PERCENT% of requests
+    # carry the bypass header. A non-cache arm never gets it, because the header only has
+    # meaning where [server.cache] is configured (elsewhere it is an inert
+    # request header, and sending it would be a difference between arms that is
+    # not the variable under test).
+    local wrk_extra=()
+    if is_cache_arm "$arm" && [ -n "$CACHE_LUA_REMOTE" ]; then
+        wrk_extra=(-s "$CACHE_LUA_REMOTE")
+    fi
+
     local attempt
     for attempt in 1 2 3; do
-        wrk -t"$threads" -c"$conc" -d"$DUR" --latency "http://127.0.0.1:$port$path" \
-            > "$out" 2>&1
+        run_wrk "$out" -t"$threads" -c"$conc" -d"$DUR" --latency \
+            "${wrk_extra[@]}" "$(client_url "$port" "$path")"
 
         rps="$(awk '/^Requests\/sec:/{print $2; exit}' "$out")"
         # `wrk` prints `Requests/sec: 0.00` and also `0 requests in 10.01s`; the
@@ -1619,7 +2058,7 @@ volucer_ref() {
 # makes one arm's memory profile a contiguous run rather than something
 # interleaved with four others.
 #
-# Defaulted from the arm list rather than to a constant: a nine-arm comparison
+# Defaulted from the arm list rather than to a constant: a ten-arm comparison
 # that silently ran blocked would charge host drift to whichever arm went last,
 # which is exactly the artefact the interleaved order exists to remove.
 #
@@ -1628,11 +2067,23 @@ volucer_ref() {
 # `ORDER: unbound variable` and the meta file a published run is captioned from
 # stopped halfway through.
 ARMS_LIST=(${ARMS//,/ })
+# Every arm that is not a volucer shape (volucer-worker, volucer-attach, the
+# Swoole servers) makes this a cross-server comparison, which wants the
+# interleaved order to spread host drift across arms.
 if [ -z "$(printf '%s\n' "${ARMS_LIST[@]}" | grep -vE '^volucer-')" ]; then
     ORDER="${ORDER:-blocked}"
 else
     ORDER="${ORDER:-interleaved}"
 fi
+
+# Every arm name must be one port_of knows. A typo in ARMS used to run a cell
+# whose start_arm failed and whose port was the empty string: it recorded FAIL
+# rows under a name nobody could reproduce, instead of refusing up front.
+for arm in "${ARMS_LIST[@]}"; do
+    if [ -z "$(port_of "$arm")" ]; then
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache)"
+    fi
+done
 
 : > "$RESULTS"
 : > "$MEMFILE"
@@ -1665,6 +2116,14 @@ fi
     echo "  opcache:     $OPCACHE_MODES"
     echo "  endpoint:    $ENDPOINTS"
     echo "  concurrency: $CONC   wrk threads: $TLIST   duration: $DUR   rounds: $ROUNDS"
+    if [ -n "$CLIENT_SSH" ]; then
+        echo "  client:      remote via '$CLIENT_SSH', load reaches this host at $CLIENT_TARGET_HOST"
+    else
+        echo "  client:      local (wrk on this host — the numbers include contention)"
+    fi
+    echo "  bind:        $SERVER_BIND (probe on $PROBE_HOST)"
+    echo "  threads:     $([ -n "$SERVER_THREADS" ] && echo "$SERVER_THREADS (volucer arms pinned via [server] threads)" || echo "unset (volucer default: half the cores, rounded up)")"
+    echo "  cache:       ttl $CACHE_TTL (nginx $NGINX_CACHE_TTL), $((100 - CACHE_MISS_PERCENT))% hit / $CACHE_MISS_PERCENT% origin$([ "$CACHE_MISS_PERCENT" -gt 0 ] && echo " via $CACHE_BYPASS_HEADER" || echo " (pure hits)")"
     # The order the cells ran in. A cross-arm ratio is a ratio between two
     # measurements made the same way, and the order is part of the method:
     # the blocked order measures one arm's whole grid and then the next, so a
@@ -1844,8 +2303,8 @@ run_cell_blocked() { # arm n mode children
         fi
         # First touch: compiles every file under the ON modes, wakes every worker
         # under the cold ones. Not part of any measurement.
-        wrk -t"$THREADS" -c"$THREADS" -d"$WARMUP" \
-            "http://127.0.0.1:$(port_of "$arm")$path" >/dev/null 2>&1
+        run_wrk /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" \
+            "$(client_url "$(port_of "$arm")" "$path")"
     done
     if ! assert_mode_live "$arm" "$n" "$mode"; then
         echo "  NOT MEASURED: the opcache mode could not be proved"

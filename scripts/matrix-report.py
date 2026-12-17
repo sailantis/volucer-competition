@@ -207,24 +207,32 @@ ARM_ORDER = [
     "volucer-unix",
     "volucer-tcp",
     "volucer-attach",
+    "volucer-attach-cache",
     "volucer-fastcgi",
     "volucer-prefork",
-    "volucer-external",
+    "volucer-prefork-cache",
+    "swoole-upstream",
+    "swoole-upstream-cache",
     "rr",
     "frankenphp",
     "fpm",
+    "fpm-cache",
 ]
 ARM_NAME = {
     "volucer-worker": "volucer worker (warm, pipe)",
     "volucer-unix": "volucer worker (warm, unix socket)",
     "volucer-tcp": "volucer worker (warm, loopback TCP port)",
     "volucer-attach": "volucer attach (warm, unix relay)",
+    "volucer-attach-cache": "volucer attach + HTTP cache (hit/origin mix)",
     "volucer-fastcgi": "volucer spawn_cgi (cold, unix, 1/slot)",
     "volucer-prefork": "volucer spawn_cgi children (cold, unix)",
-    "volucer-external": "volucer external -> php-fpm (cold, unix)",
+    "volucer-prefork-cache": "volucer spawn_cgi children + HTTP cache (hit/origin mix)",
+    "swoole-upstream": "volucer upstream -> Swoole BASE (warm origin)",
+    "swoole-upstream-cache": "volucer upstream -> Swoole BASE + HTTP cache (hit/origin mix)",
     "rr": "RoadRunner worker (warm, pipe)",
     "frankenphp": "FrankenPHP worker (warm, embedded)",
     "fpm": "nginx + php-fpm (cold, unix)",
+    "fpm-cache": "nginx fastcgi_cache + php-fpm (hit/origin mix)",
 }
 
 
@@ -756,7 +764,8 @@ def main():
     if multi:
         head.append(f"# {len(paths)} endpoints, {len({r['arm'] for r in rows})} arms, PHP 8.5")
         head.append("")
-        head.append("Every arm measured on the same four pages, one host, one harness. The pages are")
+        head.append("Every arm measured on the same four pages, one server host (wrk on a separate client")
+        head.append("host when `CLIENT_SSH` is set), one harness. The pages are")
         head.append("not comparable with each other — they are four different amounts of work — so")
         head.append("each has its own tables below, and a number from one section says nothing")
         head.append("about the same arm in another.")
@@ -807,7 +816,7 @@ def path_section(all_rows, all_mem_rows, path, multi, matrix_path, mem_path):
     out.append("")
     if modes_run:
         n_shapes = len(arms)
-        out.append(f"{n_shapes} volucer shapes, one server, one page, one host. The point of the run is")
+        out.append(f"{n_shapes} volucer shapes, one server, one page, one server host. The point of the run is")
         out.append("that every row is the *same* server with one thing changed, so a difference")
         out.append("between two rows is that thing:")
         out.append("")
@@ -818,11 +827,11 @@ def path_section(all_rows, all_mem_rows, path, multi, matrix_path, mem_path):
         out.append("| `volucer-attach` | unix relay | one boot, `fork()` per connection | the memory model |")
         out.append("| `volucer-fastcgi` | unix socket | one `php-cgi` per slot | the SAPI reset per request |")
         out.append("| `volucer-prefork` | unix socket | `php-cgi` + `children` per slot | fork inside a cold slot |")
-        out.append("| `volucer-external` | unix socket | a real php-fpm pool | the front-end, at the cold model |")
         out.append("")
     else:
-        out.append("Every arm on one host, through one harness, so a difference between two")
-        out.append("rows is the server rather than the measurement:")
+        out.append("Every arm on one server host (the load generator runs on a separate client host")
+        out.append("when `CLIENT_SSH` is set, client -> network -> server), through one harness, so")
+        out.append("a difference between two rows is the server rather than the measurement:")
         out.append("")
         out.append("| arm | what it is |")
         out.append("|---|---|")
@@ -845,7 +854,7 @@ def path_section(all_rows, all_mem_rows, path, multi, matrix_path, mem_path):
         out.append("**A `workers` column is not one quantity across arms, so do not read it")
         out.append("down as if it were.** It is spawned processes for `rr` and the `spawn_cgi`")
         out.append("arms, connections into somebody else's supervisor for `attach`, php-fpm's")
-        out.append("`pm.max_children` for `fpm` and `external`, and **threads** — not")
+        out.append("`pm.max_children` for `fpm`, and **threads** — not")
         out.append("processes — for `frankenphp`, which is a single OS process at every")
         out.append("setting. `proc_kind` in `matrix.tsv` records which. The rows that are")
         out.append("actually comparable are the ones whose *total PHP process count* matches:")

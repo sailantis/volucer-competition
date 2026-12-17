@@ -12,6 +12,7 @@ Two claims to prove, because both would fail silently:
    would stop working.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -19,6 +20,15 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPORT = os.path.join(HERE, "matrix-report.py")
+
+
+def load_report_module():
+    """Load matrix-report.py (hyphenated) to read the headings it generates."""
+    spec = importlib.util.spec_from_file_location("matrix_report", REPORT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.load_competitions()
+    return mod
 
 MTX_HEAD = ["path", "arm", "workers", "opcache", "conc", "round", "threads",
             "rps", "p50", "p99", "errors", "children", "proc_kind"]
@@ -60,6 +70,11 @@ def run(matrix, mem):
 def main():
     tmp = tempfile.mkdtemp(prefix="report-test-")
     fails = 0
+    report_mod = load_report_module()
+    # The report names multi-endpoint sections from the competition registry
+    # (`C1 — Echo`), not by the raw path; derive the expected heading the same
+    # way so a registry rename does not look like a grouping failure.
+    headings = {p: f"## {report_mod.competition_name(p)}" for p in PATHS}
 
     # --- 1. multi-path -----------------------------------------------------
     mtx_rows, mem_rows = [], []
@@ -84,11 +99,11 @@ def main():
         return 1
 
     for p in PATHS:
-        if f"## `{p}`" not in out:
-            print(f"FAIL no section heading for {p}")
+        if headings[p] not in out:
+            print(f"FAIL no section heading for {p} (want {headings[p]!r})")
             fails += 1
         # Exactly one heading per path, not one per table.
-        n = out.count(f"## `{p}`")
+        n = out.count(headings[p])
         if n != 1:
             print(f"FAIL {p} has {n} section headings, want 1")
             fails += 1
@@ -100,8 +115,8 @@ def main():
         return f"{v:,}"
 
     for p in PATHS:
-        start = out.index(f"## `{p}`")
-        nxt = [out.index(f"## `{q}`") for q in PATHS if q != p and f"## `{q}`" in out]
+        start = out.index(headings[p])
+        nxt = [out.index(headings[q]) for q in PATHS if q != p and headings[q] in out]
         end = min([x for x in nxt if x > start], default=len(out))
         section = out[start:end]
         for arm in ARMS:
@@ -125,8 +140,8 @@ def main():
         print("FAIL memory '*' produced a phantom endpoint section")
         fails += 1
     for p in PATHS:
-        start = out.index(f"## `{p}`")
-        nxt = [out.index(f"## `{q}`") for q in PATHS if q != p and f"## `{q}`" in out]
+        start = out.index(headings[p])
+        nxt = [out.index(headings[q]) for q in PATHS if q != p and headings[q] in out]
         end = min([x for x in nxt if x > start], default=len(out))
         block = out[start:end]
         mem_i = block.find("## Memory")
@@ -153,7 +168,7 @@ def main():
     out2 = run(om, omm)
     if out2 is None:
         return 1
-    if out2.count("## `") > 1:
+    if any(h in out2 for h in headings.values()):
         print("FAIL legacy TSV was split into several endpoint sections")
         fails += 1
     if f"{RPS[('/items', 'volucer-attach')]:,}" not in out2:

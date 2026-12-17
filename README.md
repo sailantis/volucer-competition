@@ -1,8 +1,9 @@
 # volucer-competition
 
-Eight ways to serve **one page on one machine**, measured identically.
+Ten arms serving **one page over a network**, measured identically.
 
-The page is `GET /items`: one SQLite query through the azera ORM, rendered by a
+The page is `GET /items` (and the published grid measures `/echo`, `/`, `/api/items-fast`
+and `/items-fast`): one SQLite query through the azera ORM, rendered by a
 ClarityEngine template, through a controller with middleware. It is the cheapest
 route that still boots the framework container — and that is the point. On a handler
 that returns a few dozen bytes every deployment model lands within ~10% of every
@@ -17,6 +18,54 @@ bash scripts/run-full-matrix.sh           # the published grid
 python3 scripts/bench-report.py           # the report and its charts
 ```
 
+### The setup: client → network → server
+
+The benchmark runs on two machines, not one:
+
+| role | VM | what runs there |
+|---|---|---|
+| server | `192.168.9.138` (12 cores, 11 GiB) | the server under test (Volucer, RoadRunner, FrankenPHP, nginx + php-fpm or nginx `fastcgi_cache` + php-fpm) and all its PHP workers |
+| client | `192.168.9.139` (12 cores, 8 GiB) | `wrk`, driven over SSH by `matrix.sh` (`CLIENT_SSH=root@192.168.9.139`) |
+
+`matrix.sh` sends `wrk` to the client VM over SSH and points it at the server VM's
+address (`CLIENT_TARGET_HOST=192.168.9.138`); the server arms bind `0.0.0.0` so the
+client can reach them. Set `CLIENT_SSH=` (empty) to run `wrk` locally on the server
+host instead.
+
+**This makes the throughput numbers lower than the earlier same-host benchmarks.**
+Every request now crosses a real network hop between the two VMs, and the load
+generator no longer shares the server host's cores with the servers. That is the
+deliberate trade: it is a more realistic deployment scenario than running `wrk` on
+the same 12 cores as the server under test, and it keeps the load generator's CPU
+from being charged to the server. **Absolute rps from earlier same-host runs are
+therefore not comparable with the current ones; the ratios between arms measured in
+the same run are what survive.**
+
+The published grid is reduced after a concurrency confirmation at c=64/128/256/384
+(the numbers below are the medians of two interleaved rounds, `/echo` and
+`/items-fast`, opcache on):
+
+- `volucer-attach` at `32,64`; `volucer-attach-cache` at `12`
+- `volucer-prefork` (one master, `children = 12,32,64`); `volucer-prefork-cache`
+  (`children = 12,32,64`)
+- `swoole-upstream` at `12`; `swoole-upstream-cache` at `12,32`
+- `rr` at `12,32`; `frankenphp` at `4,8`; `fpm` at `32,64`; `fpm-cache` at `32,64`
+- concurrency: `64,128,256,384`
+
+The cache arms use an **85 % hit / 15 % origin** mix (`CACHE_MISS_PERCENT=15`;
+the earlier confirmation runs quoted below used 90/10, so their absolute cache rps
+are not directly comparable with the 85/15 grid). The Volucer cache arms are flat
+or best at 12, `fpm-cache` peaks at 32, the warm arms gain up to 64, and
+`rr`/`fpm`/`prefork` plateau by 32–64; 96 added nothing on any arm and inflated `rr`
+memory (2.4 GiB PSS at w=96 against 0.9 GiB at w=32).
+`volucer-attach-cache` loses 7–9% going 12 → 32, `swoole-upstream` peaks at 12 (32
+loses ~3–8%), and `rr` peaks at 32 (w=12 loses ~15% on `/items-fast`).
+`frankenphp` was re-swept at 4/8/12/16 with JIT on: it peaks at 4–8 threads (72k
+`/echo`, 19.5k `/items-fast`), loses ~35% by 12, and at w=12 stalled to zero
+requests in three cells again — the same instability recorded in the historical
+run. On `/items-fast` the cache arms need enough origin capacity:
+`prefork-cache` at `children = 12` is ~20% behind `children = 32` (64k against 77k).
+
 **A second benchmark lives in [`benchmarks/languages/`](benchmarks/languages/README.md)** and is
 not part of any grid above: six arms, one constant page, answering what volucer's `attach` costs
 against its `upstream` per language — PHP, Python and Ruby on the worker channel, Python, Ruby and
@@ -24,25 +73,45 @@ Node.js behind an HTTP origin. It has its own harness, its own origin-server swe
 report, and it touches nothing in this file's tables.
 
 This repository measures; it does not argue. Where a number appears in prose it is a
-median of interleaved rounds on one host, and the rows behind it are committed beside
-it. **Absolute throughput is a property of the host; every conclusion here is a
-ratio** — between two arms in the same round, or between two configurations of one
-arm. Ratios survive a host change; absolute figures do not.
+median of interleaved rounds on one server host (with `wrk` on the separate client
+host), and the rows behind it are committed beside it. **Absolute throughput is a
+property of the host and the setup; every conclusion here is a ratio** — between two
+arms in the same round, or between two configurations of one arm. Ratios survive a
+host change; absolute figures do not, and the same-host numbers predate the
+client → network → server setup described above.
 
 ## The arms
 
 | arm | server | model | transport |
 |---|---|---|---|
 | `volucer-attach` | volucer `attach` | warm — booted once | unix relay + fork |
-| `volucer-worker` | volucer `worker` | warm — booted once | pipe |
-| `volucer-unix` | volucer `worker` | warm — booted once | unix socket |
-| `volucer-prefork` | volucer `spawn_cgi` | cold — booted per request | unix, `children` per slot |
-| `volucer-external` | volucer `external` | no PHP of its own | a real php-fpm pool |
+| `volucer-attach-cache` | volucer `attach` + `[server.cache]` | warm — booted once | unix relay + fork, 85 % hit / 15 % origin |
+| `volucer-prefork` | volucer `spawn_cgi` | cold — booted per request | unix, one master + `children` |
+| `volucer-prefork-cache` | volucer `spawn_cgi` + `[server.cache]` | cold — booted per request | unix, one master + `children`, 85 % hit / 15 % origin |
+| `swoole-upstream` | volucer `upstream` → Swoole BASE | warm origin behind volucer | HTTP hop |
+| `swoole-upstream-cache` | volucer `upstream` → Swoole BASE + `[server.cache]` | warm origin behind volucer | HTTP hop, 85 % hit / 15 % origin |
 | `rr` | RoadRunner `worker` | warm — booted once | pipe |
 | `frankenphp` | FrankenPHP | warm — **PHP embedded** | in-process |
 | `fpm` | nginx + php-fpm | cold — booted per request | unix socket |
+| `fpm-cache` | nginx `fastcgi_cache` + php-fpm | cold origin, cache hits at nginx | unix socket, 85 % hit / 15 % origin |
 
-Two arms the earlier grid measured are gone, and the reasons are different:
+nginx's built-in `fastcgi_cache` is the fair counterpart to Volucer's `[server.cache]`
+and Swoole's cached arm. `fpm-cache` uses the same cache path as every other cache
+arm in `matrix.sh`: a long TTL plus 15 % of requests carrying
+`X-Bench-Cache-Bypass`, mapped to nginx's `fastcgi_cache_bypass` and `fastcgi_no_cache`
+so the origin share is an exact 15 % (`CACHE_MISS_PERCENT=15`). nginx rejects millisecond TTLs (`fastcgi_cache_valid`
+only accepts s/m/h/d/w/M/y); the TTL is long anyway, so the hit/origin mix comes from
+the bypass ratio, not from expiry.
+
+The server VM uses a private nginx 1.30.9 (nginx.org stable package, extracted to
+`~/bin/nginx`); `matrix.sh` prefers that binary when present and falls back to the
+distro's nginx otherwise. The Ubuntu 24.04 distro package is 1.24.0.
+
+`volucer-worker` and `volucer-unix` (the warm `worker` shapes) remain runnable through
+`ARMS=...` but are no longer in the default matrix; the default `ARMS` is the ten
+above.
+
+Other arms the earlier grid measured are gone from the default matrix:
 
 - **`volucer-tcp`** — the loopback-port transport, replaced by `volucer-unix`. `tcp`
   exists because it is the only warm shape that also runs on Windows, where a pipe is
@@ -52,14 +121,14 @@ Two arms the earlier grid measured are gone, and the reasons are different:
 - **`volucer-fastcgi`** — `spawn_cgi` at one process per slot. `volucer-prefork` is the
   same cold path with `children`, which is the shape it is deployed in and the one that
   competes; `fastcgi` was spending ~20 minutes on a configuration the report draws no
-  throughput conclusion from. It is also not needed for the *memory* argument, which is
-  where the cold pair used to earn its place: the page compares `worker` → `attach`
-  there instead, and the two pairs answer the same question about equally well — both
-  show roughly 3x / 5x / 7x at 8 / 16 / 32 processes. The warm pair is preferred
-  because `unix` → `attach` holds the transport constant and isolates the boot model,
-  where `worker` → `attach` changes both.
+  throughput conclusion from.
+- **`volucer-external`** — volucer in front of a real php-fpm pool. It was a
+  decomposition — the front-end at the cold model — rather than a candidate
+  deployment, and on the client → network → server rig it tracked `fpm` within a few
+  percent while costing an extra php-fpm pool and front end per cell. It was removed
+  from `matrix.sh`; `fpm` remains as the cold reference.
 
-Eight arms is not eight questions. Each pair isolates one variable, and only a pair
+Ten arms are not ten questions. Each pair isolates one variable, and only a pair
 answers anything:
 
 - **`volucer-worker` vs `volucer-unix`** — the transport. Same server, same model,
@@ -72,8 +141,19 @@ answers anything:
   their own OPcache. This pair mixes the wire with the memory model, so it cannot
   alone say which of the two `attach`'s lead comes from; `worker` vs `unix` is the
   transport half of it, and the memory section is the other.
+- **`volucer-attach-cache` vs `volucer-attach`**, and **`volucer-prefork-cache` vs
+  `volucer-prefork`** — the HTTP cache at a fixed 85 % hit / 15 % origin mix, with the
+  origin left otherwise identical (the cache is a `[server.cache]` table in front of
+  the same backend).
+- **`swoole-upstream-cache` vs `swoole-upstream`**, and **`swoole-upstream-cache` vs
+  `volucer-attach-cache`** — Swoole behind Volucer with the same cache in front, so
+  the comparison between the two origins is made at the same cache layer rather than
+  only warm vs cached.
 - **warm vs cold** — what the framework boot costs when it is paid per request instead
   of once.
+- **`fpm-cache` vs `fpm`** — nginx's `fastcgi_cache` at the same 85 % hit / 15 %
+  origin mix, and **`fpm-cache` vs `volucer-attach-cache` / `swoole-upstream-cache` /
+  `volucer-prefork-cache`** — the reverse-proxy cache layer against Volucer's own.
 - **`fpm` vs `volucer-prefork`** — the server implementation at the same cold model,
   same SAPI, same transport, same process count.
 - **`rr` vs `volucer-worker`** — the server implementation at the same warm model.
@@ -199,9 +279,10 @@ What those ratios say, and what they do not:
   median only one of five rounds supported. That instability is the arm's own measured
   property, not noise in the harness: p50/p99 stay flat across the collapsing rounds, so
   fewer requests were issued rather than answered more slowly.
-- **`volucer-external` sits with `fpm`, not with the warm arms**, which is the point of
-  it: it owns no PHP, so it pays the cold boot too. It is a decomposition — what the
-  front-end costs when PHP is held constant — not a candidate deployment.
+- **`volucer-external` was removed from the matrix.** In earlier runs it sat with
+  `fpm`, not with the warm arms: it owns no PHP, so it pays the cold boot too, and it
+  is a decomposition (what the front-end costs when PHP is held constant) rather than
+  a candidate deployment.
 
 The published page — with the absolute numbers, the round-paired ranges and the memory
 section — is `12-BENCHMARKS.md` in the volucer repository, generated from those exact
@@ -248,8 +329,9 @@ is between — one boot forked into the workers, or one boot per worker. Because
 share a program, an SDK call and a process model, the step between the two bars is
 the fork and the exchange thread it costs rather than a different piece of software,
 which is exactly the question a reader arriving from the report's transport finding
-has. The remaining shapes (`unix`, `prefork`, `external`) are the report's subject,
-and drawing all six arms would be the report again with its argument removed.
+has. The remaining shapes (`unix`, `prefork`, the cache arms, Swoole behind Volucer)
+are the report's subject, and drawing all ten arms would be the report again with its
+argument removed.
 
 The bars are named apart on the page — `volucer attach` and `volucer worker` — even
 though the report's tables put every arm under the one word "volucer". A table has a
@@ -341,25 +423,19 @@ the largest finding here was made: a 10% throughput gap between two servers was 
 difference in *server* CPU per request, invisible in wall clock, and fixing it moved
 the result more than any configuration change in the history of the harness.
 
-### What this harness does *not* vary: the runtime thread count
+### Runtime threads
 
-Every published figure here was measured with Volucer's default, which is **one runtime
-worker thread per core** — 12 on the reference host, for every arm, in every run. No
-script in this repository sets `TOKIO_WORKER_THREADS`.
+Volucer's `[server] threads` default is now **half the cores, rounded up** — 6 on the
+12-core server VM, for every Volucer arm. `matrix.sh` does not write `threads`, so every
+Volucer arm runs that default, and `volucer check` prints the resolved value and where
+it came from. Set `SERVER_THREADS=N` to pin a count for a sweep, or set
+`TOKIO_WORKER_THREADS` to override the absent key.
 
-That default was measured against a smaller count in the operations guide's
+The half-cores default was measured on the same rig in the operations guide's
 [Sizing the runtime](https://github.com/sailantis/volucer/blob/main/docs/11-OPERATIONS.md#sizing-the-runtime)
-section, and the result is backend-shaped: with 96 `php-fpm` children in front of an
-`external` backend, 4 threads beat 12 by 8.7% at c=12 and 1.9% at c=400 for ~10% less
-front-end CPU; with a fast `upstream` origin, 8 beat 12 and 4 already lost 17% of
-throughput at c=100. Two threads is a cliff either way.
-
-So the omission is **not a fairness problem** — every arm got the same default, and the
-grid tops out at c=64/96, where the measured gain is smallest. It does mean the numbers
-here are not each arm's *best* configuration, and a Volucer row is therefore if anything
-understated. The sweep is not folded into the matrix on purpose: a thread dimension would
-multiply every cell by four to resolve a factor that moves by low single digits at these
-concurrencies, and the measurement already exists in the guide.
+section: with 12 `attach` workers and `/echo`, 6 threads answered 71–74k rps against
+58k at one-per-core, and half the cores was best or within noise across 8–64 workers.
+Two threads collapses `attach`, so the default is a midpoint on the plateau.
 
 Two further caveats worth stating rather than leaving to be discovered. **There is one
 runtime per listener**, so `TOKIO_WORKER_THREADS=4` on a deployment with `http` and
@@ -398,8 +474,9 @@ The harness, in the order a reader needs it:
 
 `bench.sh` predates the fork and embedded arms: it measures `P` (worker/pipe), `T`
 (`spawn_cgi`/TCP), `U` (`spawn_cgi`/unix), `R` (RoadRunner), `F` (nginx + php-fpm) and
-nothing else. `attach`, `prefork`, `external` and `frankenphp` are `matrix.sh` arms, so
-a claim about any of them comes from the matrix, not from `bench.sh`.
+nothing else. `attach`, `prefork`, the cache arms, `swoole-upstream` and `frankenphp`
+are `matrix.sh` arms, so a claim about any of them comes from the matrix, not from
+`bench.sh`.
 
 Two of the warm shapes are no longer in the published grid, and the reason is worth
 keeping straight because the arms still exist and old runs still contain them:
