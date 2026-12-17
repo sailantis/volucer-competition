@@ -217,6 +217,8 @@ ARM_ORDER = [
     "frankenphp",
     "fpm",
     "fpm-cache",
+    "nginx-swoole",
+    "nginx-swoole-cache",
 ]
 ARM_NAME = {
     "volucer-worker": "volucer worker (warm, pipe)",
@@ -233,6 +235,8 @@ ARM_NAME = {
     "frankenphp": "FrankenPHP worker (warm, embedded)",
     "fpm": "nginx + php-fpm (cold, unix)",
     "fpm-cache": "nginx fastcgi_cache + php-fpm (hit/origin mix)",
+    "nginx-swoole": "nginx -> Swoole BASE (warm origin, HTTP proxy)",
+    "nginx-swoole-cache": "nginx proxy_cache -> Swoole BASE (hit/origin mix)",
 }
 
 
@@ -854,9 +858,10 @@ def path_section(all_rows, all_mem_rows, path, multi, matrix_path, mem_path):
         out.append("**A `workers` column is not one quantity across arms, so do not read it")
         out.append("down as if it were.** It is spawned processes for `rr` and the `spawn_cgi`")
         out.append("arms, connections into somebody else's supervisor for `attach`, php-fpm's")
-        out.append("`pm.max_children` for `fpm`, and **threads** — not")
-        out.append("processes — for `frankenphp`, which is a single OS process at every")
-        out.append("setting. `proc_kind` in `matrix.tsv` records which. The rows that are")
+        out.append("`pm.max_children` for `fpm`, Swoole's worker count for `nginx-swoole`")
+        out.append("(nginx's own front workers are the separate `NGINX_WORKERS`), and")
+        out.append("**threads** — not processes — for `frankenphp`, which is a single OS")
+        out.append("process at every setting. `proc_kind` in `matrix.tsv` records which. The rows that are")
         out.append("actually comparable are the ones whose *total PHP process count* matches:")
         out.append("`prefork` costs `workers x (children + 1)` because every socket carries a")
         out.append("master as well as its children, so `w=1 ch=15` is 16 PHP processes and")

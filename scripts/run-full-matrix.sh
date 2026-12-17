@@ -2,7 +2,8 @@
 # The published matrix: 12/32/64/96 workers, four endpoints, five rounds.
 #
 # Arms: attach (+ cache), prefork (+ cache), Swoole behind Volucer (+ cache),
-# RoadRunner, FrankenPHP, nginx + php-fpm and nginx fastcgi_cache + php-fpm.
+# RoadRunner, FrankenPHP, nginx + php-fpm (plain and fastcgi_cache), and nginx
+# in front of Swoole BASE (plain and proxy_cache).
 # The matrix runs with `wrk` on the
 # separate client VM (CLIENT_SSH, client -> network -> server), so the numbers
 # are lower than earlier same-host runs but include the network and leave the
@@ -38,10 +39,10 @@ cd "$HOME/volucer-competition" || exit 1
 rm -rf "$HOME/matrix-warm-modes"
 
 BIN="${BIN:-$HOME/volucer/target/release/volucer}" \
-ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache \
+ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache \
 ENDPOINTS="/echo,/,/api/items-fast,/items-fast" \
 WORKERS_LIST=12,32,64,96 \
-ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64" \
+ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32" \
 CHILDREN_LIST="12,32,64" \
 CONC=64,128,256,384 \
 OPCACHE_MODES=on \

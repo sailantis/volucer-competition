@@ -41,10 +41,13 @@
 #     frankenphp       FrankenPHP worker mode         warm, embedded (PHP 8.5)
 #     fpm              nginx + php-fpm                cold, unix socket
 #     fpm-cache        nginx fastcgi_cache + php-fpm  cold origin, cache hit/origin mix
+#     nginx-swoole     nginx -> Swoole BASE (warm origin, HTTP proxy)
+#     nginx-swoole-cache nginx proxy_cache -> Swoole BASE (cache hit/origin mix)
 #
 # The default ARMS is the measured matrix:
 # volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
-# swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache.
+# swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache,
+# nginx-swoole, nginx-swoole-cache.
 #
 # The volucer arms are one server in several shapes, so a difference between
 # them is the shape and nothing else:
@@ -100,6 +103,8 @@
 #       - worker arms: the wrapper's own php reports whether opcache is active
 #       - frankenphp:  the worker logs the ini its thread ended up with
 #       - fpm:         a probe request through nginx reports it from inside the pool
+#       - nginx-swoole: nginx config is checked for proxy_pass/proxy_cache and
+#                      the Swoole origin runs through the verified php-swoole wrapper
 #
 # Memory is reported two ways because neither alone is honest across process
 # models, which the repository already learned once (the PSS/RSS table in
@@ -258,7 +263,7 @@ case "$SERVER_BIND" in
     *)                 PROBE_HOST="$SERVER_BIND" ;;
 esac
 
-ARMS="${ARMS:-volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache}"
+ARMS="${ARMS:-volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache}"
 WORKERS_LIST="${WORKERS_LIST:-12,32,64,96}"
 # `WORKERS_LIST` applies to every arm, and on most arms it means one thing: the
 # number of PHP processes serving the site. It cannot mean that everywhere.
@@ -421,6 +426,12 @@ PORT_SC=$((PORT_BASE + 17))
 PORT_SCO=$((PORT_BASE + 18))
 # nginx + php-fpm with fastcgi_cache. Its own port, like every other arm.
 PORT_FC=$((PORT_BASE + 19))
+# nginx + Swoole BASE: the nginx HTTP front and the Swoole origin each need
+# their own port, and the cached variant is a separate nginx config and cache.
+PORT_NS=$((PORT_BASE + 20))
+PORT_NSO=$((PORT_BASE + 21))
+PORT_NSC=$((PORT_BASE + 22))
+PORT_NSCO=$((PORT_BASE + 23))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -469,7 +480,7 @@ check_ports_free() {
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 20) print $4
+            if (port >= base && port < base + 24) print $4
         }')"
     [ -z "$bound" ] && return 0
     echo "FATAL: a listener is already bound on the benchmark port range (base $PORT_BASE):" >&2
@@ -612,7 +623,10 @@ verify_wrapper_modes() {
         got="$("$CFG/php-cgi-$mode" "$CFG/ocprobe.php" 2>/dev/null | tr -dc '01')"
         [ "$got" = "$want" ] ||
             fail "cgi wrapper '$mode' reports opcache active=$got, expected $want"
-        echo "  opcache $mode: cli wrapper active=$want, cgi wrapper active=$want" | tee -a "$META"
+        got="$("$CFG/php-swoole-$mode" -r 'echo @opcache_get_status(false) ? 1 : 0;' 2>/dev/null)"
+        [ "$got" = "$want" ] ||
+            fail "swoole wrapper '$mode' reports opcache active=$got, expected $want"
+        echo "  opcache $mode: cli wrapper active=$want, cgi wrapper active=$want, swoole wrapper active=$want" | tee -a "$META"
     done
 }
 
@@ -802,7 +816,7 @@ wait_port_free() {
             NR > 1 {
                 port = $4
                 sub(/.*:/, "", port)
-                if (port >= base && port < base + 20) n++
+                if (port >= base && port < base + 24) n++
             }
             END { print n + 0 }')"
         [ "$bound" = "0" ] && return 0
@@ -814,7 +828,7 @@ wait_port_free() {
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 20) print "    " $4
+            if (port >= base && port < base + 24) print "    " $4
         }' >&2
     return 1
 }
@@ -936,6 +950,7 @@ proc_kind() { # arm
         volucer-attach|volucer-attach-cache)    echo "connections" ;;
         fpm|fpm-cache)    echo "fpm-children" ;;
         frankenphp)       echo "threads" ;;
+        nginx-swoole|nginx-swoole-cache) echo "processes" ;;
         *)                echo "processes" ;;
     esac
 }
@@ -951,6 +966,7 @@ cache_arm_shape() { # arm
         volucer-prefork-cache)      echo "volucer-prefork" ;;
         swoole-upstream-cache)      echo "swoole-upstream" ;;
         fpm-cache)                  echo "fpm" ;;
+        nginx-swoole-cache)         echo "nginx-swoole" ;;
         *)                          echo "$1" ;;
     esac
 }
@@ -972,6 +988,9 @@ php_processes() { # arm workers children
         # Swoole upstream arms: volucer starts ONE origin process that itself forks
         # N Swoole workers. Both sides are PHP, so the count is N.
         swoole-upstream|swoole-upstream-cache) echo $(( $2 )) ;;
+        # nginx in front of Swoole BASE: `workers` is the Swoole worker count;
+        # nginx's own workers are the separate NGINX_WORKERS, as on `fpm`.
+        nginx-swoole|nginx-swoole-cache) echo $(( $2 )) ;;
         *)               echo $(( $2 )) ;;
     esac
 }
@@ -1486,6 +1505,62 @@ $cache_path
 EOF
 }
 
+cfg_nginx_swoole() { # file port origin_port workers mode [cache|plain]
+    local cache_mode="${6:-plain}" cache_path="" cache_location=""
+    if [ "$cache_mode" = "cache" ]; then
+        cache_path="    proxy_cache_path $NGX/cache-ns levels=1:2 keys_zone=bench:64m max_size=64m inactive=10m;"
+        cache_location="
+            proxy_cache bench;
+            proxy_cache_key \"\$scheme\$request_method\$host\$request_uri\";
+            proxy_cache_valid 200 $NGINX_CACHE_TTL;
+            proxy_cache_bypass \$http_x_bench_cache_bypass;
+            proxy_no_cache \$http_x_bench_cache_bypass;"
+    fi
+    cat > "$1" <<EOF
+# A private nginx instance in front of Swoole BASE. Same nginx front as the
+# fpm/fpm-cache arms, with proxy_pass instead of fastcgi_pass.
+daemon off;
+worker_processes $NGINX_WORKERS;
+error_log $NGX/error.log warn;
+pid $NGX/nginx.pid;
+
+events { worker_connections 4096; }
+
+http {
+    access_log off;
+
+    client_body_temp_path $NGX/tmp/client;
+    proxy_temp_path       $NGX/tmp/proxy;
+    fastcgi_temp_path     $NGX/tmp/fastcgi;
+    uwsgi_temp_path       $NGX/tmp/uwsgi;
+    scgi_temp_path        $NGX/tmp/scgi;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header Connection "";
+    proxy_read_timeout 30s;
+$cache_path
+
+    upstream swoole_origin {
+        server 127.0.0.1:$3;
+        keepalive 64;
+    }
+
+    server {
+        listen $SERVER_BIND:$2;
+        server_name bench.local;
+        root $ROOT/public;
+
+        location / {
+            proxy_pass http://swoole_origin;
+            proxy_set_header Host \$host;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;$cache_location
+        }
+    }
+}
+EOF
+}
+
 # ---------------------------------------------------------------------------
 # Per-arm start. Each records the pids it started in ROOTS.
 # ---------------------------------------------------------------------------
@@ -1604,6 +1679,23 @@ start_arm() { # arm workers mode
                 -d opcache.enable="$oc" -d opcache.validate_timestamps=0
             start_bg "$LOG/$arm-$n-$mode-nginx.log" "$NGINX" -p "$NGX" -c "$CFG/nginx-$arm-$n-$mode.conf"
             ;;
+        nginx-swoole|nginx-swoole-cache)
+            local origin_port cache_mode="plain"
+            if [ "$arm" = "nginx-swoole-cache" ]; then
+                origin_port="$PORT_NSCO"; cache_mode="cache"
+            else
+                origin_port="$PORT_NSO"
+            fi
+            rm -rf "$NGX/cache-ns"
+            mkdir -p "$NGX/cache-ns"
+            cfg_nginx_swoole "$CFG/$arm-$n-$mode.conf" "$(port_of "$arm")" "$origin_port" "$n" "$mode" "$cache_mode"
+            ( cd "$ROOT" && exec env AZERA_SWOOLE_HOST=127.0.0.1 AZERA_SWOOLE_PORT="$origin_port" \
+                AZERA_SWOOLE_WORKERS="$n" AZERA_SWOOLE_MODE=base \
+                "$CFG/php-swoole-$mode" "$ROOT/swoole-worker.php" ) \
+                >>"$LOG/$arm-$n-$mode-swoole.log" 2>&1 &
+            ROOTS+=("$!")
+            start_bg "$LOG/$arm-$n-$mode-nginx.log" "$NGINX" -p "$NGX" -c "$CFG/$arm-$n-$mode.conf"
+            ;;
         *) fail "unknown arm '$arm'" ;;
     esac
 }
@@ -1624,6 +1716,8 @@ port_of() {
         frankenphp)      echo "$PORT_Z" ;;
         fpm)             echo "$PORT_F" ;;
         fpm-cache)       echo "$PORT_FC" ;;
+        nginx-swoole)    echo "$PORT_NS" ;;
+        nginx-swoole-cache) echo "$PORT_NSC" ;;
     esac
 }
 
@@ -1692,6 +1786,20 @@ assert_arm_shape() { # arm workers mode children
     local arm="$1" n="$2" mode="$3" children="$4"
     case "$arm" in
         volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|swoole-upstream|swoole-upstream-cache) ;;
+        nginx-swoole|nginx-swoole-cache)
+            local ncfg="$CFG/$arm-$n-$mode.conf"
+            local want_origin="server 127.0.0.1:"
+            if [ "$arm" = "nginx-swoole-cache" ]; then want_origin="${want_origin}$PORT_NSCO"; else want_origin="${want_origin}$PORT_NSO"; fi
+            if ! grep -qF "$want_origin" "$ncfg" 2>/dev/null || ! grep -q "proxy_pass http://swoole_origin;" "$ncfg" 2>/dev/null; then
+                echo "  shape check [$arm]: nginx config does not proxy to the Swoole origin ($want_origin)" | tee -a "$META" >&2
+                return 1
+            fi
+            if [ "$arm" = "nginx-swoole-cache" ] && ! grep -q "proxy_cache bench;" "$ncfg" 2>/dev/null; then
+                echo "  shape check [$arm]: nginx config has no proxy_cache" | tee -a "$META" >&2
+                return 1
+            fi
+            return 0
+            ;;
         fpm-cache)
             local ncfg="$CFG/nginx-$arm-$n-$mode.conf"
             if ! grep -q "fastcgi_cache bench;" "$ncfg" 2>/dev/null || ! grep -q "fastcgi_cache_key" "$ncfg" 2>/dev/null; then
@@ -2081,7 +2189,7 @@ fi
 # rows under a name nobody could reproduce, instead of refusing up front.
 for arm in "${ARMS_LIST[@]}"; do
     if [ -z "$(port_of "$arm")" ]; then
-        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache)"
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache)"
     fi
 done
 

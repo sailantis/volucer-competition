@@ -1,6 +1,6 @@
 # volucer-competition
 
-Ten arms serving **one page over a network**, measured identically.
+Twelve arms serving **one page over a network**, measured identically.
 
 The page is `GET /items` (and the published grid measures `/echo`, `/`, `/api/items-fast`
 and `/items-fast`): one SQLite query through the azera ORM, rendered by a
@@ -49,6 +49,7 @@ The published grid is reduced after a concurrency confirmation at c=64/128/256/3
 - `volucer-prefork` (one master, `children = 12,32,64`); `volucer-prefork-cache`
   (`children = 12,32,64`)
 - `swoole-upstream` at `12`; `swoole-upstream-cache` at `12,32`
+- `nginx-swoole` at `12`; `nginx-swoole-cache` at `12,32`
 - `rr` at `12,32`; `frankenphp` at `4,8`; `fpm` at `32,64`; `fpm-cache` at `32,64`
 - concurrency: `64,128,256,384`
 
@@ -94,6 +95,8 @@ client → network → server setup described above.
 | `frankenphp` | FrankenPHP | warm — **PHP embedded** | in-process |
 | `fpm` | nginx + php-fpm | cold — booted per request | unix socket |
 | `fpm-cache` | nginx `fastcgi_cache` + php-fpm | cold origin, cache hits at nginx | unix socket, 85 % hit / 15 % origin |
+| `nginx-swoole` | nginx → Swoole BASE | warm origin behind nginx | HTTP proxy |
+| `nginx-swoole-cache` | nginx `proxy_cache` → Swoole BASE | warm origin, cache hits at nginx | HTTP proxy, 85 % hit / 15 % origin |
 
 nginx's built-in `fastcgi_cache` is the fair counterpart to Volucer's `[server.cache]`
 and Swoole's cached arm. `fpm-cache` uses the same cache path as every other cache
@@ -107,8 +110,13 @@ The server VM uses a private nginx 1.30.9 (nginx.org stable package, extracted t
 `~/bin/nginx`); `matrix.sh` prefers that binary when present and falls back to the
 distro's nginx otherwise. The Ubuntu 24.04 distro package is 1.24.0.
 
+`nginx-swoole` puts nginx's `proxy_pass` in front of a standalone Swoole BASE
+server, with `nginx-swoole-cache` adding nginx's `proxy_cache` at the same 85/15
+bypass mix used by all the other cache arms. `workers` remains the Swoole worker
+count; nginx uses the same `NGINX_WORKERS` setting as the `fpm` arms.
+
 `volucer-worker` and `volucer-unix` (the warm `worker` shapes) remain runnable through
-`ARMS=...` but are no longer in the default matrix; the default `ARMS` is the ten
+`ARMS=...` but are no longer in the default matrix; the default `ARMS` is the twelve
 above.
 
 Other arms the earlier grid measured are gone from the default matrix:
@@ -128,7 +136,7 @@ Other arms the earlier grid measured are gone from the default matrix:
   percent while costing an extra php-fpm pool and front end per cell. It was removed
   from `matrix.sh`; `fpm` remains as the cold reference.
 
-Ten arms are not ten questions. Each pair isolates one variable, and only a pair
+Twelve arms are not twelve questions. Each pair isolates one variable, and only a pair
 answers anything:
 
 - **`volucer-worker` vs `volucer-unix`** — the transport. Same server, same model,
@@ -154,6 +162,9 @@ answers anything:
 - **`fpm-cache` vs `fpm`** — nginx's `fastcgi_cache` at the same 85 % hit / 15 %
   origin mix, and **`fpm-cache` vs `volucer-attach-cache` / `swoole-upstream-cache` /
   `volucer-prefork-cache`** — the reverse-proxy cache layer against Volucer's own.
+- **`nginx-swoole` vs `swoole-upstream`** — the same Swoole BASE origin behind nginx
+  instead of Volucer, and **`nginx-swoole-cache` vs `swoole-upstream-cache`** — the
+  same cached comparison with nginx's `proxy_cache` instead of Volucer's cache.
 - **`fpm` vs `volucer-prefork`** — the server implementation at the same cold model,
   same SAPI, same transport, same process count.
 - **`rr` vs `volucer-worker`** — the server implementation at the same warm model.
@@ -330,7 +341,7 @@ share a program, an SDK call and a process model, the step between the two bars 
 the fork and the exchange thread it costs rather than a different piece of software,
 which is exactly the question a reader arriving from the report's transport finding
 has. The remaining shapes (`unix`, `prefork`, the cache arms, Swoole behind Volucer)
-are the report's subject, and drawing all ten arms would be the report again with its
+are the report's subject, and drawing all twelve arms would be the report again with its
 argument removed.
 
 The bars are named apart on the page — `volucer attach` and `volucer worker` — even
