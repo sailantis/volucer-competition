@@ -41,9 +41,11 @@ from being charged to the server. **Absolute rps from earlier same-host runs are
 therefore not comparable with the current ones; the ratios between arms measured in
 the same run are what survive.**
 
-The published grid is reduced after a concurrency confirmation at c=64/128/256/384
-(the numbers below are the medians of two interleaved rounds, `/echo` and
-`/items-fast`, opcache on):
+The published grid (`results/matrix-0.10.0-rc.2`, five interleaved rounds of 10 s per
+cell at c=64/128/256/384, opcache and JIT on) was chosen after a concurrency
+confirmation at the same levels. The configuration list below is the published grid
+(`run-full-matrix.sh`); the peak and scaling notes that follow it are from the
+confirmation runs (two interleaved rounds on `/echo` and `/items-fast`, opcache on):
 
 - `volucer-attach` at `32,64`; `volucer-attach-cache` at `12`
 - `volucer-prefork` (one master, `children = 12,32,64`); `volucer-prefork-cache`
@@ -86,11 +88,11 @@ client → network → server setup described above.
 | arm | server | model | transport |
 |---|---|---|---|
 | `volucer-attach` | volucer `attach` | warm — booted once | unix relay + fork |
-| `volucer-attach-cache` | volucer `attach` + `[server.cache]` | warm — booted once | unix relay + fork, 85 % hit / 15 % origin |
+| `volucer-attach-cache` | volucer `attach` + `[server.cache]` (disk driver) | warm — booted once | unix relay + fork, 85 % hit / 15 % origin |
 | `volucer-prefork` | volucer `spawn_cgi` | cold — booted per request | unix, one master + `children` |
-| `volucer-prefork-cache` | volucer `spawn_cgi` + `[server.cache]` | cold — booted per request | unix, one master + `children`, 85 % hit / 15 % origin |
+| `volucer-prefork-cache` | volucer `spawn_cgi` + `[server.cache]` (disk driver) | cold — booted per request | unix, one master + `children`, 85 % hit / 15 % origin |
 | `swoole-upstream` | volucer `upstream` → Swoole BASE | warm origin behind volucer | HTTP hop |
-| `swoole-upstream-cache` | volucer `upstream` → Swoole BASE + `[server.cache]` | warm origin behind volucer | HTTP hop, 85 % hit / 15 % origin |
+| `swoole-upstream-cache` | volucer `upstream` → Swoole BASE + `[server.cache]` (disk driver) | warm origin behind volucer | HTTP hop, 85 % hit / 15 % origin |
 | `rr` | RoadRunner `worker` | warm — booted once | pipe |
 | `frankenphp` | FrankenPHP | warm — **PHP embedded** | in-process |
 | `fpm` | nginx + php-fpm | cold — booted per request | unix socket |
@@ -118,6 +120,32 @@ count; nginx uses the same `NGINX_WORKERS` setting as the `fpm` arms.
 `volucer-worker` and `volucer-unix` (the warm `worker` shapes) remain runnable through
 `ARMS=...` but are no longer in the default matrix; the default `ARMS` is the twelve
 above.
+
+### Cache storage: disk by default, memory as a twin
+
+The default Volucer cache arms (`volucer-attach-cache`, `volucer-prefork-cache`,
+`swoole-upstream-cache`) use `[server.cache] driver = "disk"` with a per-cell directory
+under `$RUNDIR/cache/` (cleared on start, like the nginx cache arms). That puts Volucer's
+cache on the same file-backed footing as nginx's `fastcgi_cache`/`proxy_cache` instead
+of giving it an in-heap cache advantage, and it is the driver a deployment sizes for
+capacity (entries live in files, not in process memory).
+
+Each Volucer cache arm also has a `-memory` twin: `volucer-attach-cache-memory`,
+`volucer-prefork-cache-memory` and `swoole-upstream-cache-memory`, setting
+`driver = "memory"`. Everything else — backend shape, rule, 85/15 bypass mix — is
+identical, so a memory-vs-disk comparison is paired by arm in one run. They are not in
+the default `ARMS` list; pass them explicitly, e.g.:
+
+```bash
+ARMS=volucer-attach-cache,volucer-attach-cache-memory \
+  WORKERS_LIST=32 CONC=64,128,256,384 ENDPOINTS=/echo,/,/api/items-fast,/items-fast \
+  OPCACHE_MODES=on ROUNDS=2 DUR=3s bash scripts/matrix.sh
+```
+
+A like-for-like paired run measured disk and memory within noise (disk/memory median
+0.998 over 48 cells, 0.96–1.07), and a full 12-arm run with the disk driver reproduced
+the same ranking as the earlier memory-cache runs. Earlier `results/` rows and their
+reports predate this switch and were measured with the memory driver.
 
 Other arms the earlier grid measured are gone from the default matrix:
 
@@ -153,6 +181,9 @@ answers anything:
   `volucer-prefork`** — the HTTP cache at a fixed 85 % hit / 15 % origin mix, with the
   origin left otherwise identical (the cache is a `[server.cache]` table in front of
   the same backend).
+- **`*-cache-memory` vs `*-cache`** — the cache storage driver at the same cache policy,
+  backend and mix: `driver = "memory"` against the default `driver = "disk"` (one mapped
+  file per variant).
 - **`swoole-upstream-cache` vs `swoole-upstream`**, and **`swoole-upstream-cache` vs
   `volucer-attach-cache`** — Swoole behind Volucer with the same cache in front, so
   the comparison between the two origins is made at the same cache layer rather than
@@ -185,8 +216,89 @@ in that column. This is the shape a benchmark page reports, and it is the honest
 the programs do not peak together, so holding everything at one setting would show a
 server at a configuration it measured worse than it can do.
 
-The published run, `results/run85-scale-items-2` — eight arms, 16/32/64 serving PHP
-processes, c=8/16/32/64, interleaved rounds, PHP 8.5.11 for every arm, 12 cores:
+### The current grid: `results/matrix-0.10.0-rc.2`
+
+Twelve arms — the four warm shapes (attach, attach + cache, Swoole behind Volucer,
+Swoole + cache), the cold `spawn_cgi` pool with and without cache, and the six
+comparisons (RoadRunner, FrankenPHP, nginx + php-fpm, nginx `fastcgi_cache`,
+nginx → Swoole, nginx `proxy_cache`) — over `/echo`, `/`, `/api/items-fast` and
+`/items-fast`, c=64/128/256/384, five interleaved 10 s rounds, JIT on, every cache arm
+on the **disk driver** at a fixed **85 % hit / 15 % origin** mix, Volucer `0.10.0-rc.2`
+(`94c35da5`), PHP 8.5.11, Swoole 6.2.3, RoadRunner 3.0.1, FrankenPHP v1.13.4, nginx
+1.30.9, on 12 cores. It is the run both the published page and the landing page are
+built from.
+
+Factor against the fastest arm **in that route** (so a cached route and an uncached
+route are not in the same column — read the four columns independently; the fastest arm
+differs per column because the arms peak differently):
+
+| arm | `/echo` | `/` | `/api/items-fast` | `/items-fast` | best config (route-dependent) |
+|---|---:|---:|---:|---:|---|
+| `volucer-attach-cache` | **1.00x** | 1.10x | 1.18x | 1.39x | w=12, c=128–256 |
+| `swoole-upstream-cache` | 1.00x | **1.00x** | **1.00x** | **1.00x** | w=12–32, c=128–384 |
+| `nginx-swoole-cache` | 1.26x | 1.32x | 1.30x | 1.26x | w=12–32, c=128–384 |
+| `volucer-prefork-cache` | 1.45x | 1.84x | 3.01x | 3.26x | ch=32–64, c=128–256 |
+| `fpm-cache` | 1.53x | 1.99x | 3.10x | 3.32x | w=32, c=128–256 |
+| `nginx-swoole` | 1.52x | 1.71x | 1.86x | 2.59x | w=12, c=128–384 |
+| `swoole-upstream` | 1.59x | 1.63x | 2.12x | 2.79x | w=12, c=128–384 |
+| `volucer-attach` | 2.14x | 2.47x | 3.21x | 4.09x | w=64, c=128 |
+| `frankenphp` | 3.09x | 7.84x | 3.79x | 9.94x | 4–8 threads, c=256–384 |
+| `rr` | 4.12x | 4.94x | 5.77x | 7.10x | w=32, c=384 |
+| `volucer-prefork` | 5.20x | 6.94x | 14.11x | 15.73x | ch=32–64, c=64–128 |
+| `fpm` | 5.51x | 7.97x | 15.12x | 16.64x | w=64, c=128 |
+
+What the grid says (rankings below are the absolute best cells, as printed in the table
+above):
+
+- **Cache is the dominant term.** Every cached arm is faster than its own uncached
+  origin on every route: 1.2–2.9× across the four routes for the warm pairs
+  (`attach-cache`, `swoole-upstream-cache`, `nginx-swoole-cache`), and 3.6–5.0× for the
+  cold pairs (`prefork-cache`, `fpm-cache`). On `/echo` all four leading positions are
+  cached arms; on the other three routes the uncached `swoole-upstream` or
+  `nginx-swoole` arm is fourth, ahead of the two cold caches.
+- **`volucer-attach-cache` and `swoole-upstream-cache` are the two fastest cached arms,
+  and the gap between them grows with the work the request does.** They tie on `/echo`
+  (221,478 against 220,716), then `attach-cache` (one 12-process `attach` backend) is
+  ~9 % behind on `/`, ~15 % behind on `/api/items-fast` and ~28 % behind on
+  `/items-fast`, where `swoole-upstream-cache` can use 32 Swoole workers.
+  `nginx-swoole-cache` is 20–25 % behind `swoole-upstream-cache` on every route, and
+  `fpm-cache` is the slowest cached arm on all four.
+- **Uncached, the two Swoole-origin arms lead, and `volucer-attach` is third.**
+  `nginx-swoole` and `swoole-upstream` are the fastest uncached arms on all four routes
+  (within ~14 % of each other), then `volucer-attach`, then `rr` and `frankenphp` (they
+  swap places by route), with the two cold pools `volucer-prefork` and `fpm` at the
+  bottom — except on `/`, where `volucer-prefork` edges out `frankenphp`.
+  `volucer-attach` is therefore 2.1–4.1× behind the fastest cached arm, not the fastest
+  uncached arm.
+- **Swoole behind Volucer and Swoole behind nginx are level uncached, and Volucer's
+  cache wins once cached.** `nginx-swoole` is 5–14 % ahead of `swoole-upstream` on
+  three routes uncached (`swoole-upstream` is 4 % ahead on `/`), but
+  `swoole-upstream-cache` is 23–32 % ahead of `nginx-swoole-cache` at the same worker
+  count (12 or 32). Putting the cache in front removes most of nginx's reverse-proxy
+  overhead, not all of it.
+- **`volucer-prefork` vs `fpm` is nearly level** at the same process count (within
+  ~15 %) — both are cold pools that boot per request — and `volucer-prefork-cache` is
+  3.6–4.8× the uncached prefork pool, within ~12 % of `fpm-cache` at the same tiers:
+  the two cold caches do the same work, and both track their origin.
+- **`frankenphp` still inverts between routes.** It peaks at 4 threads on `/echo` and
+  `/` and 8 on the data routes, is the second-slowest uncached arm on `/`, and sits
+  below `rr` on `/` and `/items-fast` while it is above `rr` on `/echo` and
+  `/api/items-fast`. One cell (`/echo`, w=4, c=384, round 3) returned zero requests and
+  was retried, the same instability the earlier grids recorded.
+- **Memory (PSS, MiB, post-run) is the same shape as before.** At 32 processes (or 8
+  threads for FrankenPHP, 12 workers where 32 was not measured): `volucer-prefork`
+  104.9, `volucer-attach-cache` 94.9 (at 12), `volucer-attach` 118.2, `swoole-upstream`
+  129.5, `nginx-swoole` 90.2, `fpm` 94.2, `rr` 867.6, `frankenphp` 161.0.
+  `volucer-attach` at 64 is 157.8 MiB. The cache adds no measurable memory to Volucer
+  (`prefork-cache` 105.2 at 32 against `prefork` 104.9 at 32; `attach-cache` was
+  measured at 12 only, 94.9 MiB). The full table is in the published page; the numbers
+  here are a summary of the same committed `memory.tsv`.
+
+### Earlier grids (historical)
+
+The published run before the cache/Swoole grid, `results/run85-scale-items-2` — eight
+arms, 16/32/64 serving PHP processes, c=8/16/32/64, interleaved rounds, PHP 8.5.11 for
+every arm, 12 cores (kept because the ratio columns below are still cited):
 
 | arm | `/items` | best config |
 |---|---:|---|
@@ -212,11 +324,14 @@ And the same grid on the landing page, `results/run85-scale-root`:
 | `volucer-prefork` | 2.67x | w=1, c=64 |
 | `volucer-fastcgi` | 3.23x | w=16, c=64 |
 
-The multi-endpoint run, `results/matrix-warm-modes` — five rounds, JIT on, c=32/64/96,
-8 arms, 1440 cells with 4 failed (`frankenphp` at w=32, its own documented
+The previous multi-endpoint run, `results/matrix-warm-modes` — five rounds, JIT on,
+c=32/64/96, 8 arms, 1440 cells with 4 failed (`frankenphp` at w=32, its own documented
 oversubscription). JIT and c=32..96 make it **not comparable in absolute terms** with
 the two tables above — `attach` reads ~2.5x its `/items` rate there, because the older
-grid measured no JIT — and the ratios are what it is for:
+grid measured no JIT — and the ratios are what it is for. It was superseded by
+`matrix-0.10.0-rc.2`, which dropped the `worker`/`unix` shapes and added the cache,
+Swoole and nginx-swoole arms at a lower concurrency range; the 2×2 below is still the
+explanation of the warm transport and boot-model costs it measured:
 
 | arm | `/echo` | `/` | `/api/items-fast` | `/items-fast` |
 |---|---:|---:|---:|---:|
@@ -310,7 +425,7 @@ the cost of building a page — and because it is the route where the ranking ch
 most, which the column for it above shows and a single-route page could not.
 
 The **landing page** draws the same four routes — `/echo`, `/`, `/items-fast` and
-`/api/items-fast` — as a pair of charts each: throughput beside the memory of the same
+`/api/items-fast` — as a pair of charts each: throughput above the memory of the same
 deployment, and a switch above them showing one route at a time. Four routes rather
 than one because the servers do not rank the same way on all of them: the gap is
 widest on a constant handler, narrows once a template has to be rendered, and narrows
@@ -328,28 +443,42 @@ supposed to compare servers. `/api/items-fast` and `/items-fast` differ only in 
 serialization versus a template.
 
 The pair is the unit rather than one memory chart for the whole run, because the
-footprint to report depends on where that server peaked *on that route*: RoadRunner
-peaks at 16 processes on the API route and 32 on the others, so its figure there is
-420 MiB rather than 750. One chart for all four routes had to pick one route's
+footprint to report depends on where that server peaked *on that route*: the cache arms
+peak at 12 processes on `/echo` and 32 on `/`, and the uncached servers peak at 64
+processes or 32 threads, so one memory chart for the whole run had to pick one route's
 process count and print it under the other three.
 
-Each chart draws five bars: `volucer-attach`, `volucer-worker`, RoadRunner,
-FrankenPHP and `nginx + php-fpm`. Volucer earns two of them, and only two. The page's
-job is to help somebody choose a deployment, and those are the two shapes that choice
-is between — one boot forked into the workers, or one boot per worker. Because they
-share a program, an SDK call and a process model, the step between the two bars is
-the fork and the exchange thread it costs rather than a different piece of software,
-which is exactly the question a reader arriving from the report's transport finding
-has. The remaining shapes (`unix`, `prefork`, the cache arms, Swoole behind Volucer)
-are the report's subject, and drawing all twelve arms would be the report again with its
-argument removed.
+Each route's chart draws the **five fastest arms on that route**, ranked by requests per
+second — `HOMEPAGE_TOP` in `scripts/bench-report.py`. The ranking is per route because
+the order is not the same everywhere: `/echo` has `volucer-prefork-cache` in its top
+five, and the data routes put `swoole-upstream` ahead of `volucer-attach-cache` and drop
+the cold pool out. That is why the page draws five bars per chart rather than a fixed
+program list: the landing page is the answer, not the grid — the report compares all
+twelve arms at every size, which is what the link underneath the charts is for. Both the
+origin and its cached twin are drawn wherever they make the cut, so the step between them
+is still visible. The bars are drawn full width and stacked — throughput on top, memory
+below, one route at a time — so the labels stay legible.
 
-The bars are named apart on the page — `volucer attach` and `volucer worker` — even
-though the report's tables put every arm under the one word "volucer". A table has a
-model column to tell its rows apart; a bar chart does not, and because the charts are
-keyed by the name on the bar, two bars called "volucer" would silently collapse into
-one in the caption facts. An arm the run did not measure is dropped rather than drawn
-empty, so a grid that stops running `worker` still publishes a correct four-bar page.
+Each bar is labelled in three lines: the program and shape on one line
+(`volucer - attach`, `volucer -> Swoole`, `nginx -> Swoole`, `volucer - prefork`),
+the cache layer or deployment shape under it (`+ cache`, `no cache`, `worker`), and the
+load it was measured at under that (`12 procs at c=256`, or `32 children at c=256` for a
+forked `spawn_cgi` pool). Splitting the label that way is what makes the bars tellable
+apart — the earlier chart had `swoole upstream` and `swoole + cache` without showing that
+Volucer served them, and four Volucer shapes would have all been "volucer". An arm the
+run did not measure is dropped rather than drawn empty, so a grid that stops measuring
+an arm still publishes a correct page.
+
+The report's own charts use the same program-and-shape split on the left (`volucer -
+attach`, `volucer - prefork`, `nginx -> Swoole`, …) with the model and process count on
+the line below, because a chart has no model column to tell two rows of the same server
+apart — the table beside it still carries the long server name.
+
+Every chart URL carries a `?v=<hash>` query: a ten-hex SHA-256 prefix of the SVG's own
+bytes, appended by the generator to the report's Markdown links and to the homepage
+partial's `<img src>`. The charts are static files served with long cache lifetimes, so
+without a query that changes with the bytes a regenerated chart would keep being served
+from a browser's cache under the same filename.
 
 The section works without JS. Every panel is rendered visible and only script hides
 one, so a failed bundle leaves the routes stacked — the layout the page had before the
@@ -385,7 +514,7 @@ could not say which of the two it had measured. So the hydrating route kept the 
 The `matrix-jit-5r` grid was measured before the split, so its `/api/items` rows *are*
 the unhydrated path — `PUBLISHED_PATH_ALIASES` in `scripts/bench-report.py` publishes
 them as `C6`, and the alias expires on its own once a run records both routes. The
-current run, `matrix-warm-modes`, records `/api/items-fast` directly, so it publishes
+current run, `matrix-0.10.0-rc.2`, records `/api/items-fast` directly, so it publishes
 under its own name and the alias no longer applies to it.
 
 **Why a ratio and not a rate.** `ddaada7` read 1-3% below `841c963` in every cell, and
@@ -564,11 +693,12 @@ python3 scripts/compare_runs.py results/raw-ddaada7.tsv results/raw.tsv
 
 | path | what it is |
 |---|---|
-| `results/matrix-warm-modes/` | **the current multi-endpoint run**: `attach`/`worker`/`unix` + 5 others, `/echo`, `/`, `/api/items-fast`, `/items-fast`, 5 rounds, JIT on |
+| `results/matrix-0.10.0-rc.2/` | **the current multi-endpoint run**: 12 arms (attach, attach-cache, prefork, prefork-cache, swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache), `/echo`, `/`, `/api/items-fast`, `/items-fast`, c=64/128/256/384, 5 rounds, JIT on, disk cache at 85/15 hit/origin, Volucer 0.10.0-rc.2 |
+| `results/matrix-warm-modes/` | the previous multi-endpoint run: `attach`/`worker`/`unix` + 5 others, the same four routes, c=32/64/96, 5 rounds, JIT on. Superseded by `matrix-0.10.0-rc.2` |
 | `results/run85-scale-items-2/` | the earlier single-endpoint grid: 8 arms x 16/32/64 processes, `/items`, c=8-64, no JIT |
 | `results/run85-scale-items/` | the first pass of that grid, kept because its artefact is why the second exists |
 | `results/run85-scale-root/` | the same grid on the landing page `/` |
-| `results/matrix-jit-5r/` | the previous multi-endpoint run: `/echo`, `/`, `/api/items`, `/items-fast`, 5 rounds, JIT on. Superseded by `matrix-warm-modes`, which replaces its `tcp` and `fastcgi` arms with `worker` and `unix` |
+| `results/matrix-jit-5r/` | the earlier multi-endpoint run: `/echo`, `/`, `/api/items`, `/items-fast`, 5 rounds, JIT on. Superseded by `matrix-warm-modes`, which replaces its `tcp` and `fastcgi` arms with `worker` and `unix` |
 | `results/matrix85/` | the 8.5 grid: which arms, how many workers, on one interpreter |
 | `results/matrix85-volucer-modes/` | one server in five shapes |
 | `results/matrix85-opcache/` | opcache on/off, and the wrk thread count as a variable |

@@ -26,7 +26,9 @@ The report follows these rules:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
+import re
 import statistics
 import sys
 import tempfile
@@ -193,9 +195,9 @@ def median_or_none(values: list[float]) -> float | None:
 # measures the interpreter as much as the server.
 
 MATRIX_DIRS = {
-    "servers": "run85-scale-items-2",
+    "servers": "matrix-0.10.0-rc.2",
     "servers_root": "run85-scale-root",
-    "homepage": "matrix-jit-5r",
+    "homepage": "matrix-0.10.0-rc.2",
 }
 
 # The declaration of which run feeds which published destination.
@@ -313,71 +315,158 @@ SERVER_ARMS = {
     "volucer-worker": ("volucer", "worker (warm, pipe)"),
     "volucer-unix": ("volucer", "worker (warm, unix socket)"),
     "volucer-attach": ("volucer", "attach (warm, unix relay)"),
+    "volucer-attach-cache": ("volucer", "attach + HTTP cache (warm, disk, 85/15 hit)"),
     "volucer-tcp": ("volucer", "worker (warm, loopback port)"),
     "volucer-fastcgi": ("volucer", "spawn_cgi (cold, unix, 1/slot)"),
     "volucer-prefork": ("volucer", "spawn_cgi (cold, unix, children)"),
+    "volucer-prefork-cache": (
+        "volucer", "spawn_cgi (cold, unix, children) + cache (disk, 85/15 hit)"),
+    "swoole-upstream": ("volucer -> Swoole", "upstream (warm origin, HTTP hop)"),
+    "swoole-upstream-cache": (
+        "volucer -> Swoole", "upstream + HTTP cache (warm, disk, 85/15 hit)"),
     "rr": ("RoadRunner", "worker (warm, pipe)"),
     "frankenphp": ("FrankenPHP", "worker (warm, embedded)"),
     "fpm": ("nginx + php-fpm", "cold, unix socket"),
+    "fpm-cache": ("nginx + php-fpm", "cold, unix socket, fastcgi_cache (85/15 hit)"),
+    "nginx-swoole": ("nginx -> Swoole", "proxy_pass (warm origin, HTTP hop)"),
+    "nginx-swoole-cache": ("nginx -> Swoole", "proxy_cache (warm origin, 85/15 hit)"),
 }
 
-SHORT_MODELS = {
-    "volucer-worker": "worker, warm",
-    "volucer-unix": "worker, warm, unix",
-    "volucer-attach": "attach, warm",
-    "volucer-tcp": "worker, warm, tcp",
-    "volucer-fastcgi": "spawn_cgi, cold",
-    "volucer-prefork": "spawn_cgi, cold, forked",
-    "rr": "worker, warm",
-    "frankenphp": "worker, embedded",
-    "fpm": "cold, unix",
+# The name printed at the head of a chart row, which is a shorter thing than the
+# `server` column of the table: a chart has no model column beside it to tell two
+# arms of the same server apart, so the shape moves into the name. Four rows of
+# the chart used to read "volucer" and nothing else, which is how a reader could
+# not tell `attach` from `prefork` from `attach + cache` — all three rows carried
+# the same word and the difference was two lines of small print below it.
+CHART_LABELS = {
+    "volucer-worker": "volucer - worker",
+    "volucer-unix": "volucer - worker",
+    "volucer-attach": "volucer - attach",
+    "volucer-attach-cache": "volucer - attach",
+    "volucer-tcp": "volucer - worker",
+    "volucer-fastcgi": "volucer - spawn_cgi",
+    "volucer-prefork": "volucer - prefork",
+    "volucer-prefork-cache": "volucer - prefork",
+    "swoole-upstream": "volucer -> Swoole",
+    "swoole-upstream-cache": "volucer -> Swoole",
+    "rr": "RoadRunner",
+    "frankenphp": "FrankenPHP",
+    "fpm": "nginx + php-fpm",
+    "fpm-cache": "nginx + php-fpm",
+    "nginx-swoole": "nginx -> Swoole",
+    "nginx-swoole-cache": "nginx -> Swoole",
 }
+
+# The second line of a chart row: how the arm is shaped, with the cache on this
+# line so an uncached row and its cached twin differ right where the reader is
+# comparing them.
+SHORT_MODELS = {
+    "volucer-worker": "worker, warm, pipe",
+    "volucer-unix": "worker, warm, unix socket",
+    "volucer-attach": "attach, warm, unix relay",
+    "volucer-attach-cache": "attach + cache, warm, unix relay",
+    "volucer-tcp": "worker, warm, loopback port",
+    "volucer-fastcgi": "spawn_cgi, cold, one per slot",
+    "volucer-prefork": "spawn_cgi, cold, children",
+    "volucer-prefork-cache": "spawn_cgi + cache, cold",
+    "swoole-upstream": "upstream, warm origin",
+    "swoole-upstream-cache": "upstream + cache, warm origin",
+    "rr": "worker, warm, pipe",
+    "frankenphp": "worker, warm, embedded",
+    "fpm": "cold, unix socket",
+    "fpm-cache": "cold, unix socket, fastcgi_cache",
+    "nginx-swoole": "proxy_pass, warm origin",
+    "nginx-swoole-cache": "proxy_cache, warm origin",
+}
+
+
+def chart_label(arm: str) -> str:
+    """The bold left-hand name one arm carries in a report chart."""
+    return CHART_LABELS.get(arm, SERVER_ARMS.get(arm, (arm, ""))[0])
+
+
+def chart_version(svg: str) -> str:
+    """A short content hash of a chart, for its URL's `?v=` query.
+
+    The charts are static files served with a long cache lifetime, so a
+    regenerated chart with the same filename keeps being served from the
+    browser's cache until the URL changes. Hashing the SVG itself ties the URL
+    to the bytes: any change to the drawing changes the query, and an unchanged
+    chart keeps its cached copy. Ten hex digits is the convention the homepage's
+    other chart images already use.
+    """
+    return hashlib.sha256((svg + "\n").encode("utf-8")).hexdigest()[:10]
+
+
+def chart_version_of(path: Path) -> str:
+    """The version query for a chart already written to disk."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+def chart_link(svg_dir: Path, chart: str) -> str:
+    """A Markdown image link to one built chart, with its `?v=` version."""
+    return f"svg/benchmarks/{chart}?v={chart_version_of(svg_dir / chart)}"
 
 # The arms the one page compares, in the order a reader meets them.
 #
-# The three warm shapes are the point of this list and the order is their
-# argument: `attach` first, then the two the same server is built from. Read down
-# the column, `attach` -> `worker` -> `unix` is one question per step —
+# The grid measures four things side by side, and each `-cache` arm puts the
+# same HTTP cache in front of the same origin at a fixed hit/origin mix, so a
+# cached arm is read against the uncached arm above it and against the other
+# server's cache at the same layer:
 #
-#   attach vs worker   one boot forked into N children, against N booted
-#                      processes: the memory model, and the ~13 us/request the
-#                      exchange thread costs a pipe worker
-#   worker vs unix     the transport alone: pipe against unix socket, same
-#                      server, same process model, same SDK call
+#   attach -> attach + cache      volucer's own server, with and without the
+#                                 `[server.cache]` layer in front of it
+#   swoole-upstream -> + cache   the same cache in front of a Swoole BASE
+#                                 origin, which isolates the origin
+#   prefork -> prefork + cache    the cold `spawn_cgi` pool, same question
+#   fpm -> fpm-cache              nginx's `fastcgi_cache` at the same mix — the
+#                                 reverse-proxy cache layer Volucer is compared
+#                                 against
+#   nginx-swoole -> + cache       the same Swoole origin behind nginx instead
+#                                 of Volucer, with nginx's `proxy_cache`
+#   rr, frankenphp                the warm servers the origin shapes are
+#                                 measured against
 #
-# `volucer-tcp` and `volucer-fastcgi` are deliberately absent. `tcp` is the
-# loopback-port fallback — meaningful on Windows, where a socket is the default
-# and a pipe is not available — and on Linux it measures a transport nobody
-# deploys. `fastcgi` is `spawn_cgi` at one process per slot, which `prefork`
-# supersedes; its remaining use is the memory comparison, which `prefork` also
-# covers with a shape that is actually deployed. Both stay in SERVER_ARMS so an
-# older run that measured them still renders.
+# The warm `worker` and `unix` shapes and the older `tcp` and `fastcgi` arms
+# stay listed at the end so an older run that measured them still renders; the
+# 0.10.0-rc.2 grid replaced them with the cache and Swoole arms.
 COMPARISON_ARMS = (
     "volucer-attach",
-    "volucer-worker",
-    "volucer-unix",
+    "volucer-attach-cache",
+    "volucer-prefork",
+    "volucer-prefork-cache",
+    "swoole-upstream",
+    "swoole-upstream-cache",
     "rr",
     "frankenphp",
-    "volucer-prefork",
     "fpm",
+    "fpm-cache",
+    "nginx-swoole",
+    "nginx-swoole-cache",
+    "volucer-worker",
+    "volucer-unix",
 )
 
 # The process tiers the page publishes.
 #
 # Every tier the run measured is published, because a tier left out is a
 # claim about where the measurements stop rather than a scope decision. The
-# 8-process tier carries every arm and is the smallest host the comparison
-# covers; the 16-process tier is the one most deployments of this application
-# would actually run; and the 32-process tier is where the two cold
-# deployments are still gaining — `spawn_cgi` with `children` and
-# `nginx + php-fpm` both get faster, while the warm arms get slower.
+# 0.10.0-rc.2 grid sweeps each arm where it is relevant rather than where every
+# arm fits: the 12-process tier is where the cache and Swoole arms peak (one
+# master with 12 forked children for `prefork`), the 32-process tier is the one
+# most deployments of this application would run and carries both cold pools,
+# the 64-process tier is where the warm and `php-fpm` arms are still gaining,
+# and the 4- and 8-thread tiers are FrankenPHP's own axis — it oversubscribes
+# the host above 8 threads and was measured only there.
 #
-# A run that measured beyond 32 processes has those rows in the repository and
-# the memory section publishes them; the throughput comparison stops at 32
-# because above it only php-fpm is still improving, and a fact about another
-# server's ceiling is not a reason for a reader to run more volucer processes.
-# `tier_notes()` says so on the page when the run went further.
-PUBLISHED_TIERS = (8, 16, 32)
+# A run that measured beyond the published tiers has those rows in the
+# repository and the memory section publishes them; `tier_notes()` says on the
+# page when the run went further.
+PUBLISHED_TIERS = (4, 8, 12, 32, 64)
+
+# The arms whose serving-process count is `workers × children`: one listening
+# slot with `children` PHP processes behind it.
+PREFORK_ARMS = ("volucer-prefork", "volucer-prefork-cache")
 
 # The order the documentation page publishes its routes in: the amount of
 # application work behind the request, ascending.
@@ -435,12 +524,19 @@ SERVER_COLORS = {
     "volucer-worker": "#2563eb",
     "volucer-unix": "#38bdf8",
     "volucer-attach": "#2F87F9",
+    "volucer-attach-cache": "#1e40af",
     "volucer-tcp": "#7dd3fc",
     "volucer-fastcgi": "#94a3b8",
     "volucer-prefork": "#c2410c",
+    "volucer-prefork-cache": "#9a3412",
+    "swoole-upstream": "#0891b2",
+    "swoole-upstream-cache": "#155e75",
     "rr": "#0d9488",
     "frankenphp": "#a855f7",
     "fpm": "#64748b",
+    "fpm-cache": "#475569",
+    "nginx-swoole": "#db2777",
+    "nginx-swoole-cache": "#9d174d",
 }
 
 def load_meta(directory: str) -> dict:
@@ -494,6 +590,7 @@ VERSION_SOURCES = (
     ("php-fpm", "PHP (FPM)"),
     ("volucer", "Volucer"),
     ("volucer ref", "Volucer commit"),
+    ("swoole", "Swoole"),
     ("roadrunner", "RoadRunner"),
     ("frankenphp", "FrankenPHP"),
     ("nginx", "nginx"),
@@ -542,6 +639,11 @@ def shorten_tool_version(value: str, label: str) -> str:
     if value.startswith("nginx version: "):
         return value[len("nginx version: "):].strip()
 
+    if value.startswith("Swoole "):
+        # `Swoole 6.2.3` — the label already names the extension; the number is
+        # the version.
+        return value.split()[1]
+
     return value
 
 
@@ -552,20 +654,28 @@ def shorten_tool_version(value: str, label: str) -> str:
 # them are volucer in four shapes. So the chart's version line names volucer
 # once rather than once per arm.
 ARM_VERSIONS = {
-    "volucer-worker": "volucer",
-    "volucer-unix": "volucer",
-    "volucer-attach": "volucer",
-    "volucer-tcp": "volucer",
-    "volucer-fastcgi": "volucer",
-    "volucer-prefork": "volucer",
-    "rr": "roadrunner",
-    "frankenphp": "frankenphp",
-    "fpm": "nginx",
+    "volucer-worker": ("volucer",),
+    "volucer-unix": ("volucer",),
+    "volucer-attach": ("volucer",),
+    "volucer-attach-cache": ("volucer",),
+    "volucer-tcp": ("volucer",),
+    "volucer-fastcgi": ("volucer",),
+    "volucer-prefork": ("volucer",),
+    "volucer-prefork-cache": ("volucer",),
+    "swoole-upstream": ("volucer", "swoole"),
+    "swoole-upstream-cache": ("volucer", "swoole"),
+    "rr": ("roadrunner",),
+    "frankenphp": ("frankenphp",),
+    "fpm": ("nginx",),
+    "fpm-cache": ("nginx",),
+    "nginx-swoole": ("nginx", "swoole"),
+    "nginx-swoole-cache": ("nginx", "swoole"),
 }
 
 # The order the version line names the programs: the server under test, then
-# what it is measured against, then the interpreter they all run on.
-VERSION_ORDER = ("volucer", "roadrunner", "frankenphp", "nginx")
+# the origin and what it is measured against, then the interpreter they all run
+# on.
+VERSION_ORDER = ("volucer", "swoole", "roadrunner", "frankenphp", "nginx")
 
 VERSION_LABELS = dict(VERSION_SOURCES)
 
@@ -575,7 +685,7 @@ def version_value(meta: dict, key: str) -> str:
     value = meta.get(key, "").strip()
     if not value:
         return ""
-    if key in ("roadrunner", "frankenphp", "nginx"):
+    if key in ("roadrunner", "frankenphp", "nginx", "swoole"):
         return shorten_tool_version(value, VERSION_LABELS.get(key, key))
     return shorten_version(value)
 
@@ -598,7 +708,7 @@ def versions_line(meta: dict, arms) -> str:
     """
     parts: list[str] = []
     for key in VERSION_ORDER:
-        if not any(ARM_VERSIONS.get(arm) == key for arm in arms):
+        if not any(key in ARM_VERSIONS.get(arm, ()) for arm in arms):
             continue
         label = VERSION_LABELS.get(key, key)
         value = version_value(meta, key)
@@ -660,7 +770,7 @@ def view_versions(meta: dict) -> list[str]:
             value = value.strip()
         elif key == "app ref":
             value = value.strip()
-        elif key in ("roadrunner", "frankenphp", "nginx"):
+        elif key in ("roadrunner", "frankenphp", "nginx", "swoole"):
             value = shorten_tool_version(value, label)
         else:
             value = shorten_version(value)
@@ -993,7 +1103,7 @@ def php_process_count(arm: str, workers: int, children: int) -> int:
     calling it a process count would describe a server that does not exist. The
     harness records that in the `proc_kind` column of `matrix.tsv`.
     """
-    if arm == "volucer-prefork" and children > 1:
+    if arm in PREFORK_ARMS and children > 1:
         return workers * children
     return workers
 
@@ -1066,7 +1176,17 @@ BOOT_SHAPES = {
 # reach 99 MiB and 715 MiB at 32 processes (7.2x), where one process per cold slot
 # and many children of one slot reach 94 MiB and 99 MiB (1.05x). Both are honest;
 # only one of them is the argument for the fork.
-PREFERRED_MEMORY_PAIR = ("volucer-worker", "volucer-attach")
+#
+# The list is in preference order: `worker` against `attach` is the pair where
+# the transport is held equal by construction, `unix` against `attach` is the
+# same pair on the socket. A grid that measured neither (`0.10.0-rc.2` dropped
+# the warm `worker`/`unix` shapes for the cache arms) has no pair that holds
+# the boot model equal and the chart is not drawn — `fpm` against `prefork` is
+# the cold head-to-head, not a boot-model pair: both pools fork their children.
+PREFERRED_MEMORY_PAIRS = (
+    ("volucer-worker", "volucer-attach"),
+    ("volucer-unix", "volucer-attach"),
+)
 
 
 def same_process_count_comparison(post_rows: list[dict],
@@ -1114,7 +1234,7 @@ def same_process_count_comparison(post_rows: list[dict],
         # member of the forked side of the comparison. The key can be absent for an
         # arm that reaches the process count another way (`attach` forks one child
         # per connection), and an absent key is not a `children = 1`.
-        if arm == "volucer-prefork" and children in ("", "1"):
+        if arm in PREFORK_ARMS and children in ("", "1"):
             continue
         if pair is not None and arm not in pair:
             continue
@@ -1158,11 +1278,13 @@ def shape_label(arm: str, workers: int, children: int) -> str:
     which — `volucer-worker` and `volucer-unix` are both "one boot per process" and
     are not the same deployment.
     """
-    if arm in ("volucer-prefork", "volucer-attach"):
+    if arm == "volucer-attach":
         slots = f"{workers} slot{'s' if workers > 1 else ''}"
-        if arm == "volucer-attach":
-            return f"attach — {slots}, forked"
-        return f"prefork — {slots} × {children} children"
+        return f"attach — {slots}, forked"
+    if arm in PREFORK_ARMS:
+        slots = f"{workers} slot{'s' if workers > 1 else ''}"
+        name = "prefork + cache" if arm == "volucer-prefork-cache" else "prefork"
+        return f"{name} — {slots} × {children} children"
     if arm == "volucer-worker":
         return "worker — spawned, pipe"
     if arm == "volucer-unix":
@@ -1170,6 +1292,27 @@ def shape_label(arm: str, workers: int, children: int) -> str:
     if arm == "volucer-fastcgi":
         return "fastcgi — one per slot"
     return f"{arm} — spawned"
+
+
+def memory_side_label(arm: str) -> str:
+    """The legend name of one arm on the memory chart: which arm, which boot model."""
+    shape = BOOT_SHAPES.get(arm, ONE_BOOT_PER_PROCESS)
+    server, model = SERVER_ARMS.get(arm, (arm, ""))
+    if arm == "volucer-attach":
+        name = "volucer attach"
+    elif arm == "volucer-worker":
+        name = "volucer worker"
+    elif arm == "volucer-prefork":
+        name = "volucer spawn_cgi"
+    elif arm == "volucer-fastcgi":
+        name = "volucer fastcgi"
+    elif arm == "volucer-unix":
+        name = "volucer unix"
+    else:
+        name = server
+    if shape == ONE_BOOT_FORKED:
+        return f"{name} — one boot, forked"
+    return f"{name} — one boot per process"
 
 
 def configuration_at_process_count(rows: list[dict], arm: str, procs: int,
@@ -1667,7 +1810,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                                else f"{short} · {tier} {proc_unit(arm)}")
 
                 row = {
-                    "name": server,
+                    "name": chart_label(arm),
                     "model": chart_model,
                     "color": SERVER_COLORS.get(arm, "#94a3b8"),
                     "rps": best["rps"],
@@ -1726,7 +1869,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
             ))
             files.append(chart)
 
-            lines.append(f"![{mode_title} at c={conc}](svg/benchmarks/{chart})")
+            lines.append(f"![{mode_title} at c={conc}]({chart_link(svg_dir, chart)})")
 
             # The table belongs to the highest concurrency the run was
             # measured at, which is the load the comparison is about: the
@@ -1744,7 +1887,7 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
                 "comparison; **tie** marks a range that includes 1.0."
             )
             lines.append("")
-            # The header says "procs" because seven of the eight arms count
+            # The header says "procs" because every arm but FrankenPHP counts
             # processes; the one that counts threads says so in its own row. A
             # header that hedged for every row would make the exception harder to
             # spot, not easier.
@@ -1851,7 +1994,7 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
     threads = threads_for(rows, conc)
 
     def key_for(arm: str, tier: int, conc: str) -> dict:
-        if arm == "volucer-prefork":
+        if arm in PREFORK_ARMS:
             return {"arm": arm, "workers": "1", "children": str(tier),
                     "opcache": mode, "conc": conc, "threads": threads}
         return {"arm": arm, "workers": str(tier), "opcache": mode,
@@ -2022,7 +2165,7 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
     def memory_of(arm: str, tier: int) -> tuple[float | None, float | None]:
         """The median PSS and RSS of one arm at one process count."""
         key = {"arm": arm, "phase": "post"}
-        if arm == "volucer-prefork":
+        if arm in PREFORK_ARMS:
             key["workers"] = "1"
             key["children"] = str(tier)
         else:
@@ -2059,11 +2202,15 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
             continue
         server, model = SERVER_ARMS[arm]
         series[arm] = values
-        # The legend names each series, so it is where a per-arm unit belongs:
-        # FrankenPHP's column value counts worker threads, not processes.
-        labels[arm] = (f"{server} — {model}"
+        # The legend names each series, and a legend has no second line for the
+        # shape: it carries the chart's own short label after the arm's name, so
+        # `volucer - attach — attach + cache, warm` is one readable entry. The
+        # unit is appended because FrankenPHP's column value counts worker
+        # threads, not processes.
+        short = SHORT_MODELS.get(arm, model)
+        labels[arm] = (f"{chart_label(arm)} — {short}"
                        if proc_unit(arm) == "processes"
-                       else f"{server} — {model}, {proc_unit(arm)}")
+                       else f"{chart_label(arm)} — {short}, {proc_unit(arm)}")
 
     if series:
         # The chart is named after the page it is about, because a run that measured
@@ -2090,7 +2237,7 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
             height=420,
         ))
         charts.append(chart)
-        lines.append(f"![Proportional memory against the number of PHP processes](svg/benchmarks/{chart})")
+        lines.append(f"![Proportional memory against the number of PHP processes]({chart_link(svg_dir, chart)})")
         lines.append("")
         lines.append("| server | model | " + " | ".join(
             f"{tier} procs" for tier in tiers) + " |")
@@ -2131,7 +2278,18 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
     # application. The table below it carries every arm the run measured, so the
     # narrow chart does not hide the rest.
     same_processes = same_process_count_comparison(post)
-    chart_pair = same_process_count_comparison(post, pair=PREFERRED_MEMORY_PAIR)
+
+    # The chart draws the first pair in `PREFERRED_MEMORY_PAIRS` the run
+    # actually measured; a grid that dropped both warm `worker` and `unix`
+    # shapes has no boot-model pair and draws no chart.
+    chart_pair: list[dict] = []
+    chart_members: tuple[str, str] = PREFERRED_MEMORY_PAIRS[0]
+    for pair in PREFERRED_MEMORY_PAIRS:
+        candidate = same_process_count_comparison(post, pair=pair)
+        if candidate:
+            chart_pair = candidate
+            chart_members = pair
+            break
 
     # The pairs the table compares, each one a question a reader can act on.
     #
@@ -2175,8 +2333,8 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                     series={spawned_label: spawned_side, forked_label: forked_side},
                     colors={spawned_label: "#2563eb", forked_label: "#2F87F9"},
                     labels={
-                        spawned_label: "volucer worker — one boot per process",
-                        forked_label: "volucer attach — one boot, forked",
+                        spawned_label: memory_side_label(chart_members[0]),
+                        forked_label: memory_side_label(chart_members[1]),
                     },
                     title="The same PHP processes, arranged two ways",
                     value_suffix="MiB",
@@ -2187,11 +2345,10 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                          "the same requests: once booted per process, once forked "
                          "from a single boot.",
                     stamp=stamp,
-                    # Only the two volucer arms are on this card, so only volucer is
-                    # named: a version line that listed RoadRunner under a chart of
-                    # one server's shapes would describe a chart that is not the
-                    # one on the card.
-                    versions=versions_line(meta, list(PREFERRED_MEMORY_PAIR)),
+                    # Only the two arms on this card are named: a version line that
+                    # listed RoadRunner under a chart of one server's shapes would
+                    # describe a chart that is not the one on the card.
+                    versions=versions_line(meta, list(chart_members)),
                     height=340,
                 ))
                 charts.append(chart)
@@ -2204,7 +2361,7 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
                 )
                 lines.append("")
                 lines.append(
-                    f"![The same PHP processes, arranged two ways](svg/benchmarks/{chart})"
+                    f"![The same PHP processes, arranged two ways]({chart_link(svg_dir, chart)})"
                 )
                 lines.append("")
                 lines.append("| pair | PHP processes | booted per process | forked | forked vs booted |")
@@ -2270,9 +2427,10 @@ def view_memory(rows: list[dict], meta: dict, stamp: str, arms: list[str],
 #
 # The landing page follows the same ceiling as the published report, which also
 # keeps a bar from being drawn at a size the page's own report does not compare.
-# Above it, only php-fpm still improves, and a fact about another server's ceiling
-# is not a reason to draw four bars.
-HOMEPAGE_MAX_PROCESSES = 32
+# On the 0.10.0-rc.2 grid that ceiling is the report's largest published tier
+# (64): `volucer-attach` is still fastest there, and the cache and Swoole arms
+# peak at 12–32, well under it.
+HOMEPAGE_MAX_PROCESSES = 64
 
 # The pages the product page draws, when `results/benchmarks.tsv` does not say.
 #
@@ -2337,6 +2495,17 @@ HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/", "/api/items-fast
 # directory; conflating the two produced a section whose images pointed at a path
 # on the machine that generated it. They are separate arguments for that reason.
 HOMEPAGE_CHART_URL = "/assets/images/volucer/benchmarks"
+
+# The card the compact charts are drawn in, in the partial's pixel space.
+#
+# The homepage's benchmark tiles are full-width stacked figures (one throughput
+# chart above its memory chart), so the chart gets the whole column rather than
+# half a row: the page's `.container-lg` is 1140px wide and a chart drawn at 960
+# fits inside it at its natural size without the browser shrinking its type. With
+# eight bars the auto-width rule in `compact_bars` would still fit the bars in a
+# half-width card only by drawing them at half scale, which is how the earlier
+# five-bar pair became unreadable beside a six-line caption.
+HOMEPAGE_CHART_WIDTH = 960
 
 # The competition each measured route answers, and the words to describe it.
 # Read from `results/competitions.tsv`, which both generators share so that the
@@ -2458,74 +2627,168 @@ def endpoint_chart_title(endpoint: str, prefix: str) -> str:
 # The product page's bar colours as (light theme, dark theme). The volucer blue is
 # the brand's; the other three keep the report's hues, lifted on a dark card.
 #
-# The two volucer bars are one hue in two values: they are the same server, so a
-# second family of colour would say they were two competitors. `attach` keeps the
-# brand blue because it is the shape that wins, and `worker` takes the report's own
-# darker blue for the same arm — a reader who follows the link to the report finds
-# the bar the same colour it was on the page.
+# The volucer bars share one hue in four values: they are the same server, so a
+# second family of colour would say they were four competitors. `attach` keeps the
+# brand blue because it is the shape that wins, its cached twin takes the report's
+# darker blue, and the Swoole-origin pair takes the report's teal — a reader who
+# follows the link to the report finds each bar the colour it was on the page.
 HOMEPAGE_COLOURS = {
     "volucer-attach": ("#2F87F9", "#43BDFA"),
+    "volucer-attach-cache": ("#2F87F9", "#43BDFA"),
+    "volucer-prefork": ("#1e40af", "#60a5fa"),
+    "volucer-prefork-cache": ("#1e40af", "#60a5fa"),
+    "swoole-upstream": ("#0891b2", "#22d3ee"),
+    "swoole-upstream-cache": ("#155e75", "#67e8f9"),
     "volucer-worker": ("#2563eb", "#60a5fa"),
+    "volucer-unix": ("#93c5fd", "#bfdbfe"),
     "rr": ("#0d9488", "#2dd4bf"),
     "frankenphp": ("#a855f7", "#c084fc"),
     "fpm": ("#64748b", "#94a3b8"),
+    "fpm-cache": ("#475569", "#cbd5e1"),
+    "nginx-swoole": ("#db2777", "#f472b6"),
+    "nginx-swoole-cache": ("#9d174d", "#f9a8d4"),
 }
 
 # How a bar is named on the product page.
 #
-# Separate from `SERVER_ARMS` because that mapping is the *report*'s: it puts every
-# volucer arm under the one word "volucer", which is right for a table whose rows are
-# already told apart by a model column. The landing page draws its arms as bars and
-# has no model column, so two volucer bars named "volucer" would be the same bar
-# drawn twice with different numbers under it — and, because the charts are keyed by
-# name, one of the two would silently overwrite the other.
+# Separate from `SERVER_ARMS` because that mapping is the *report*'s and is
+# shaped for a table: every volucer arm sits under "volucer" because the model
+# column beside it tells the rows apart. A bar chart has no model column, so a
+# bar's name has to carry the program, the deployment shape and the cache layer
+# on its own.
 #
-# The qualifiers are the mode names the configuration, the report and this
-# repository's own READMEs all use, so a reader can check the word against the
-# shape rather than against a caption's promise. They are also kept to one line each
-# on purpose: five bars in a 480-pixel card leave about ninety pixels of label, and
-# a two-line name collides with the bar beside it.
+# The label is split in three: a category under the bar (`volucer - attach`,
+# `volucer -> Swoole`, `nginx -> Swoole`), a shape line below it (`+ cache`,
+# `no cache`, `worker`), and the measurement's load under that. The split is
+# what lets the bars be told apart at a glance — the first homepage chart had
+# two bars called "swoole upstream" and "swoole + cache" without saying they
+# were served by Volucer, and four Volucer shapes are indistinguishable when
+# every one of them is just "volucer".
 HOMEPAGE_ARM_LABELS = {
-    "volucer-attach": "volucer attach",
-    "volucer-worker": "volucer worker",
-    "volucer-unix": "volucer unix",
+    "volucer-attach": "volucer - attach",
+    "volucer-attach-cache": "volucer - attach + cache",
+    "volucer-prefork": "volucer - prefork",
+    "volucer-prefork-cache": "volucer - prefork + cache",
+    "swoole-upstream": "volucer -> Swoole",
+    "swoole-upstream-cache": "volucer -> Swoole + cache",
+    "nginx-swoole": "nginx -> Swoole",
+    "nginx-swoole-cache": "nginx -> Swoole + cache",
+    "volucer-worker": "volucer - worker",
+    "volucer-unix": "volucer - worker (unix)",
     "rr": "RoadRunner",
     "frankenphp": "FrankenPHP",
     "fpm": "nginx + php-fpm",
+    "fpm-cache": "nginx + php-fpm + cache",
 }
 
-# The arms the product page draws, in the order it reads them.
+# The second line under a bar: the shape, with the cache layer on its own line
+# so an arm and its cached twin differ exactly where a reader compares them.
+HOMEPAGE_ARM_SHAPES = {
+    "volucer-attach": "no cache",
+    "volucer-attach-cache": "+ cache",
+    "volucer-prefork": "no cache",
+    "volucer-prefork-cache": "+ cache",
+    "swoole-upstream": "no cache",
+    "swoole-upstream-cache": "+ cache",
+    "nginx-swoole": "no cache",
+    "nginx-swoole-cache": "+ cache",
+    "volucer-worker": "worker",
+    "volucer-unix": "worker, unix",
+    "rr": "worker",
+    "frankenphp": "worker",
+    "fpm": "no cache",
+    "fpm-cache": "+ cache",
+}
+
+# The arms the product page ranks per route. Every arm the report compares is a
+# candidate, and the page draws the fastest `HOMEPAGE_TOP` of them on each route:
+# the landing page's job is the answer ("what is fastest here"), not the full
+# grid — that is what the report is for. The ranking is per route because the
+# order is not the same on every route: on `/echo` the cache arms lead and a
+# preforked cold pool makes the top five, while a data route puts the Swoole
+# origin ahead of `volucer - attach` and drops the cold pool out.
 #
-# `volucer-attach` leads because it is the deployment the page recommends — one
-# boot forked into the workers — and it is also the fastest arm on every route
-# this run measured. `volucer-worker` follows it because the pair answers the
-# question a reader actually has: what does the fork cost me, in throughput and in
-# memory, if I would rather run plain booted workers? Those two are the same
-# server, process model and SDK call, so the step between their bars is the boot
-# model and the exchange thread it replaces — not a change of program. Then the
-# three programs it is measured against.
-#
-# An arm the run did not measure is dropped rather than drawn empty, so a grid
-# that stops running `worker` still publishes a correct four-bar page. That is why
-# this is a list of candidates rather than a fixed width, and why nothing asserts
-# the number of bars.
-HOMEPAGE_ARMS: tuple[str, ...] = (
-    "volucer-attach",
-    "volucer-worker",
-    "rr",
-    "frankenphp",
-    "fpm",
-)
+# A run that measured fewer arms or fewer routes still draws: unmeasured arms
+# are simply absent from the ranking, and nothing asserts the number of bars.
+HOMEPAGE_ARMS: tuple[str, ...] = COMPARISON_ARMS
+
+# How many bars one route's chart draws.
+HOMEPAGE_TOP = 5
 
 
 def homepage_label(arm: str) -> str:
-    """The name one arm's bar carries on the product page."""
+    """The full name of one arm on the product page: program, shape and cache."""
     return HOMEPAGE_ARM_LABELS.get(arm, SERVER_ARMS.get(arm, (arm, ""))[0])
+
+
+def homepage_category(arm: str) -> str:
+    """The name printed right under the bar: which program served the request."""
+    return homepage_label(arm).split(" + cache")[0].split(" (unix)")[0]
+
+
+def homepage_shape(arm: str) -> str:
+    """The line printed under the bar's name: how the arm is deployed."""
+    return HOMEPAGE_ARM_SHAPES.get(arm, "worker")
+
+
+def homepage_top(rows: list[dict], limit: int = HOMEPAGE_TOP) -> list[tuple[str, dict]]:
+    """The fastest arms on one route, as `(arm, peak)` pairs, fastest first.
+
+    ``rows`` is already narrowed to one route by the caller, for the same reason
+    `homepage_peak()` requires it: a median across different amounts of work
+    describes no route in particular.
+    """
+    ranked: list[tuple[float, str, dict]] = []
+    for arm in HOMEPAGE_ARMS:
+        peak = homepage_peak(rows, arm)
+        if peak["rps"] is None:
+            continue
+        ranked.append((peak["rps"], arm, peak))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return [(arm, peak) for _, arm, peak in ranked[:limit]]
 
 
 # The caption facts from the most recent `view_homepage()`, so the caller can
 # render the prose beside the charts from the same run the bars came from.
 _HOMEPAGE_CAPTION: dict = {}
+
+
+def _jit_state(meta: dict) -> str:
+    """Whether the JIT ran in the measured PHP, from the run's own record.
+
+    A run current enough to have probed for it says so outright (`jit: on` or
+    `jit: off` on the interpreter wrapper). Older runs did not record the line,
+    and for those the only trace is the INI scan directory the run was pointed
+    at — a directory named `jit-on` was the host's way of loading the JIT, and a
+    path with no `jit` in it was not.
+    """
+    recorded = meta.get("jit", "").strip().lower()
+    if recorded in ("on", "off"):
+        return recorded
+    return "on" if "jit" in meta.get("ini scan", "") else "off"
+
+
+def _homepage_load(arm: str, shape: dict, conc: str | None = None) -> str:
+    """The load line under one homepage bar: process count, and optionally load.
+
+    The memory chart has no per-bar concurrency — the figure is sampled once
+    after the run's most demanding pass, and the caption says which — so it
+    passes `conc=None` and only the process count is printed.
+
+    A forked cold slot has `workers × children` PHP processes behind one
+    listening socket. Printing the worker count alone would call a pool with 12
+    children "1 proc", which is the count of slots, not of PHP processes.
+    """
+    if arm in PREFORK_ARMS:
+        children = str(shape.get("children") or "")
+        if children.isdigit() and int(children) > 1:
+            count = f"{children} children"
+        else:
+            count = "1 proc"
+    else:
+        unit = "procs" if proc_unit(arm) == "processes" else proc_unit(arm)
+        count = f"{shape['workers']} {unit}"
+    return f"{count} at c={conc}" if conc else count
 
 
 def homepage_provenance(directory: str) -> dict[str, str]:
@@ -2574,8 +2837,21 @@ def homepage_provenance(directory: str) -> dict[str, str]:
         "rounds": rounds,
         "threads": threads,
         "concurrency": concurrency.split("wrk")[0].strip().rstrip("wrk").strip(),
-        "jit": "on" if "jit" in meta.get("ini scan", "") else "off",
+        "jit": _jit_state(meta),
+        "cache_mix": _cache_mix(meta),
     }
+
+
+def _cache_mix(meta: dict) -> str:
+    """The hit / origin mix every cache arm was measured at, from the run's record.
+
+    `meta.txt` carries the policy in one line, e.g. ``cache: ttl 1m (nginx 1m),
+    85% hit / 15% origin via X-Bench-Cache-Bypass``. Only the percentages are
+    quoted on the page; the header name is the harness's business.
+    """
+    line = meta.get("cache", "")
+    match = re.search(r"(\d+%\s*hit\s*/\s*\d+%\s*origin)", line)
+    return match.group(1) if match else ""
 
 
 def view_homepage(out_dir: Path) -> list[str]:
@@ -2588,13 +2864,13 @@ def view_homepage(out_dir: Path) -> list[str]:
     is where every one of these numbers is defended.
 
     The bars are the *programs*, each in the configuration the run measured it
-    in. Volucer appears twice — `attach` and `worker` — because those two are
-    the shapes a reader choosing how to deploy it is actually choosing between,
-    and they are the same server: the step between the two bars is the boot
-    model (one boot forked into the children, against one boot per worker) and
-    the exchange thread it costs, with the program, the process model and the
-    SDK call held constant. The other shapes stay on the report, which is where
-    a per-shape comparison belongs.
+    in. Volucer appears four times — `attach` and its HTTP cache, the Swoole
+    origin behind Volucer and the same cache in front of it — because those are
+    the shapes a reader choosing how to deploy it is actually choosing between.
+    The cache pair is the same server with and without `[server.cache]`, and the
+    Swoole pair is the same cache in front of an origin Volucer proxies rather
+    than runs. The other shapes stay on the report, which is where a per-shape
+    comparison belongs.
 
     Every number is read from the committed run at build time, so a
     re-measurement updates the page by regenerating it rather than by editing
@@ -2604,11 +2880,11 @@ def view_homepage(out_dir: Path) -> list[str]:
     load at which it served the most requests in this run. That rule is the
     same for every bar, so no program is drawn at a size or a load that
     flattered somebody else's peak. The cost of it is that the bars no longer
-    share their conditions — FrankenPHP peaks at concurrency 16, the others at
-    64 — so every bar carries its own load under its name, and the alternative
-    text repeats it. A reader who compares bar heights without noticing that
-    is comparing several different experiments, which is why the label is on
-    the bar and not in a footnote.
+    share their conditions — FrankenPHP peaks at 4 threads at c=384, the others
+    at 12–32 processes at c=64–384 — so every bar carries its own load under its
+    name, and the alternative text repeats it. A reader who compares bar heights
+    without noticing that is comparing several different experiments, which is
+    why the label is on the bar and not in a footnote.
 
     The memory chart uses each program's peak *process count* rather than its
     peak load, because memory was sampled only after the run's most demanding
@@ -2617,9 +2893,8 @@ def view_homepage(out_dir: Path) -> list[str]:
     made it fastest.
 
     No bar exceeds `HOMEPAGE_MAX_PROCESSES`, the ceiling the published report
-    compares at. The run measured further, but only php-fpm is still faster up
-    there, so a bar drawn at 64 would be a fact about another server's ceiling
-    rather than about the comparison this page is making.
+    compares at; the page draws no bar at a tier the report publishes no throughput
+    row for.
 
     The run may have measured several pages, and this draws one chart per page the
     page declares rather than one pooled chart: pooling is exactly what the guard
@@ -2634,8 +2909,7 @@ def view_homepage(out_dir: Path) -> list[str]:
     if not all_rows or not mem_rows:
         return []
 
-    # The bars, in the order the page reads them. See `HOMEPAGE_ARMS` for why the
-    # two volucer shapes are both drawn and why an unmeasured arm is dropped.
+    # The candidates, before each route picks its fastest few. See `HOMEPAGE_ARMS`.
     arms = list(HOMEPAGE_ARMS)
 
     available = endpoints_in(all_rows)
@@ -2663,8 +2937,10 @@ def view_homepage(out_dir: Path) -> list[str]:
         "rounds": provenance["rounds"],
         "threads": provenance["threads"],
         "jit": provenance["jit"],
+        "cache_mix": provenance.get("cache_mix", ""),
         "sampled_at": sampled_at or "",
         "endpoints": {},
+        "versions": {},
     })
 
     # One throughput chart and one memory chart per route, drawn as a pair.
@@ -2678,44 +2954,46 @@ def view_homepage(out_dir: Path) -> list[str]:
     # pick one route's process count and print it under all three.
     for endpoint in endpoints:
         rows = _rows_for_endpoint(all_rows, endpoint)
+        ranked = homepage_top(rows)
+        if len(ranked) < 2:
+            continue
         throughput: dict[str, float] = {}
         shapes: dict[str, dict] = {}
-        for arm in arms:
-            peak = homepage_peak(rows, arm)
-            if peak["rps"] is None:
-                continue
+        for arm, peak in ranked:
             throughput[arm] = peak["rps"]
             shapes[arm] = dict(peak, arm=arm)
-
-        present = [arm for arm in arms if arm in throughput]
-        if len(present) < 2:
-            continue
+        present = [arm for arm, _ in ranked]
 
         slug = _slug(endpoint)
-        categories = [homepage_label(arm) for arm in present]
+        categories = [homepage_category(arm) for arm in present]
         name = f"benchmarks-homepage-throughput-{slug}.svg"
-        write(out_dir / name, compact_bars(
+        text = compact_bars(
             categories=categories,
             values=[throughput[arm] for arm in present],
             colours=[HOMEPAGE_COLOURS[arm] for arm in present],
             title=endpoint_chart_title(endpoint, "Requests per second"),
             value_format=lambda value: f"{value:,.0f}",
             caption="higher is better",
-            sublabels=[f"{shapes[arm]['workers']} "
-                       f"{'procs' if proc_unit(arm) == 'processes' else proc_unit(arm)}"
-                       f" at c={shapes[arm]['conc']}"
-                       for arm in present],
-            aria_label=rate_label(categories, [throughput[arm] for arm in present],
+            sublabels=[homepage_shape(arm) for arm in present],
+            notes=[_homepage_load(arm, shapes[arm], shapes[arm]['conc'])
+                   for arm in present],
+            aria_label=rate_label([homepage_label(arm) for arm in present],
+                                  [throughput[arm] for arm in present],
                                   [shapes[arm] for arm in present],
                                   endpoint=endpoint),
-        ))
+            width=HOMEPAGE_CHART_WIDTH,
+        )
+        write(out_dir / name, text)
         charts.append(name)
+        _HOMEPAGE_CAPTION["versions"][name] = chart_version(text)
 
         # The memory chart beside it, at the same route's peak process count.
         memory: dict[str, float] = {}
         mem_shapes: dict[str, dict] = {}
         for arm in present:
             key = {"arm": arm, "phase": "post", "workers": str(shapes[arm]["workers"])}
+            if arm in PREFORK_ARMS:
+                key["children"] = shapes[arm].get("children", "")
             pss = cell_median(mem_rows, key, "pss_mb")
             if pss is not None:
                 memory[arm] = pss
@@ -2724,24 +3002,26 @@ def view_homepage(out_dir: Path) -> list[str]:
         cost = f"benchmarks-homepage-memory-{slug}.svg"
         mem_present = [arm for arm in present if arm in memory]
         if len(mem_present) >= 2:
-            mem_categories = [homepage_label(arm) for arm in mem_present]
-            write(out_dir / cost, compact_bars(
+            mem_categories = [homepage_category(arm) for arm in mem_present]
+            mem_text = compact_bars(
                 categories=mem_categories,
                 values=[memory[arm] for arm in mem_present],
                 colours=[HOMEPAGE_COLOURS[arm] for arm in mem_present],
                 title=endpoint_chart_title(endpoint, "Memory, MiB"),
                 value_format=lambda value: f"{value:,.1f}",
                 caption="lower is better",
-                sublabels=[f"{mem_shapes[arm]['workers']} "
-                           f"{'procs' if proc_unit(arm) == 'processes' else proc_unit(arm)}"
-                           for arm in mem_present],
-                aria_label=memory_label(mem_categories,
+                sublabels=[homepage_shape(arm) for arm in mem_present],
+                notes=[_homepage_load(arm, mem_shapes[arm]) for arm in mem_present],
+                aria_label=memory_label([homepage_label(arm) for arm in mem_present],
                                         [memory[arm] for arm in mem_present],
                                         [mem_shapes[arm] for arm in mem_present],
                                         conc=sampled_at,
                                         endpoint=endpoint),
-            ))
+                width=HOMEPAGE_CHART_WIDTH,
+            )
+            write(out_dir / cost, mem_text)
             charts.append(cost)
+            _HOMEPAGE_CAPTION["versions"][cost] = chart_version(mem_text)
 
         _HOMEPAGE_CAPTION["endpoints"][endpoint] = {
             "chart": name,
@@ -2856,27 +3136,39 @@ def homepage_caption_lines() -> list[str]:
     else:
         lines.append("OPcache is enabled; the JIT is off.")
 
-    # The two volucer bars are the same server, and a reader has to be told why
-    # there are two of them or they look like a mistake. Read from the run rather
-    # than written in, so the sentence disappears from a page that does not draw
-    # both shapes instead of describing a bar that is not there.
+    # Each chart draws the fastest few arms on its own route, never the whole
+    # grid: the grid is the report's subject. Which arms those are is read from
+    # the drawn bars rather than named in a sentence, because the order differs
+    # between routes and a sentence naming a bar the chart does not draw is the
+    # kind of stale copy this caption exists to prevent.
     drawn = facts.get("endpoints", {})
     labels = {label for data in drawn.values() for label in data.get("throughput", {})}
-    both = all(homepage_label(arm) in labels for arm in ("volucer-attach", "volucer-worker"))
-    if both:
+    mix = facts.get("cache_mix", "")
+
+    lines.append(
+        f"Each chart draws the {HOMEPAGE_TOP} fastest arms on that route, ranked "
+        "by requests per second, with both the origin and its cached twin where "
+        "they make the cut; the report compares all the arms at every size. A bar's "
+        "name is the program, with the shape beneath it: “+ cache” marks the arms "
+        "that run a cache in front, “no cache” the ones that do not, and "
+        "“volucer -> Swoole” and “nginx -> Swoole” are a Swoole BASE origin behind "
+        "Volucer or behind nginx, not a third server."
+    )
+
+    if mix:
         lines.append(
-            "Volucer is drawn twice because it is the one server with a choice of "
-            "deployment shape: volucer attach boots once and forks its workers, "
-            "volucer worker boots each worker itself. Everything else — the PHP "
-            "build, the application, the process count on the bar — is the same, so "
-            "the step between those two bars is the cost of the fork rather than a "
-            "different program."
+            f"Every cached bar puts a cache in front of its own origin at a fixed {mix} "
+            "mix, on a disk-backed cache, so the cached figure is the cache layer's "
+            "output rather than the origin's uncached rate."
         )
 
+    threads = any(arm == "FrankenPHP" for data in drawn.values()
+                  for arm in data.get("shapes", {}))
+    thread_note = " except FrankenPHP's, which shows worker threads" if threads else ""
     sampled = facts.get("sampled_at", "")
     tail = f" after the concurrency-{sampled} pass" if sampled else ""
-    lines.append("Each bar shows the load and process count at which it was measured, "
-                 "except FrankenPHP's, which shows worker threads. "
+    lines.append("Each bar shows the load and process count at which it was measured"
+                 f"{thread_note}. "
                  "Memory is the proportional set size of the full process tree, "
                  f"sampled{tail}, at the same process count as the chart beside it.")
     return lines
@@ -2928,10 +3220,13 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
             f'          </button>'
         )
 
-        tiles = [_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data))]
+        versions = facts.get("versions", {})
+        tiles = [_chart_tile(chart_prefix, data["chart"], _svg_aria_label(data),
+                             versions.get(data["chart"], ""))]
         if data.get("memory_chart"):
             tiles.append(_chart_tile(chart_prefix, data["memory_chart"],
-                                     _memory_aria_label(data, endpoint)))
+                                     _memory_aria_label(data, endpoint),
+                                     versions.get(data["memory_chart"], "")))
         # The route is named on the chart itself, so the lede can be the sentence
         # describing it — with its own capital and full stop, because it stands
         # alone rather than being interpolated into the paragraph above.
@@ -2985,11 +3280,22 @@ def _slug(endpoint: str) -> str:
     return _docs_slug(endpoint)
 
 
-def _chart_tile(chart_prefix: str, name: str, alt: str) -> str:
-    """One chart as a grid tile, with its alternative text."""
+def _chart_tile(chart_prefix: str, name: str, alt: str, version: str = "") -> str:
+    """One chart as a full-width grid tile, with its alternative text.
+
+    Full width, stacked, rather than a `col-md-6` pair: the chart is drawn at
+    `HOMEPAGE_CHART_WIDTH` and scaling it into half a row would shrink the bar
+    labels with it.
+
+    ``version`` is the chart's content hash, appended as `?v=`: the images are
+    static files served with a long cache lifetime, so without a query that
+    changes with the bytes a regenerated chart keeps being served from the
+    browser's cache under the same filename.
+    """
+    query = f"?v={version}" if version else ""
     return (
-        f'      <div class="col-md-6">\n'
-        f'        <img src="{chart_prefix}/{name}"\n'
+        f'      <div class="col-12">\n'
+        f'        <img src="{chart_prefix}/{name}{query}"\n'
         f'          class="img-fluid w-100"\n'
         f'          alt="{_html(alt)}"/>\n'
         f'      </div>'
@@ -3038,33 +3344,60 @@ def homepage_peak(rows: list[dict], arm: str, mode: str = "on") -> dict:
     median is taken per cell, so rows from several routes would mix different
     amounts of work into one figure — the pooling `matrix_rows()` refuses.
     """
-    cells: set[tuple[int, int]] = set()
+    cells: set[tuple[int, int, str]] = set()
     for row in rows:
         if row.get("arm") != arm or row.get("opcache") != mode:
             continue
         workers, conc = row.get("workers", ""), row.get("conc", "")
         if not workers.isdigit() or not conc.isdigit():
             continue
-        if int(workers) > HOMEPAGE_MAX_PROCESSES:
+        children = (row.get("children") or "").strip()
+        count = (int(workers) * int(children)
+                 if arm in PREFORK_ARMS and children.isdigit() else int(workers))
+        if count > HOMEPAGE_MAX_PROCESSES:
             continue
-        cells.add((int(workers), int(conc)))
+        cells.add((int(workers), int(conc), children))
 
-    best: dict = {"rps": None, "workers": None, "conc": None}
-    for workers, conc in cells:
-        rps = cell_median(
-            rows,
-            {"arm": arm, "workers": str(workers), "conc": str(conc), "opcache": mode},
-            "rps",
-        )
+    best: dict = {"rps": None, "workers": None, "conc": None, "children": "", "procs": None}
+    for workers, conc, children in cells:
+        key = {"arm": arm, "workers": str(workers), "conc": str(conc), "opcache": mode}
+        if arm in PREFORK_ARMS:
+            key["children"] = children
+        rps = cell_median(rows, key, "rps")
         if rps is None:
             continue
         if best["rps"] is None or rps > best["rps"]:
-            best = {"rps": rps, "workers": workers, "conc": conc}
+            best = {"rps": rps, "workers": workers, "conc": conc,
+                    "children": children if children.isdigit() and int(children) > 1 else "",
+                    "procs": (workers * int(children)
+                              if arm in PREFORK_ARMS and children.isdigit()
+                              else workers)}
     return best
 
 
+def aria_shape(arm: str, shape: dict) -> str:
+    """One bar's serving size, spoken: `12 PHP processes`, or `32 children`.
+
+    A forked cold slot serves from a master with `children` PHP processes behind
+    it, so the worker count alone would call a pool of 32 processes "1 PHP
+    process". The alternative text states the count the chart actually drew at.
+    """
+    unit = proc_unit(arm)
+    workers = shape.get("workers")
+    children = str(shape.get("children") or "")
+    if arm in PREFORK_ARMS and workers is not None:
+        if children.isdigit() and int(children) > 1:
+            return (f"{children} children ({shape.get('procs', children)} "
+                    f"PHP processes)")
+        return "1 PHP process"
+    if unit == "processes":
+        return f"{workers} PHP {'process' if workers == 1 else 'processes'}"
+    return f"{workers} {unit}"
+
+
 def rate_label(names: list[str], values: list[float], shapes: list[dict],
-               endpoint: str | None = None) -> str:
+               endpoint: str | None = None,
+               top: int = HOMEPAGE_TOP) -> str:
     """The alternative text for the throughput chart: every bar, as a sentence.
 
     A reader who cannot see the bars has to be told the numbers they carry,
@@ -3074,14 +3407,13 @@ def rate_label(names: list[str], values: list[float], shapes: list[dict],
     it cannot be compared with a rate from somewhere else.
     """
     parts = ", ".join(
-        f"{name} {value:,.0f} with {shape['workers']} "
-        f"{'PHP processes' if proc_unit(shape['arm']) == 'processes' else proc_unit(shape['arm'])} "
+        f"{name} {value:,.0f} with {aria_shape(shape['arm'], shape)} "
         f"at concurrency {shape['conc']}"
         for name, value, shape in zip(names, values, shapes)
     )
     subject = f"serving GET {endpoint}. " if endpoint else ""
-    return (f"Each server at its best measured load and process count, {subject}"
-            f"Requests per second: {parts}.")
+    return (f"The {top} fastest servers at their best measured load and process "
+            f"count, {subject}Requests per second: {parts}.")
 
 
 def memory_label(names: list[str], values: list[float], shapes: list[dict],
@@ -3097,8 +3429,7 @@ def memory_label(names: list[str], values: list[float], shapes: list[dict],
     reader is entitled to ask which of them the figure follows.
     """
     parts = ", ".join(
-        f"{name} {value:,.1f} with {shape['workers']} "
-        f"{'PHP processes' if proc_unit(shape['arm']) == 'processes' else proc_unit(shape['arm'])}"
+        f"{name} {value:,.1f} with {aria_shape(shape['arm'], shape)}"
         for name, value, shape in zip(names, values, shapes)
     )
     at = f" on {endpoint}" if endpoint else ""
@@ -3304,11 +3635,12 @@ def main() -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         # The partial carries prose and alt text, not the images themselves, so the
         # charts are drawn into a scratch directory only to populate the caption
-        # facts from the same run.
+        # facts and the `?v=` hashes from the same run.
         with tempfile.TemporaryDirectory(prefix="bench-partial-") as scratch:
             view_homepage(Path(scratch))
             text = homepage_caption_partial(chart_prefix=args.homepage_url)
-        target.write_text(text, encoding="utf-8")
+        with target.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
         print(f"wrote {target}")
         return 0
 

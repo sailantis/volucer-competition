@@ -33,21 +33,42 @@
 #     volucer-attach   volucer `attach` backend       warm, unix relay, one boot forked
 #     volucer-fastcgi  volucer `spawn_cgi` backend    cold, unix socket, 1 process/slot
 #     volucer-prefork  volucer `spawn_cgi` backend    cold, unix socket, n children/slot
-#     volucer-attach-cache   volucer attach + HTTP cache (mixed hit/origin)
-#     volucer-prefork-cache  volucer spawn_cgi children + HTTP cache (mixed hit/origin)
+#     volucer-attach-cache   volucer attach + HTTP cache, disk driver (mixed hit/origin)
+#     volucer-attach-cache-memory  same cache, memory driver instead of disk
+#     volucer-prefork-cache  volucer spawn_cgi children + HTTP cache, disk driver (mixed hit/origin)
+#     volucer-prefork-cache-memory same cache, memory driver instead of disk
 #     swoole-upstream  volucer `upstream` -> Swoole BASE  warm origin, one HTTP hop
-#     swoole-upstream-cache volucer upstream -> Swoole BASE + HTTP cache (mixed hit/origin)
+#     swoole-upstream-cache volucer upstream -> Swoole BASE + HTTP cache, disk driver (mixed hit/origin)
+#     swoole-upstream-cache-memory same cache, memory driver instead of disk
 #     rr               RoadRunner `worker`            warm, pipe
 #     frankenphp       FrankenPHP worker mode         warm, embedded (PHP 8.5)
 #     fpm              nginx + php-fpm                cold, unix socket
 #     fpm-cache        nginx fastcgi_cache + php-fpm  cold origin, cache hit/origin mix
 #     nginx-swoole     nginx -> Swoole BASE (warm origin, HTTP proxy)
 #     nginx-swoole-cache nginx proxy_cache -> Swoole BASE (cache hit/origin mix)
+#     volucer-embedded volucer `embedded_language` (no hop, interpreter in-process)
+#     volucer-embedded-cache same backend + HTTP cache, disk driver (mixed hit/origin)
+#
+# `volucer-embedded` needs a PHP interpreter module (EMBEDDED_MODULE, default
+# `$HOME/volucer-php-plugin/target/release/libvolucer_php.so`) built against a
+# ZTS embed SDK (the engine runs as one interpreter thread per lane inside the
+# server process). It is opt-in and not in the default ARMS: a run that does not
+# have one must fail as a missing arm, not silently lose a row.
+#
+# Its `ini` block is the only php.ini the engine sees, so the JIT mode there
+# must match what the NTS arms get from the host's conf.d; assert_mode_live
+# reads both back and refuses a run where they differ.
 #
 # The default ARMS is the measured matrix:
 # volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
 # swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache,
 # nginx-swoole, nginx-swoole-cache.
+#
+# The Volucer cache arms use `[server.cache] driver = "disk"` with a per-cell directory,
+# matching nginx's file-backed fastcgi_cache/proxy_cache rather than giving Volucer a
+# heap-cache advantage. The `*-cache-memory` arms are the same servers with
+# `driver = "memory"`; they are available through ARMS=... and are not in the default
+# list, so a run can compare the two storage drivers directly.
 #
 # The volucer arms are one server in several shapes, so a difference between
 # them is the shape and nothing else:
@@ -169,6 +190,9 @@
 #   CACHE_TTL     lifetime of the cache arms' rule         [1m]
 #                 Kept long so the mix comes from the bypass
 #                 ratio below, not from expiry storms.
+#   The Volucer cache arms use `[server.cache] driver = "disk"` with a fresh
+#   directory under `$RUNDIR/cache/` per cell; `*-cache-memory` is the opt-in
+#   memory-driver twin.
 #   NGINX_CACHE_TTL  nginx fastcgi_cache_valid TTL       [$CACHE_TTL]
 #                 nginx's time parser has no milliseconds; use
 #                 seconds or larger. The hit/origin mix still
@@ -190,6 +214,21 @@
 #                 Lets a run exclude a conf.d entry without
 #                 editing /etc (see RUNNING ON 8.5 below).
 #   RUNDIR        configs, logs, rows                     [$HOME/matrix-run]
+#   TLS           "on" serves every arm over HTTPS        [off]
+#                 A self-signed certificate is generated once per run for
+#                 `bench.local` and the listener address, and the client dials
+#                 `https://`. The internal hops (volucer -> attach relay,
+#                 spawn_cgi socket, nginx -> fpm, nginx -> Swoole, volucer ->
+#                 Swoole origin) stay as they are: what is measured is the
+#                 client-facing TLS front end, which is the one an operator
+#                 exposes. All arms share one certificate and one protocol
+#                 configuration (TLS 1.2+, h2 + http/1.1 where the server
+#                 offers it), so a difference between arms is the server, not
+#                 the cipher list.
+#   TLS_CERT / TLS_KEY  an existing certificate to use instead of generating one
+#                 For a CA-signed pair, or to pin a specific one across runs.
+#   EMBEDDED_MODULE  the PHP interpreter module for `volucer-embedded`
+#                 [default: $HOME/volucer-php-plugin/target/release/libvolucer_php.so]
 #
 # RUNNING ON 8.5
 #   PHP=/usr/bin/php8.5 PHP_CGI=/usr/bin/php-cgi8.5 \
@@ -340,6 +379,21 @@ CACHE_BYPASS_HEADER="X-Bench-Cache-Bypass"
 # Path the client's wrk uses for the cache-mix script; empty means "run wrk
 # without a script" (pure hit run, or no bypass asked for).
 CACHE_LUA_REMOTE=""
+# Whether the client-facing listeners speak TLS. Off by default so every
+# existing invocation and the committed results stay plaintext; `TLS=on` serves
+# every arm over HTTPS on the same ports, and the client dials `https://`.
+TLS="${TLS:-off}"
+case "$TLS" in
+    on|off) ;;
+    *) echo "FATAL: TLS must be 'on' or 'off' (got '$TLS')" >&2; exit 1 ;;
+esac
+TLS_CERT="${TLS_CERT:-}"
+TLS_KEY="${TLS_KEY:-}"
+if [ "$TLS" = "on" ] && { [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; } &&
+   { [ -z "$TLS_CERT" ] || [ -z "$TLS_KEY" ]; }; then
+    echo "FATAL: set both TLS_CERT and TLS_KEY, or neither" >&2
+    exit 1
+fi
 CONC="${CONC:-64,128,256,384}"
 DUR="${DUR:-5s}"
 ROUNDS="${ROUNDS:-3}"
@@ -371,6 +425,11 @@ TLIST="${THREADS_LIST//,/ }"
 # published run, `auto` for one per logical CPU, or an explicit count.
 NGINX_WORKERS="${NGINX_WORKERS:-4}"
 [ "$NGINX_WORKERS" = "auto" ] && NGINX_WORKERS="$(nproc)"
+
+# The PHP interpreter module the `volucer-embedded` arms load. Built against a
+# ZTS PHP embed SDK; the arm is opt-in and fails as a missing prerequisite when
+# the file is not there, rather than recording a cell under a name that never ran.
+EMBEDDED_MODULE="${EMBEDDED_MODULE:-$HOME/volucer-php-plugin/target/release/libvolucer_php.so}"
 
 ENDPOINT="${ENDPOINT:-/items}"
 # Endpoints to measure, comma-separated. A single `ENDPOINT` is still honoured and
@@ -432,6 +491,15 @@ PORT_NS=$((PORT_BASE + 20))
 PORT_NSO=$((PORT_BASE + 21))
 PORT_NSC=$((PORT_BASE + 22))
 PORT_NSCO=$((PORT_BASE + 23))
+# Memory-driver cache variants: one front port per arm, plus the Swoole origin port.
+PORT_ACM=$((PORT_BASE + 24))
+PORT_PCM=$((PORT_BASE + 25))
+PORT_SCM=$((PORT_BASE + 26))
+PORT_SCOM=$((PORT_BASE + 27))
+# The embedded interpreter arm, uncached and cached. Same rule as every other
+# arm: its own port, so a stale listener cannot answer a later cell's URL.
+PORT_E=$((PORT_BASE + 28))
+PORT_EC=$((PORT_BASE + 29))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -480,7 +548,7 @@ check_ports_free() {
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 24) print $4
+            if (port >= base && port < base + 30) print $4
         }')"
     [ -z "$bound" ] && return 0
     echo "FATAL: a listener is already bound on the benchmark port range (base $PORT_BASE):" >&2
@@ -494,14 +562,60 @@ check_ports_free() {
 if command -v ss >/dev/null 2>&1; then
     check_ports_free || fail "ports are occupied (see above)"
 fi
-mkdir -p "$CFG" "$LOG" "$SOCK" "$NGX"
+mkdir -p "$CFG" "$LOG" "$SOCK" "$NGX" "$RUNDIR/cache"
+CACHE_ROOT="$(cd "$RUNDIR/cache" && pwd)"
 mkdir -p "$NGX/tmp/client" "$NGX/tmp/proxy" "$NGX/tmp/fastcgi" "$NGX/tmp/uwsgi" "$NGX/tmp/scgi"
 chmod 0755 "$SOCK"
+
+# The scheme the load generator dials, and the URL the local probes use. The
+# probes stay on loopback on this host; the scheme is the same the client uses,
+# because with TLS on the listener refuses cleartext.
+client_scheme() { [ "$TLS" = "on" ] && echo https || echo http; }
+
+# `curl -k` when the run serves a self-signed certificate; nothing extra when a
+# CA-signed pair was passed in TLS_CERT/TLS_KEY.
+probe_curl_flags() { [ "$TLS" = "on" ] && printf '%s' '-k'; }
+
+# The URL a local probe dials: loopback on this host, the same port the client
+# reaches.
+probe_url() { # port path
+    printf '%s://%s:%s%s' "$(client_scheme)" "$PROBE_HOST" "$1" "$2"
+}
+
+# One certificate for the whole run, generated before any arm starts.
+#
+# One, not one per arm: a per-arm certificate would make the handshake differ
+# between arms for a reason that has nothing to do with the server. The SAN
+# covers the name a browser-style Host would use and the addresses the client
+# dials, so the certificate is valid for the exact request the harness sends.
+write_tls_cert() {
+    [ "$TLS" = "on" ] || return 0
+    if [ -n "$TLS_CERT" ]; then
+        [ -f "$TLS_CERT" ] || fail "TLS_CERT '$TLS_CERT' does not exist"
+        [ -f "$TLS_KEY" ] || fail "TLS_KEY '$TLS_KEY' does not exist"
+        TLS_CERT="$(cd "$(dirname "$TLS_CERT")" && pwd)/$(basename "$TLS_CERT")"
+        TLS_KEY="$(cd "$(dirname "$TLS_KEY")" && pwd)/$(basename "$TLS_KEY")"
+        return 0
+    fi
+    command -v openssl >/dev/null 2>&1 ||
+        fail "TLS=on needs openssl to generate a certificate (or set TLS_CERT and TLS_KEY)"
+    local dir="$RUNDIR/tls" san="DNS:bench.local,IP:127.0.0.1"
+    [ -n "$CLIENT_TARGET_HOST" ] && san="$san,IP:$CLIENT_TARGET_HOST"
+    mkdir -p "$dir"
+    TLS_CERT="$dir/cert.pem"
+    TLS_KEY="$dir/key.pem"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -keyout "$TLS_KEY" -out "$TLS_CERT" -days 2 \
+        -subj "/CN=bench.local" -addext "subjectAltName=$san" >/dev/null 2>&1 ||
+        fail "could not generate the benchmark certificate with openssl"
+    chmod 600 "$TLS_KEY"
+}
+write_tls_cert
 
 # Which arms carry `[server.cache]` and therefore take the cache-mix script.
 is_cache_arm() { # arm
     case "$1" in
-        *-cache) return 0 ;;
+        *-cache|*-cache-memory) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -511,7 +625,7 @@ is_cache_arm() { # arm
 client_url() { # port path
     local host="127.0.0.1"
     [ -n "$CLIENT_SSH" ] && host="$CLIENT_TARGET_HOST"
-    printf 'http://%s:%s%s' "$host" "$1" "$2"
+    printf '%s://%s:%s%s' "$(client_scheme)" "$host" "$1" "$2"
 }
 
 # Run wrk either on the client VM or locally, writing its output to a file.
@@ -628,6 +742,23 @@ verify_wrapper_modes() {
             fail "swoole wrapper '$mode' reports opcache active=$got, expected $want"
         echo "  opcache $mode: cli wrapper active=$want, cgi wrapper active=$want, swoole wrapper active=$want" | tee -a "$META"
     done
+    # Whether the JIT is active in the ON wrapper, and the mode it actually ran.
+    # `opcache.jit` is PHP_INI_SYSTEM, so it arrives from the host's conf.d (or an
+    # INI_SCAN_DIR) or not at all, and the run should say which rather than leave
+    # a reader to infer it from the path.
+    #
+    # `WRAPPER_JIT` carries `mode|on|kind` to assert_mode_live: that is the
+    # reference the embedded arm's own effective JIT is compared against, because
+    # its engine is started from the config's `ini` block instead of the host's
+    # scan dir and a drift there is a difference of JIT mode, not of server.
+    jit="off"
+    WRAPPER_JIT="|false|"
+    if [ -x "$CFG/php-worker-on" ]; then
+        WRAPPER_JIT="$("$CFG/php-worker-on" -r 'echo ini_get("opcache.jit"), "|", (opcache_get_status(false)["jit"]["on"] ? "true" : "false"), "|", opcache_get_status(false)["jit"]["kind"];' 2>/dev/null)"
+        got="$(printf '%s' "$WRAPPER_JIT" | cut -d'|' -f2)"
+        [ "$got" = "true" ] && jit="on"
+    fi
+    echo "  jit:         $jit" | tee -a "$META"
 }
 
 # ---------------------------------------------------------------------------
@@ -707,8 +838,8 @@ start_bg() { # logfile, then the command
 wait_ready() { # port [path]
     local path="${2:-$ENDPOINT}"
     for _ in $(seq 1 240); do
-        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
-            "http://$PROBE_HOST:$1$path" 2>/dev/null)"
+        code="$(curl -s $(probe_curl_flags) -o /dev/null -w '%{http_code}' --max-time 2 \
+            "$(probe_url "$1" "$path")" 2>/dev/null)"
         [ "$code" = "200" ] && return 0
         sleep 0.25
     done
@@ -720,7 +851,7 @@ wait_ready() { # port [path]
 sanity_page() { # port [path]
     local path="${2:-$ENDPOINT}"
     local body marker
-    body="$(curl -sS --max-time 20 "http://$PROBE_HOST:$1$path" 2>/dev/null)"
+    body="$(curl -sS $(probe_curl_flags) --max-time 20 "$(probe_url "$1" "$path")" 2>/dev/null)"
     # The marker is a property of the page, not of the harness. `/items` renders
     # a list of items, `/` renders the landing page and `/api/items` renders a JSON
     # array, so the check follows the endpoint rather than insisting on one page's
@@ -816,7 +947,7 @@ wait_port_free() {
             NR > 1 {
                 port = $4
                 sub(/.*:/, "", port)
-                if (port >= base && port < base + 24) n++
+                if (port >= base && port < base + 30) n++
             }
             END { print n + 0 }')"
         [ "$bound" = "0" ] && return 0
@@ -828,7 +959,7 @@ wait_port_free() {
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 24) print "    " $4
+            if (port >= base && port < base + 30) print "    " $4
         }' >&2
     return 1
 }
@@ -842,7 +973,7 @@ wait_port_free() {
 # word would be no iteration at all, and those arms would silently vanish from the
 # grid rather than being measured once with no `children` setting.
 children_list_for() { # arm
-    if [ "$1" = "volucer-prefork" ] || [ "$1" = "volucer-prefork-cache" ]; then
+    if [ "$1" = "volucer-prefork" ] || [ "$1" = "volucer-prefork-cache" ] || [ "$1" = "volucer-prefork-cache-memory" ]; then
         # Space-separated, because the caller iterates it with an unquoted
         # expansion: echoing the comma list verbatim produced one "value"
         # `1,4,8,16,24,32`, which went into the TOML as a single integer and made
@@ -884,7 +1015,7 @@ children_list_for() { # arm
 # sweeps WORKERS_LIST directly.
 workers_default_for() { # arm
     case "$1" in
-        volucer-prefork|volucer-prefork-cache) echo 1 ;;
+        volucer-prefork|volucer-prefork-cache|volucer-prefork-cache-memory) echo 1 ;;
         *) echo "$WORKERS_LIST" | tr ',' ' ' ;;
     esac
 }
@@ -946,9 +1077,10 @@ recorded_children() { # children
 # finding.
 proc_kind() { # arm
     case "$1" in
-        volucer-prefork|volucer-prefork-cache)  echo "slots+children" ;;
-        volucer-attach|volucer-attach-cache)    echo "connections" ;;
+        volucer-prefork|volucer-prefork-cache|volucer-prefork-cache-memory)  echo "slots+children" ;;
+        volucer-attach|volucer-attach-cache|volucer-attach-cache-memory)    echo "connections" ;;
         fpm|fpm-cache)    echo "fpm-children" ;;
+        volucer-embedded|volucer-embedded-cache) echo "lanes" ;;
         frankenphp)       echo "threads" ;;
         nginx-swoole|nginx-swoole-cache) echo "processes" ;;
         *)                echo "processes" ;;
@@ -962,18 +1094,35 @@ proc_kind() { # arm
 # upstream front plus Swoole's own workers, and fpm-cache is fpm.
 cache_arm_shape() { # arm
     case "$1" in
-        volucer-attach-cache)       echo "volucer-attach" ;;
-        volucer-prefork-cache)      echo "volucer-prefork" ;;
-        swoole-upstream-cache)      echo "swoole-upstream" ;;
+        volucer-attach-cache|volucer-attach-cache-memory)       echo "volucer-attach" ;;
+        volucer-prefork-cache|volucer-prefork-cache-memory)      echo "volucer-prefork" ;;
+        swoole-upstream-cache|swoole-upstream-cache-memory)      echo "swoole-upstream" ;;
+        volucer-embedded-cache)                                 echo "volucer-embedded" ;;
         fpm-cache)                  echo "fpm" ;;
         nginx-swoole-cache)         echo "nginx-swoole" ;;
         *)                          echo "$1" ;;
     esac
 }
 
+# The directory a Volucer cache arm stores its files in for one cell, unless the arm
+# is a `*-cache-memory` twin. Wiped before every start, the same way the nginx cache
+# arms wipe `$NGX/cache` before every start.
+cache_disk_path_for() { # arm workers mode [children]
+    local slug="$1-$2-$3"
+    [ -n "${4:-}" ] && slug="$slug-ch$4"
+    printf '%s/%s\n' "$CACHE_ROOT" "$slug"
+}
+
+cache_driver_for() { # arm
+    case "$1" in
+        *-cache-memory) echo "memory" ;;
+        *)              echo "disk" ;;
+    esac
+}
+
 php_processes() { # arm workers children
     case "$1" in
-        volucer-prefork|volucer-prefork-cache)
+        volucer-prefork|volucer-prefork-cache|volucer-prefork-cache-memory)
             # `children = 0` and `1` both mean one process per socket, and the pool
             # maps them to PHP_FCGI_CHILDREN=0 for that reason; anything above adds
             # one master plus `children` per socket.
@@ -984,13 +1133,16 @@ php_processes() { # arm workers children
             fi
             ;;
         volucer-fastcgi) echo $(( $2 )) ;;
-        volucer-attach|volucer-attach-cache) echo $(( $2 + 1 )) ;;
+        volucer-attach|volucer-attach-cache|volucer-attach-cache-memory) echo $(( $2 + 1 )) ;;
         # Swoole upstream arms: volucer starts ONE origin process that itself forks
         # N Swoole workers. Both sides are PHP, so the count is N.
-        swoole-upstream|swoole-upstream-cache) echo $(( $2 )) ;;
+        swoole-upstream|swoole-upstream-cache|swoole-upstream-cache-memory) echo $(( $2 )) ;;
         # nginx in front of Swoole BASE: `workers` is the Swoole worker count;
         # nginx's own workers are the separate NGINX_WORKERS, as on `fpm`.
         nginx-swoole|nginx-swoole-cache) echo $(( $2 )) ;;
+        # The embedded interpreter is one process with `lanes` interpreter threads;
+        # the count that matters for the cap is the lanes.
+        volucer-embedded|volucer-embedded-cache) echo $(( $2 )) ;;
         *)               echo $(( $2 )) ;;
     esac
 }
@@ -1034,6 +1186,17 @@ server_threads_line() {
     return 0
 }
 
+# The `[server.tls]` table every volucer config carries when TLS=on.
+#
+# Its presence is what turns TLS on: the listener keeps its `http =` line and
+# TLS wraps it (tested — `https =` alone is refused for an `upstream` backend
+# because no cleartext `http` listener would remain to reach the origin over;
+# `http =` plus `[server.tls]` serves HTTPS on that port and nothing cleartext).
+server_tls_block() {
+    [ "$TLS" = "on" ] || return 0
+    printf '\n[server.tls]\ncertificate = "%s"\nkey = "%s"\n' "$TLS_CERT" "$TLS_KEY"
+}
+
 cfg_volucer_worker() { # file port workers mode
     cat > "$1" <<EOF
 # volucer + resident worker: warm model, pipe transport.
@@ -1041,7 +1204,7 @@ cfg_volucer_worker() { # file port workers mode
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 # Off, so this arm consults no document root: every other arm here runs PHP for
 # every request, including one for a file that exists.
@@ -1065,7 +1228,7 @@ cfg_volucer_cgi() { # file port workers mode
 default_backend = "cgi"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1090,7 +1253,7 @@ cfg_volucer_unix() { # file port workers mode
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1126,7 +1289,7 @@ cfg_volucer_tcp() { # file port workers mode
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1156,7 +1319,7 @@ cfg_volucer_attach() { # file port workers mode
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1178,10 +1341,16 @@ EOF
 # exact: a bypassed request skips lookup and fill (no hit, no miss, no collapse
 # wait) and goes straight to the backend, and the cached entry is left untouched
 # and still fresh for the next request.
-cache_config_block() { # ttl
-    local ttl="$1"
+cache_config_block() { # ttl [disk_path]
+    local ttl="$1" disk_path="${2:-}"
     echo "[server.cache]"
     echo "enabled = true"
+    if [ -n "$disk_path" ]; then
+        echo "driver = \"disk\""
+        echo "path = \"$disk_path\""
+    else
+        echo "driver = \"memory\""
+    fi
     echo "max_bytes = \"64MiB\""
     echo "max_object_bytes = \"1MiB\""
     echo "diagnostic = false"
@@ -1201,15 +1370,15 @@ cache_config_block() { # ttl
 
 # `attach` with `[server.cache]` in front of it: the same backend, the same
 # supervisor, the same workers — one table added.
-cfg_volucer_attach_cache() { # file port workers mode ttl
-    local ttl="${5:-$CACHE_TTL}"
+cfg_volucer_attach_cache() { # file port workers mode ttl [disk_path]
+    local ttl="${5:-$CACHE_TTL}" disk_path="${6:-}"
     cat > "$1" <<EOF
 # volucer + attach, behind \`[server.cache]\`: the cache arm's baseline.
 [server]
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1219,22 +1388,22 @@ kind = "attach"
 relay = "unix:$SOCK/relay"
 workers = $3
 
-$(cache_config_block "$ttl")
+$(cache_config_block "$ttl" "$disk_path")
 EOF
 }
 
 # `prefork` with `[server.cache]` in front of it: the same `spawn_cgi` pool, one
 # table added. The pool is the expensive origin here (a cold CGI reset per
 # request), so it is where the cache has the most to save.
-cfg_volucer_prefork_cache() { # file port workers mode children ttl
-    local ttl="${6:-$CACHE_TTL}"
+cfg_volucer_prefork_cache() { # file port workers mode children ttl [disk_path]
+    local ttl="${6:-$CACHE_TTL}" disk_path="${7:-}"
     cat > "$1" <<EOF
 # volucer + spawn_cgi with \`children\`, behind \`[server.cache]\`.
 [server]
 default_backend = "cgi"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1247,7 +1416,7 @@ children = $5
 socket = "unix:$SOCK/cgi-prefork"
 max_requests = 0
 
-$(cache_config_block "$ttl")
+$(cache_config_block "$ttl" "$disk_path")
 EOF
 }
 
@@ -1260,13 +1429,13 @@ EOF
 # run. The origin is started by volucer's `command`, split without a shell, so
 # the environment goes through `env` and every path is absolute. Swoole listens
 # on loopback on its own port; the client only ever reaches volucer.
-cfg_volucer_swoole_upstream() { # file port origin_port workers mode [cache|plain]
-    local cache_mode="${6:-plain}"
+cfg_volucer_swoole_upstream() { # file port origin_port workers mode [cache|plain] [disk_path]
+    local cache_mode="${6:-plain}" disk_path="${7:-}"
     local cache=""
     if [ "$cache_mode" = "cache" ]; then
         cache="
 
-$(cache_config_block "$CACHE_TTL")"
+$(cache_config_block "$CACHE_TTL" "$disk_path")"
     fi
     cat > "$1" <<EOF
 # volucer \`upstream\` -> Swoole BASE (standalone origin).
@@ -1274,7 +1443,7 @@ $(cache_config_block "$CACHE_TTL")"
 default_backend = "app"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1286,6 +1455,71 @@ command = "env AZERA_SWOOLE_HOST=127.0.0.1 AZERA_SWOOLE_PORT=$3 AZERA_SWOOLE_WOR
 working_dir = "$ROOT"
 ready_timeout = "30s"
 request_timeout = "10s"$cache
+EOF
+}
+
+# `embedded_language`: the interpreter loaded into volucer's own process, with no
+# transport and no second process — the `mod_php` shape. `lanes` is the
+# concurrency ceiling (one interpreter thread per lane), and `mode = "worker"`
+# makes the entrypoint boot once per lane and loop, so the warm model matches
+# `attach`/`worker`: the boot is paid once per lane, not per request.
+#
+# The per-request `opcache=off` mode is written into the `ini` block, because
+# there is no wrapper process to pass `-d` to — the engine is started with these
+# lines and never sees an ini change afterwards. `opcache.enable=1` is the
+# *system* directive here (embed SAPI), not the CLI spelling.
+cfg_volucer_embedded() { # file port workers mode [cache|plain] [disk_path]
+    local cache_mode="${5:-plain}" disk_path="${6:-}"
+    local oc jit_ini ini_log
+    oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    if [ "$4" = "on" ]; then
+        # The same mode the NTS arms get from the host's conf.d (`99-jit.ini`
+        # sets tracing). It has to be written here because the engine is started
+        # with this ini string and never reads the host's scan dir.
+        jit_ini="opcache.jit=tracing
+opcache.jit_buffer_size=64M"
+    else
+        jit_ini="opcache.jit=disable"
+    fi
+    # The mode probe's `error_log()` line lands here, not in the server's stderr:
+    # the embed SAPI routes log lines into the per-request buffer, and `error_log`
+    # in the ini block is the one sink the worker can write to.
+    ini_log="$LOG/$(basename "${1%.toml}")-ini.log"
+    rm -f "$ini_log"
+    local cache=""
+    if [ "$cache_mode" = "cache" ]; then
+        cache="
+
+$(cache_config_block "$CACHE_TTL" "$disk_path")"
+    fi
+    cat > "$1" <<EOF
+# volucer \`embedded_language\`: the interpreter inside volucer's process, no hop.
+[server]
+default_backend = "app"$(server_threads_line)
+
+http = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"$(server_tls_block)
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "embedded_language"
+module = "$EMBEDDED_MODULE"
+request_timeout = "30s"
+lanes = $3
+mode = "worker"
+entrypoint = "$ROOT/embedded-worker.php"
+
+ini = '''
+opcache.enable=$oc
+opcache.validate_timestamps=0
+$jit_ini
+memory_limit=512M
+date.timezone=UTC
+display_errors=0
+error_log=$ini_log
+'''$cache
 EOF
 }
 
@@ -1304,7 +1538,7 @@ cfg_volucer_prefork() { # file port workers mode children
 default_backend = "cgi"$(server_threads_line)
 
 http = "$SERVER_BIND:$2"
-document_root = "$ROOT/public"
+document_root = "$ROOT/public"$(server_tls_block)
 
 [server.static_files]
 enabled = false
@@ -1322,6 +1556,22 @@ EOF
 cfg_rr() { # file port workers mode
     local scan=""
     [ -n "$INI_SCAN_DIR" ] && scan="env PHP_INI_SCAN_DIR=$INI_SCAN_DIR "
+    # RoadRunner v3 serves HTTPS from an `ssl:` table with its OWN address (an
+    # `address:` inside `ssl` defaults to `:443` and needs root). With TLS on,
+    # the plain `address:` is dropped rather than left listening: an arm that
+    # still answered cleartext on another port would be two listeners for one
+    # measurement. `redirect: false` because there is no plain listener to
+    # redirect from.
+    local rr_http
+    if [ "$TLS" = "on" ]; then
+        rr_http="  ssl:
+    address: \"$SERVER_BIND:$2\"
+    cert: $TLS_CERT
+    key: $TLS_KEY
+    redirect: false"
+    else
+        rr_http="  address: \"$SERVER_BIND:$2\""
+    fi
     cat > "$1" <<EOF
 version: "3"
 
@@ -1330,7 +1580,7 @@ server:
   relay: pipes
 
 http:
-  address: "$SERVER_BIND:$2"
+$rr_http
   pool:
     num_workers: $3
     max_jobs: 0
@@ -1344,9 +1594,22 @@ EOF
 cfg_franken() { # file port workers mode
     local oc jit; oc=$([ "$4" = "on" ] && echo 1 || echo 0)
     jit=$([ "$4" = "on" ] && echo tracing || echo disable)
+    # `https://` and an explicit `tls` pair when TLS is on. `auto_https
+    # disable_redirects` is required: Caddy otherwise also opens :80 for an
+    # HTTP->HTTPS redirect, which cannot bind as this user and fails the whole
+    # site. The catch-all `https://:$port` site (no hostname) is what lets wrk
+    # dial the IP directly; with a named site Caddy only listens for that SNI.
+    local franken_site franken_tls=""
+    if [ "$TLS" = "on" ]; then
+        franken_site="https://:$2"
+        franken_tls="
+	auto_https disable_redirects"
+    else
+        franken_site="http://:$2"
+    fi
     cat > "$1" <<EOF
 {
-	admin off
+	admin off$franken_tls
 
 	frankenphp {
 		num_threads 1
@@ -1362,8 +1625,8 @@ cfg_franken() { # file port workers mode
 	}
 }
 
-http://:$2 {
-	bind $SERVER_BIND
+$franken_site {
+	bind $SERVER_BIND$([ "$TLS" = "on" ] && printf '\n\ttls %s %s' "$TLS_CERT" "$TLS_KEY")
 	root * $ROOT/public
 
 	# No encode, no file_server: the other arms run PHP for every request.
@@ -1432,6 +1695,14 @@ EOF
 
 cfg_nginx() { # file port socket [cache_dir]
     local cache_dir="${4:-}" cache_path="" cache_location=""
+    local nginx_tls="" listen_ssl=""
+    if [ "$TLS" = "on" ]; then
+        nginx_tls="
+    ssl_certificate $TLS_CERT;
+    ssl_certificate_key $TLS_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;"
+        listen_ssl=" ssl"
+    fi
     if [ -n "$cache_dir" ]; then
         cache_path="    fastcgi_cache_path $cache_dir levels=1:2 keys_zone=bench:64m max_size=64m inactive=10m;"
         cache_location="
@@ -1473,10 +1744,10 @@ http {
 
     fastcgi_read_timeout 30s;
     fastcgi_send_timeout 30s;
-$cache_path
+$cache_path$nginx_tls
 
     server {
-        listen $SERVER_BIND:$2;
+        listen $SERVER_BIND:$2$listen_ssl;
         server_name bench.local;
         root $ROOT/public;
 
@@ -1507,6 +1778,14 @@ EOF
 
 cfg_nginx_swoole() { # file port origin_port workers mode [cache|plain]
     local cache_mode="${6:-plain}" cache_path="" cache_location=""
+    local nginx_tls="" listen_ssl=""
+    if [ "$TLS" = "on" ]; then
+        nginx_tls="
+    ssl_certificate $TLS_CERT;
+    ssl_certificate_key $TLS_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;"
+        listen_ssl=" ssl"
+    fi
     if [ "$cache_mode" = "cache" ]; then
         cache_path="    proxy_cache_path $NGX/cache-ns levels=1:2 keys_zone=bench:64m max_size=64m inactive=10m;"
         cache_location="
@@ -1539,7 +1818,7 @@ http {
     proxy_set_header Host \$host;
     proxy_set_header Connection "";
     proxy_read_timeout 30s;
-$cache_path
+$cache_path$nginx_tls
 
     upstream swoole_origin {
         server 127.0.0.1:$3;
@@ -1547,7 +1826,7 @@ $cache_path
     }
 
     server {
-        listen $SERVER_BIND:$2;
+        listen $SERVER_BIND:$2$listen_ssl;
         server_name bench.local;
         root $ROOT/public;
 
@@ -1609,9 +1888,26 @@ start_arm() { # arm workers mode
             cfg_volucer_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_P" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
-        volucer-attach-cache)
+        volucer-embedded)
+            cfg_volucer_embedded "$CFG/$arm-$n-$mode.toml" "$PORT_E" "$n" "$mode"
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-embedded-cache)
+            local disk_path; disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+            rm -rf "$disk_path"
+            cfg_volucer_embedded "$CFG/$arm-$n-$mode.toml" "$PORT_EC" "$n" "$mode" cache "$disk_path"
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-attach-cache|volucer-attach-cache-memory)
+            local cache_port="$PORT_AC" disk_path=""
+            if [ "$arm" = "volucer-attach-cache-memory" ]; then
+                cache_port="$PORT_ACM"
+            else
+                disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+                rm -rf "$disk_path"
+            fi
             rm -f "$SOCK/relay"
-            cfg_volucer_attach_cache "$CFG/$arm-$n-$mode.toml" "$PORT_AC" "$n" "$mode"
+            cfg_volucer_attach_cache "$CFG/$arm-$n-$mode.toml" "$cache_port" "$n" "$mode" "$CACHE_TTL" "$disk_path"
             # Same supervisor start as `volucer-attach`, from the same helper shape: the
             # cache is in front of the same fork, and starting a second copy of this
             # sequence by hand is how the non-caching arm was once left with no supervisor.
@@ -1624,16 +1920,30 @@ start_arm() { # arm workers mode
             fi
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
-        volucer-prefork-cache)
-            cfg_volucer_prefork_cache "$CFG/$arm-$n-$mode.toml" "$PORT_PC" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")"
+        volucer-prefork-cache|volucer-prefork-cache-memory)
+            local cache_port="$PORT_PC" disk_path=""
+            if [ "$arm" = "volucer-prefork-cache-memory" ]; then
+                cache_port="$PORT_PCM"
+            else
+                disk_path="$(cache_disk_path_for "$arm" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")")"
+                rm -rf "$disk_path"
+            fi
+            cfg_volucer_prefork_cache "$CFG/$arm-$n-$mode.toml" "$cache_port" "$n" "$mode" "$(recorded_children "${CHILDREN:-0}")" "$CACHE_TTL" "$disk_path"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         swoole-upstream)
             cfg_volucer_swoole_upstream "$CFG/$arm-$n-$mode.toml" "$PORT_SU" "$PORT_SUO" "$n" "$mode"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
-        swoole-upstream-cache)
-            cfg_volucer_swoole_upstream "$CFG/$arm-$n-$mode.toml" "$PORT_SC" "$PORT_SCO" "$n" "$mode" cache
+        swoole-upstream-cache|swoole-upstream-cache-memory)
+            local cache_port="$PORT_SC" origin_port="$PORT_SCO" disk_path=""
+            if [ "$arm" = "swoole-upstream-cache-memory" ]; then
+                cache_port="$PORT_SCM" origin_port="$PORT_SCOM"
+            else
+                disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+                rm -rf "$disk_path"
+            fi
+            cfg_volucer_swoole_upstream "$CFG/$arm-$n-$mode.toml" "$cache_port" "$origin_port" "$n" "$mode" cache "$disk_path"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         rr)
@@ -1707,17 +2017,61 @@ port_of() {
         volucer-tcp)     echo "$PORT_Q" ;;
         volucer-attach)  echo "$PORT_A" ;;
         volucer-attach-cache) echo "$PORT_AC" ;;
+        volucer-attach-cache-memory) echo "$PORT_ACM" ;;
         volucer-fastcgi) echo "$PORT_T" ;;
         volucer-prefork) echo "$PORT_P" ;;
         volucer-prefork-cache) echo "$PORT_PC" ;;
+        volucer-prefork-cache-memory) echo "$PORT_PCM" ;;
         swoole-upstream) echo "$PORT_SU" ;;
         swoole-upstream-cache) echo "$PORT_SC" ;;
+        swoole-upstream-cache-memory) echo "$PORT_SCM" ;;
         rr)              echo "$PORT_R" ;;
         frankenphp)      echo "$PORT_Z" ;;
         fpm)             echo "$PORT_F" ;;
         fpm-cache)       echo "$PORT_FC" ;;
         nginx-swoole)    echo "$PORT_NS" ;;
         nginx-swoole-cache) echo "$PORT_NSC" ;;
+        volucer-embedded) echo "$PORT_E" ;;
+        volucer-embedded-cache) echo "$PORT_EC" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Prove the TLS run is actually TLS.
+#
+# With `TLS=on` every arm's client-facing listener must refuse cleartext and
+# answer HTTPS: an arm whose TLS wiring silently fell back to HTTP would still
+# produce a row, and the row would be a plaintext number under a TLS heading.
+# The probe is the same on every arm (a cleartext GET must fail, an HTTPS GET
+# must be 200 with `%{http_version}` 1.1 or 2), so the assertion says the
+# listener is encrypted, not which library encrypted it.
+# ---------------------------------------------------------------------------
+assert_tls_live() { # arm workers mode
+    local arm="$1" n="$2" mode="$3"
+    [ "$TLS" = "on" ] || return 0
+    local port; port="$(port_of "$arm")"
+    local probe_path="${ENDPOINTS%%,*}"
+    local plain https
+    plain="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
+        "http://$PROBE_HOST:$port$probe_path" 2>/dev/null)"
+    # A TLS-only listener that receives cleartext either drops the connection
+    # (`000`) or answers `400` (Caddy and RoadRunner do the latter). What it must
+    # never do is serve the page (`200`): that is an arm whose TLS wiring fell
+    # back to plaintext.
+    if [ "$plain" = "200" ]; then
+        echo "  tls check [$arm]: cleartext HTTP answered 200 on a TLS=on run" |
+            tee -a "$META" >&2
+        return 1
+    fi
+    https="$(curl -s $(probe_curl_flags) -o /dev/null -w '%{http_code} %{http_version}' --max-time 5 \
+        "https://$PROBE_HOST:$port$probe_path" 2>/dev/null)"
+    case "$https" in
+        "200 1.1"|"200 2") ;;
+        *)
+            echo "  tls check [$arm]: https answered '$https' (want '200 1.1' or '200 2')" |
+                tee -a "$META" >&2
+            return 1
+            ;;
     esac
 }
 
@@ -1734,6 +2088,43 @@ assert_mode_live() { # arm workers mode
     local arm="$1" n="$2" mode="$3" want active log
     want=$([ "$mode" = "on" ] && echo 1 || echo 0)
     case "$arm" in
+        volucer-embedded|volucer-embedded-cache)
+            log="$LOG/$arm-$n-$mode-ini.log"
+            local line
+            line="$(grep -oE '\[embedded-worker\].*' "$log" 2>/dev/null | head -1)"
+            active="$(printf '%s' "$line" | grep -oE 'opcache=(true|false)' | cut -d= -f2)"
+            if [ -z "$active" ]; then
+                echo "  mode check [$arm/$mode]: FAILED - the embedded worker logged no ini line" |
+                    tee -a "$META" >&2
+                return 1
+            fi
+            if [ "$active" != "$([ "$want" = "1" ] && echo true || echo false)" ]; then
+                echo "  mode check [$arm/$mode]: FAILED - the embedded worker reports opcache=$active" |
+                    tee -a "$META" >&2
+                return 1
+            fi
+            # **The JIT mode is part of the claim.** The NTS arms take
+            # `opcache.jit` from the host's conf.d; this engine is started from
+            # the `ini` block and never sees that file. A run that gave the
+            # embedded arm a weaker mode (it once ran `function` while everyone
+            # else ran `tracing`) compares a JIT setting, not a server — so the
+            # effective mode is read back and refused when it differs from what
+            # the NTS wrapper reports.
+            if [ "$mode" = "on" ]; then
+                local ejit eon ekind wjit won wkind
+                ejit="$(printf '%s' "$line" | grep -oE 'jit=[^ ]+' | cut -d= -f2)"
+                eon="$(printf '%s' "$line" | grep -oE 'jit_on=[^ ]+' | cut -d= -f2)"
+                ekind="$(printf '%s' "$line" | grep -oE 'jit_kind=[^ ]+' | cut -d= -f2)"
+                wjit="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f1)"
+                won="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f2)"
+                wkind="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f3)"
+                if [ "$eon" != "$won" ] || { [ "$won" = "true" ] && [ "$ekind" != "$wkind" ]; }; then
+                    echo "  mode check [$arm/$mode]: FAILED - jit mismatch: embedded $ejit on=$eon kind=$ekind, NTS wrapper $wjit on=$won kind=$wkind" |
+                        tee -a "$META" >&2
+                    return 1
+                fi
+            fi
+            ;;
         frankenphp)
             log="$LOG/$arm-$n-$mode.log"
             active="$(grep -oE 'opcache=(true|false)' "$log" 2>/dev/null | head -1 | cut -d= -f2)"
@@ -1751,7 +2142,7 @@ assert_mode_live() { # arm workers mode
         fpm|fpm-cache)
             local body probe_port
             if [ "$arm" = "fpm-cache" ]; then probe_port="$PORT_FC"; else probe_port="$PORT_F"; fi
-            body="$(curl -sS --max-time 10 "http://$PROBE_HOST:$probe_port/.bench-ini-probe.php" 2>/dev/null)"
+            body="$(curl -sS $(probe_curl_flags) --max-time 10 "$(probe_url "$probe_port" /.bench-ini-probe.php)" 2>/dev/null)"
             case "$body" in
                 *"active=1"*) active=1 ;;
                 *"active=0"*) active=0 ;;
@@ -1785,7 +2176,30 @@ assert_mode_live() { # arm workers mode
 assert_arm_shape() { # arm workers mode children
     local arm="$1" n="$2" mode="$3" children="$4"
     case "$arm" in
-        volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|swoole-upstream|swoole-upstream-cache) ;;
+        volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|volucer-attach-cache-memory|volucer-prefork-cache-memory|swoole-upstream|swoole-upstream-cache|swoole-upstream-cache-memory) ;;
+        volucer-embedded|volucer-embedded-cache)
+            # The arm's claim is that the interpreter runs in this process as
+            # `lanes` threads, in worker mode. A config that silently fell back to
+            # another backend would still answer 200.
+            local ecfg="$CFG/$arm-$n-$mode.toml" eout
+            eout="$("$BIN" check -c "$ecfg" 2>&1)"
+            case "$eout" in
+                *"app: embedded-language (default)"*) ;;
+                *) echo "  shape check [$arm]: the default backend is not embedded-language:" | tee -a "$META" >&2
+                   echo "$eout" | sed -n '/backends:/,/routes:/p' | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
+            if ! grep -qF "lanes = $n" "$ecfg"; then
+                echo "  shape check [$arm]: config does not set lanes = $n" | tee -a "$META" >&2
+                grep -E '^lanes =' "$ecfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            if ! grep -qF 'mode = "worker"' "$ecfg"; then
+                echo "  shape check [$arm]: config is not in worker mode" | tee -a "$META" >&2
+                grep -E '^mode =' "$ecfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            ;;
         nginx-swoole|nginx-swoole-cache)
             local ncfg="$CFG/$arm-$n-$mode.conf"
             local want_origin="server 127.0.0.1:"
@@ -1936,7 +2350,10 @@ assert_arm_shape() { # arm workers mode children
                    return 1 ;;
             esac
             local origin_port="$PORT_SUO"
-            [ "$arm" = "swoole-upstream-cache" ] && origin_port="$PORT_SCO"
+            case "$arm" in
+                swoole-upstream-cache)        origin_port="$PORT_SCO" ;;
+                swoole-upstream-cache-memory) origin_port="$PORT_SCOM" ;;
+            esac
             local want_origin
             want_origin="origin = \"http://127.0.0.1:$origin_port\""
             if ! grep -qF "$want_origin" "$cfg"; then
@@ -1985,6 +2402,13 @@ assert_arm_shape() { # arm workers mode children
                    return 1 ;;
             esac
         fi
+        local want_driver; want_driver="$(cache_driver_for "$arm")"
+        case "$out" in
+            *"driver:          $want_driver"*) ;;
+            *) echo "  shape check [$arm]: the cache driver is not $want_driver:" | tee -a "$META" >&2
+               echo "$out" | grep -A6 -i "pool default" | sed 's/^/    /' >&2
+               return 1 ;;
+        esac
     fi
     return 0
 }
@@ -2189,7 +2613,7 @@ fi
 # rows under a name nobody could reproduce, instead of refusing up front.
 for arm in "${ARMS_LIST[@]}"; do
     if [ -z "$(port_of "$arm")" ]; then
-        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, swoole-upstream, swoole-upstream-cache, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache)"
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache)"
     fi
 done
 
@@ -2205,6 +2629,10 @@ done
     echo "  php-cgi:     $($PHP_CGI -v | head -1)"
     echo "  php-fpm:     $($PHP_FPM -v | head -1)"
     echo "  nginx:       $($NGINX -v 2>&1 | head -1) (worker_processes $NGINX_WORKERS)"
+    # Swoole's version comes from the extension the Swoole arms actually load,
+    # not from a binary: `php --ri swoole` prints it as `Version => X`.
+    swoole_version="$($PHP --ri swoole 2>/dev/null | awk -F' => ' '/^Version =>/ {print "Swoole " $2; exit}')"
+    [ -n "$swoole_version" ] && echo "  swoole:      $swoole_version"
     echo "  volucer:     $($BIN version 2>/dev/null | head -1)"
     # The commit the server under test was built from. `volucer version` prints
     # the version, not the commit, so the commit is read from the checkout the
@@ -2232,6 +2660,12 @@ done
     echo "  bind:        $SERVER_BIND (probe on $PROBE_HOST)"
     echo "  threads:     $([ -n "$SERVER_THREADS" ] && echo "$SERVER_THREADS (volucer arms pinned via [server] threads)" || echo "unset (volucer default: half the cores, rounded up)")"
     echo "  cache:       ttl $CACHE_TTL (nginx $NGINX_CACHE_TTL), $((100 - CACHE_MISS_PERCENT))% hit / $CACHE_MISS_PERCENT% origin$([ "$CACHE_MISS_PERCENT" -gt 0 ] && echo " via $CACHE_BYPASS_HEADER" || echo " (pure hits)")"
+    if [ "$TLS" = "on" ]; then
+        echo "  tls:         on (client-facing listeners; $TLS_CERT)"
+    else
+        echo "  tls:         off (cleartext client-facing listeners)"
+    fi
+    echo "  cache disk:  $CACHE_ROOT (per-cell directory for Volucer's disk cache arms)"
     # The order the cells ran in. A cross-arm ratio is a ratio between two
     # measurements made the same way, and the order is part of the method:
     # the blocked order measures one arm's whole grid and then the next, so a
@@ -2414,6 +2848,11 @@ run_cell_blocked() { # arm n mode children
         run_wrk /dev/null -t"$THREADS" -c"$THREADS" -d"$WARMUP" \
             "$(client_url "$(port_of "$arm")" "$path")"
     done
+    if ! assert_tls_live "$arm" "$n" "$mode"; then
+        echo "  NOT MEASURED: the arm's TLS listener could not be proved"
+        stop_arm
+        return 0
+    fi
     if ! assert_mode_live "$arm" "$n" "$mode"; then
         echo "  NOT MEASURED: the opcache mode could not be proved"
         stop_arm

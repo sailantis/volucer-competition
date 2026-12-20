@@ -415,6 +415,7 @@ def compact_bars(categories: Sequence[str],
                  caption: str = "",
                  aria_label: str = "",
                  sublabels: Sequence[str] | None = None,
+                 notes: Sequence[str] | None = None,
                  width: int = 480,
                  height: int = 230) -> str:
     """A small bar chart: one bar per category, its value printed above it.
@@ -444,12 +445,20 @@ def compact_bars(categories: Sequence[str],
     not shared: a chart whose bars each ran in the shape that suited them best
     has to say so on the bar, or the reader is comparing four different
     experiments and does not know it.
+
+    ``notes`` is a third short line, under the sublabel, for a chart whose bar
+    carries a name, a shape *and* a load: the name says which program, the
+    sublabel says in which shape, and the note says at which process count and
+    concurrency. One line cannot carry all three without running into the bar
+    beside it.
     """
     if not categories or len(categories) != len(values) or len(colours) < len(categories):
         return ""
 
     format_value = value_format or _fmt
     if sublabels is not None and len(sublabels) != len(categories):
+        return ""
+    if notes is not None and len(notes) != len(categories):
         return ""
 
     # A card too narrow for its labels is not a smaller chart, it is a chart with
@@ -462,6 +471,7 @@ def compact_bars(categories: Sequence[str],
     widest_label = max(
         [_approx_text_width(text, 11) for text in categories]
         + [_approx_text_width(text, 9.5) for text in (sublabels or ())]
+        + [_approx_text_width(text, 9.5) for text in (notes or ())]
         or [0.0]
     )
     # Each slot is `plot_width / n`, and a label has to fit inside its own slot
@@ -476,6 +486,8 @@ def compact_bars(categories: Sequence[str],
     pad_top = title_y + 26.0
     pad_bottom = 40.0
     if sublabels is not None:
+        pad_bottom += 13.0
+    if notes is not None:
         pad_bottom += 13.0
     if caption:
         pad_bottom += 16.0
@@ -523,8 +535,14 @@ def compact_bars(categories: Sequence[str],
                            css_class="ink", weight="700", anchor="middle"))
         parts.append(_text(centre, plot_bottom + 17, category, size=11,
                            css_class="ink", weight="600", anchor="middle"))
+        label_bottom = plot_bottom + 17
         if sublabels is not None:
-            parts.append(_text(centre, plot_bottom + 30, sublabels[index], size=9.5,
+            label_bottom += 13
+            parts.append(_text(centre, label_bottom, sublabels[index], size=9.5,
+                               css_class="soft", anchor="middle"))
+        if notes is not None:
+            label_bottom += 13
+            parts.append(_text(centre, label_bottom, notes[index], size=9.5,
                                css_class="soft", anchor="middle"))
 
     parts.append(
@@ -532,7 +550,9 @@ def compact_bars(categories: Sequence[str],
         f'y2="{plot_bottom:.1f}" class="axis" stroke-width="1"/>'
     )
     if caption:
-        caption_y = plot_bottom + 36 + (13.0 if sublabels is not None else 0.0)
+        caption_y = (plot_bottom + 36
+                     + (13.0 if sublabels is not None else 0.0)
+                     + (13.0 if notes is not None else 0.0))
         parts.append(_text(pad_left, caption_y, caption, size=9.5,
                            css_class="soft", italic=True))
 

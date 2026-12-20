@@ -48,6 +48,12 @@ BR_SVG = importlib.util.module_from_spec(_svg_spec)
 _svg_spec.loader.exec_module(BR_SVG)
 
 
+def esc(text):
+    """The SVG/XML escaping the charts apply, for comparing against markup."""
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
 def docs_source():
     """The run and endpoints the docs page is actually built from.
 
@@ -87,6 +93,19 @@ def docs_cases():
         for conc, threads in docs_axes():
             cases.append((rows, conc, threads))
     return cases
+
+
+def docs_tiers():
+    """The serving-process tiers the docs run publishes, read from the rows.
+
+    The tests below used to call `configuration_at_process_count(..., 16, ...)`
+    with a literal tier. That is fine while the grid measures 16; on the
+    0.10.0-rc.2 grid no arm serves 16, so the lookup returns nothing and a
+    `continue` made the test pass without checking anything. Reading the tier
+    from the published set is what keeps the loops checking.
+    """
+    measured = set(br.measured_process_counts(docs_rows()))
+    return [tier for tier in br.PUBLISHED_TIERS if tier in measured]
 
 
 def docs_axes():
@@ -193,7 +212,9 @@ class ChartManifestTest(unittest.TestCase):
                 links = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
                 self.assertTrue(links, f"{key} must reference at least one chart")
                 for link in links:
-                    path = out / link
+                    # A chart link carries a `?v=` content hash for cache
+                    # busting; the file on disk is the path without it.
+                    path = out / link.split("?", 1)[0]
                     self.assertTrue(
                         path.exists(),
                         f"{key}.md references {link}, which does not exist",
@@ -448,25 +469,29 @@ class ServersArmTest(unittest.TestCase):
                 f"a row states a process count the run never measured: {row}",
             )
 
-    def test_the_page_publishes_both_the_16_and_the_32_process_rows(self):
-        """The two tiers the page is about are both in the table.
+    def test_every_published_tier_has_a_row_in_the_table(self):
+        """Every tier the page publishes is in the table.
 
-        The 16-process tier is the comparison of servers. The 32-process tier
-        is the one where the cold path is still gaining, and it is the tier
-        that shows `nginx + php-fpm` and `spawn_cgi` with `children` are
-        level. A page that published only the first would leave the cold
-        path's ceiling unstated.
+        The tiers are `PUBLISHED_TIERS`, read from the run rather than from a
+        constant here: the 0.10.0-rc.2 grid measures four to twelve processes on
+        the arms that peak there (FrankenPHP's threads, the cache and Swoole
+        arms' workers) and 32/64 on the warm and cold pools, so a test that
+        looked for one fixed pair of tiers would pass on a run that published a
+        different set. The tier cell carries the arm's own unit, so
+        `4 threads` and `12` both count as a tier row.
         """
         rows = [line for line in self.markdown.splitlines()
                 if line.startswith("| ") and "**" in line
                 and "PHP procs" not in line
                 and "median PSS" not in line
-                and "16 procs" not in line]
+                and "procs |" not in line]
         counts = set()
         for row in rows:
             cells = [c.strip() for c in row.strip("|").split("|")]
-            if len(cells) >= 3 and cells[2].isdigit():
-                counts.add(int(cells[2]))
+            if len(cells) >= 3:
+                match = re.match(r"^(\d+)\b", cells[2])
+                if match:
+                    counts.add(int(match.group(1)))
         for tier in br.PUBLISHED_TIERS:
             self.assertIn(
                 tier, counts,
@@ -597,40 +622,41 @@ class RatioChartTest(unittest.TestCase):
         speed that is exactly backwards.
         """
         for rows, conc, threads in docs_cases():
-            best_of = {
-                arm: br.configuration_at_process_count(rows, arm, 16, conc,
-                                                       mode="on", threads=threads)
-                for arm in br.SERVER_ARMS
-            }
-            measured = {arm: b for arm, b in best_of.items() if b["rps"] is not None}
-            if len(measured) < 2:
-                continue
-            baseline = max(measured, key=lambda arm: measured[arm]["rps"])
-            base_rps = measured[baseline]["rps"]
-
-            for arm, best in measured.items():
-                if arm == baseline:
+            for tier in docs_tiers():
+                best_of = {
+                    arm: br.configuration_at_process_count(rows, arm, tier, conc,
+                                                           mode="on", threads=threads)
+                    for arm in br.SERVER_ARMS
+                }
+                measured = {arm: b for arm, b in best_of.items() if b["rps"] is not None}
+                if len(measured) < 2:
                     continue
-                key = {"arm": arm, "workers": str(best["workers"]),
-                       "opcache": "on", "conc": str(conc), "threads": threads}
-                if best["children"]:
-                    key["children"] = best["children"]
-                base_key = {"arm": baseline,
-                            "workers": str(measured[baseline]["workers"]),
-                            "opcache": "on", "conc": str(conc),
-                            "threads": threads}
-                if measured[baseline]["children"]:
-                    base_key["children"] = measured[baseline]["children"]
-                spread = br.ratio_with_spread(rows, base_key, key)
-                with self.subTest(arm=arm, conc=conc):
-                    self.assertIsNotNone(spread["centre"])
-                    # The factor is at least 1.0 by construction - the
-                    # baseline is the fastest arm - and it is the same
-                    # number as the baseline's rate over the arm's.
-                    self.assertGreaterEqual(spread["centre"], 1.0 - 1e-9)
-                    self.assertAlmostEqual(
-                        spread["centre"], base_rps / best["rps"], places=9,
-                    )
+                baseline = max(measured, key=lambda arm: measured[arm]["rps"])
+                base_rps = measured[baseline]["rps"]
+
+                for arm, best in measured.items():
+                    if arm == baseline:
+                        continue
+                    key = {"arm": arm, "workers": str(best["workers"]),
+                           "opcache": "on", "conc": str(conc), "threads": threads}
+                    if best["children"]:
+                        key["children"] = best["children"]
+                    base_key = {"arm": baseline,
+                                "workers": str(measured[baseline]["workers"]),
+                                "opcache": "on", "conc": str(conc),
+                                "threads": threads}
+                    if measured[baseline]["children"]:
+                        base_key["children"] = measured[baseline]["children"]
+                    spread = br.ratio_with_spread(rows, base_key, key)
+                    with self.subTest(arm=arm, conc=conc, tier=tier):
+                        self.assertIsNotNone(spread["centre"])
+                        # The factor is at least 1.0 by construction - the
+                        # baseline is the fastest arm - and it is the same
+                        # number as the baseline's rate over the arm's.
+                        self.assertGreaterEqual(spread["centre"], 1.0 - 1e-9)
+                        self.assertAlmostEqual(
+                            spread["centre"], base_rps / best["rps"], places=9,
+                        )
 
     def test_the_range_is_the_factor_the_table_prints(self):
         """The range on the bar has to contain the arm's own rate.
@@ -643,39 +669,40 @@ class RatioChartTest(unittest.TestCase):
         contains the rate, and this pins that.
         """
         for rows, conc, threads in docs_cases():
-            best_of = {
-                arm: br.configuration_at_process_count(rows, arm, 16, conc,
-                                                       mode="on", threads=threads)
-                for arm in br.SERVER_ARMS
-            }
-            measured = {arm: b for arm, b in best_of.items() if b["rps"] is not None}
-            if len(measured) < 2:
-                continue
-            baseline = max(measured, key=lambda arm: measured[arm]["rps"])
-            base_rps = measured[baseline]["rps"]
-            base_key = {"arm": baseline,
-                        "workers": str(measured[baseline]["workers"]),
-                        "opcache": "on", "conc": str(conc),
-                        "threads": threads}
-            if measured[baseline]["children"]:
-                base_key["children"] = measured[baseline]["children"]
+            for tier in docs_tiers():
+                best_of = {
+                    arm: br.configuration_at_process_count(rows, arm, tier, conc,
+                                                           mode="on", threads=threads)
+                    for arm in br.SERVER_ARMS
+                }
+                measured = {arm: b for arm, b in best_of.items() if b["rps"] is not None}
+                if len(measured) < 2:
+                    continue
+                baseline = max(measured, key=lambda arm: measured[arm]["rps"])
+                base_rps = measured[baseline]["rps"]
+                base_key = {"arm": baseline,
+                            "workers": str(measured[baseline]["workers"]),
+                            "opcache": "on", "conc": str(conc),
+                            "threads": threads}
+                if measured[baseline]["children"]:
+                    base_key["children"] = measured[baseline]["children"]
 
-            for arm, best in measured.items():
-                if arm == baseline:
-                    continue
-                key = {"arm": arm, "workers": str(best["workers"]),
-                       "opcache": "on", "conc": str(conc), "threads": threads}
-                if best["children"]:
-                    key["children"] = best["children"]
-                spread = br.ratio_with_spread(rows, base_key, key)
-                if spread["low"] is None or spread["high"] is None:
-                    continue
-                with self.subTest(arm=arm, conc=conc):
-                    self.assertLessEqual(spread["low"], spread["centre"])
-                    self.assertGreaterEqual(spread["high"], spread["centre"])
-                    # The range in requests per second brackets the rate.
-                    self.assertLessEqual(base_rps / spread["high"], best["rps"] + 1e-6)
-                    self.assertGreaterEqual(base_rps / spread["low"], best["rps"] - 1e-6)
+                for arm, best in measured.items():
+                    if arm == baseline:
+                        continue
+                    key = {"arm": arm, "workers": str(best["workers"]),
+                           "opcache": "on", "conc": str(conc), "threads": threads}
+                    if best["children"]:
+                        key["children"] = best["children"]
+                    spread = br.ratio_with_spread(rows, base_key, key)
+                    if spread["low"] is None or spread["high"] is None:
+                        continue
+                    with self.subTest(arm=arm, conc=conc, tier=tier):
+                        self.assertLessEqual(spread["low"], spread["centre"])
+                        self.assertGreaterEqual(spread["high"], spread["centre"])
+                        # The range in requests per second brackets the rate.
+                        self.assertLessEqual(base_rps / spread["high"], best["rps"] + 1e-6)
+                        self.assertGreaterEqual(base_rps / spread["low"], best["rps"] - 1e-6)
 
     def test_the_baseline_is_the_fastest_server(self):
         """The reference bar has to be the fastest one in the chart.
@@ -959,30 +986,45 @@ class RatioChartTest(unittest.TestCase):
             if "fpm" not in present or len(present) < 2:
                 continue
 
-            fastest = max(
-                (arm for arm in present if arm != "fpm"),
-                key=lambda arm: br.configuration_at_process_count(
-                    rows, arm, 16, conc, mode="on", threads=threads)["rps"] or 0.0,
-            )
-            best = br.configuration_at_process_count(
-                rows, fastest, 16, conc, mode="on", threads=threads)
-            other = br.configuration_at_process_count(
-                rows, "fpm", 16, conc, mode="on", threads=threads)
-            if best["rps"] is None or other["rps"] is None:
-                continue
-
-            reference_key = {
-                "arm": fastest, "workers": str(best["workers"]),
-                "opcache": "on", "conc": str(conc), "threads": threads,
-            }
-            key = {"arm": "fpm", "workers": str(other["workers"]),
-                   "opcache": "on", "conc": str(conc), "threads": threads}
-            spread = br.ratio_with_spread(rows, reference_key, key)
-            with self.subTest(conc=conc, arm=fastest):
-                self.assertAlmostEqual(
-                    spread["centre"], best["rps"] / other["rps"], places=9,
+            # The tier is the run's own: `fpm` is the arm the comparison is
+            # against, so the tier is the one `fpm` was measured at on this
+            # level. A literal 16 was fine while every arm served 16; the
+            # 0.10.0-rc.2 grid measures php-fpm at 32 and 64 only.
+            fpm_tiers = sorted({
+                br.php_process_count("fpm", int(r["workers"]), 0)
+                for r in rows
+                if r.get("arm") == "fpm" and r.get("conc") == str(conc)
+                and r.get("opcache") == "on" and r.get("workers", "").isdigit()
+            })
+            for tier in fpm_tiers:
+                fastest = max(
+                    (arm for arm in present if arm != "fpm"),
+                    key=lambda arm: br.configuration_at_process_count(
+                        rows, arm, tier, conc, mode="on", threads=threads)["rps"] or 0.0,
                 )
-            checked += 1
+                best = br.configuration_at_process_count(
+                    rows, fastest, tier, conc, mode="on", threads=threads)
+                other = br.configuration_at_process_count(
+                    rows, "fpm", tier, conc, mode="on", threads=threads)
+                if best["rps"] is None or other["rps"] is None:
+                    continue
+
+                reference_key = {
+                    "arm": fastest, "workers": str(best["workers"]),
+                    "opcache": "on", "conc": str(conc), "threads": threads,
+                }
+                if best["children"]:
+                    reference_key["children"] = best["children"]
+                key = {"arm": "fpm", "workers": str(other["workers"]),
+                       "opcache": "on", "conc": str(conc), "threads": threads}
+                if other["children"]:
+                    key["children"] = other["children"]
+                spread = br.ratio_with_spread(rows, reference_key, key)
+                with self.subTest(conc=conc, arm=fastest, tier=tier):
+                    self.assertAlmostEqual(
+                        spread["centre"], best["rps"] / other["rps"], places=9,
+                    )
+                checked += 1
         self.assertGreater(checked, 0, "no page and level was checked")
 
 
@@ -1039,7 +1081,24 @@ class ColdPathTest(unittest.TestCase):
             "throughput table is the only place the two deployments meet",
         )
         counts = {int(row.strip("|").split("|")[0].strip()) for row in cold_rows}
-        for tier in br.PUBLISHED_TIERS:
+        # The tiers both cold deployments were measured at, from the rows
+        # rather than from a constant: the 0.10.0-rc.2 grid measures php-fpm
+        # only at 32 and 64, so a test demanding every published tier would
+        # demand a comparison the run never made.
+        measured = {}
+        for arm in ("volucer-prefork", "fpm"):
+            measured[arm] = {
+                br.php_process_count(
+                    row["arm"],
+                    int(row["workers"]),
+                    int(row["children"]) if (row.get("children") or "").isdigit() else 0,
+                )
+                for row in docs_rows()
+                if row.get("arm") == arm and row.get("workers", "").isdigit()
+            }
+        shared = sorted(measured["volucer-prefork"] & measured["fpm"])
+        self.assertTrue(shared, "the run measured no tier on both cold deployments")
+        for tier in shared:
             self.assertIn(
                 tier, counts,
                 f"the page does not compare the cold deployments at {tier} processes",
@@ -1620,43 +1679,63 @@ class HomepageChartTest(unittest.TestCase):
         for name in self.charts:
             self.assertTrue((self.tmp / name).exists(), f"{name} was not written")
 
-    def test_it_draws_one_bar_per_program(self):
-        """One bar per program the run measured — not one per configuration.
+    def drawn(self, endpoint):
+        """The arms the chart for one route draws, fastest first."""
+        return br.homepage_top(br.matrix_rows_from(self.rows, endpoint))
 
-        The report's subject is volucer's shapes; the landing page's subject is
-        the comparison of programs. A page that drew every arm would be the
-        report again, which is what the link underneath it is for.
+    def test_it_draws_the_fastest_five_per_route(self):
+        """Each chart draws the fastest arms on its own route, and no others.
 
-        Volucer earns two bars, and only two: `attach` and `worker` are the
-        shapes a reader choosing how to deploy it is choosing between, and the
-        step between them is the boot model rather than a change of program. The
-        other shapes stay on the report.
+        The landing page is the answer, not the grid: the report compares all
+        the arms, the product page ranks them and shows the head of the list.
+        The ranking is per route because the order is not the same on every
+        route — `/echo` has a preforked cold pool in the top five, the data
+        routes do not.
         """
-        for name in self.charts:
-            data = self.svg(name)
-            self.assertGreaterEqual(self._bar_count(data), 2,
-                                    f"{name} draws no comparison")
-            self.assertLessEqual(self._bar_count(data), len(br.HOMEPAGE_ARMS),
-                                 f"{name} draws more bars than the page draws arms")
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            drawn = self.drawn(endpoint)
+            self.assertLessEqual(len(drawn), br.HOMEPAGE_TOP,
+                                 f"{endpoint} draws more than {br.HOMEPAGE_TOP} bars")
+            self.assertGreaterEqual(len(drawn), 2,
+                                    f"{endpoint} draws no comparison")
+            rates = [peak["rps"] for _, peak in drawn]
+            self.assertEqual(rates, sorted(rates, reverse=True),
+                             f"{endpoint}'s bars are not ordered fastest first")
+
+            # Every measured arm not drawn must be slower than the slowest one
+            # that is: a faster arm left out of a "fastest five" would be a lie.
             for arm in br.HOMEPAGE_ARMS:
-                # An arm the run did not measure is absent, not empty, so the
-                # label is only required of the arms this run actually drew.
-                if br.homepage_peak(self.rows, arm)["rps"] is None:
+                peak = br.homepage_peak(rows, arm)
+                if peak["rps"] is None or arm in [a for a, _ in drawn]:
                     continue
-                label = br.homepage_label(arm)
-                self.assertIn(f">{label}</text>", data,
-                              f"{name} does not name {label}")
+                self.assertLessEqual(peak["rps"], rates[-1],
+                                     f"{endpoint} leaves out {arm}, which is faster "
+                                     f"than the slowest bar it draws")
+
+            data = self.svg(self.chart_for(endpoint))
+            self.assertEqual(self._bar_count(data), len(drawn),
+                             f"{endpoint}'s chart does not draw its fastest five")
+            for arm, _ in drawn:
+                self.assertIn(f">{esc(br.homepage_category(arm))}</text>", data,
+                              f"{endpoint}'s chart does not name {arm}")
+                self.assertIn(f">{esc(br.homepage_shape(arm))}</text>", data,
+                              f"{endpoint}'s chart does not say how {arm} is shaped")
 
     def _bar_count(self, data: str) -> int:
         return len(re.findall(r'<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" '
                               r'height="[\d.]+" rx="3" class="bar-\d+"', data))
 
-    def test_the_two_volucer_bars_are_told_apart(self):
-        """Two bars of the same server must not carry the same name.
+    def test_every_bar_is_tellable_from_the_others(self):
+        """Two bars of the same server must not look like the same bar.
 
         The charts are keyed by the name on the bar, so naming both volucer arms
         "volucer" did not merely confuse the reader: the second one overwrote the
         first in the caption facts, and the page published one rate twice.
+
+        The full label — program, shape and cache — has to be unique across the
+        arms, and the category printed under a bar has to be enough to tell the
+        bar apart on a chart that draws both shapes.
         """
         names = {}
         for arm in br.HOMEPAGE_ARMS:
@@ -1666,12 +1745,15 @@ class HomepageChartTest(unittest.TestCase):
             names[label] = arm
 
         for endpoint in self.endpoints:
-            drawn = [br.homepage_label(arm) for arm in br.HOMEPAGE_ARMS
-                     if br.homepage_peak(br.matrix_rows_from(self.rows, endpoint),
-                                         arm)["rps"] is not None]
-            self.assertEqual(len(drawn), len(set(drawn)),
-                             f"the {endpoint} chart names two bars the same: {drawn}")
-            for name in drawn:
+            drawn = self.drawn(endpoint)
+            labels = [br.homepage_label(arm) for arm, _ in drawn]
+            self.assertEqual(len(labels), len(set(labels)),
+                             f"the {endpoint} chart names two bars the same: {labels}")
+            printed = [(br.homepage_category(arm), br.homepage_shape(arm))
+                       for arm, _ in drawn]
+            self.assertEqual(len(printed), len(set(printed)),
+                             f"the {endpoint} chart prints two bars identically: {printed}")
+            for name in labels:
                 self.assertIn(name, br.homepage_caption()["endpoints"][endpoint]["throughput"],
                               f"the {endpoint} caption facts lost {name!r} to another arm")
 
@@ -1683,11 +1765,8 @@ class HomepageChartTest(unittest.TestCase):
         bars at all. Checked per route, because each route has its own chart.
         """
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm in br.HOMEPAGE_ARMS:
-                peak = br.homepage_peak(rows, arm)
-                self.assertIsNotNone(peak["rps"], f"{arm} has no measurement on {endpoint}")
+            for arm, peak in self.drawn(endpoint):
                 self.assertIn(f"{peak['rps']:,.0f}", data,
                               f"the {endpoint} chart does not print {arm}'s rate")
 
@@ -1707,42 +1786,71 @@ class HomepageChartTest(unittest.TestCase):
                          "the bars do not share a baseline, so their lengths "
                          "are not comparable")
 
+    def test_the_caption_reads_the_run_and_names_the_cache_mix(self):
+        """The caption must state the JIT and the hit/origin mix from the run.
+
+        Both were derived loosely before: the JIT was guessed from the INI scan
+        directory's name, which a run that no longer overrides the scan dir cannot
+        carry, and the cache mix was not mentioned at all — so the page drew cached
+        bars beside uncached ones without saying the cached figure is an 85/15
+        mix rather than the server's own rate.
+        """
+        meta = br.load_meta(self.entry["run"])
+        text = " ".join(br.homepage_caption_lines())
+        if br._jit_state(meta) == "on":
+            self.assertIn("OPcache and the JIT are enabled.", text)
+        mix = br._cache_mix(meta)
+        if mix and any("cache" in br.homepage_label(a) for a in br.HOMEPAGE_ARMS):
+            self.assertIn(mix, text,
+                          "the caption does not state the cache hit/origin mix")
+            self.assertIn("disk-backed", text)
+
     def test_the_accessible_name_carries_the_numbers(self):
-        """A reader who cannot see the bars has to be given their values."""
-        for name in self.charts:
-            data = self.svg(name)
-            match = re.search(r'aria-label="([^"]*)"', data)
-            self.assertIsNotNone(match, f"{name} has no accessible name")
-            label = match.group(1)
-            for expected in ("volucer", "RoadRunner", "FrankenPHP", "nginx"):
-                self.assertIn(expected, label,
-                              f"{name} does not name {expected} in its text "
+        """A reader who cannot see the bars has to be given their values.
+
+        The alternative text names the bars the chart actually drew — the five
+        fastest on that route — with the same labels the bars carry, and each
+        bar's rate, process count and load. It cannot name a program the chart
+        left out: a top-five chart of one route does not necessarily contain
+        any RoadRunner or FrankenPHP bar.
+        """
+        for endpoint in self.endpoints:
+            drawn = self.drawn(endpoint)
+            data = self.svg(self.chart_for(endpoint))
+            label = self.svg_aria_label(data)
+            for arm, peak in drawn:
+                self.assertIn(esc(br.homepage_label(arm)), label,
+                              f"the {endpoint} chart does not name {arm} in its text "
                               f"alternative")
+                self.assertIn(f"{peak['rps']:,.0f}", label,
+                              f"the {endpoint} chart does not give {arm}'s rate")
+            # And it names no bar it did not draw: one entry per drawn bar.
+            self.assertEqual(label.count(" with "), len(drawn),
+                             f"the {endpoint} chart's text names a bar it does not draw")
+            self.assertEqual(label.count(" at concurrency "), len(drawn),
+                             f"the {endpoint} chart's text gives a load twice or not at all")
 
     def test_each_program_is_shown_at_its_best_measured_cell(self):
         """A program is drawn at the load and size where it served best.
 
-        The four programs do not peak together: FrankenPHP serves most with 16
-        processes at concurrency 16, the others with 32 at concurrency 64.
-        Drawing them all at one setting would show a program at a configuration
-        it measured worse than it can do, and a chart that handicaps a
-        competitor is worth nothing to the reader deciding whether to trust it.
-        The rule is the same for every bar, so it stays a comparison of programs.
+        The arms do not peak together: a cache arm peaks at 12 or 32 processes,
+        a preforked cold pool at a few children, and the uncached servers at 64
+        or 32; the loads differ too. Drawing them all at one setting would show
+        a program at a configuration it measured worse than it can do, and a
+        chart that handicaps a competitor is worth nothing to the reader
+        deciding whether to trust it. The rule is the same for every bar, so it
+        stays a comparison of programs.
         """
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm in br.HOMEPAGE_ARMS:
+            label = self.svg_aria_label(data)
+            for arm, peak in self.drawn(endpoint):
                 name = br.homepage_label(arm)
-                peak = br.homepage_peak(rows, arm)
-                self.assertIsNotNone(peak["rps"], f"{arm} has no measurement on {endpoint}")
-                unit = br.proc_unit(arm)
-                spoken = "PHP processes" if unit == "processes" else unit
                 self.assertIn(f"{peak['rps']:,.0f}", data,
                               f"the {endpoint} chart does not draw {name} at its best cell")
-                self.assertIn(f"{name} {peak['rps']:,.0f} with {peak['workers']} {spoken} "
-                              f"at concurrency {peak['conc']}",
-                              self.svg_aria_label(data),
+                self.assertIn(esc(f"{name} {peak['rps']:,.0f} with "
+                                  f"{br.aria_shape(arm, peak)} at concurrency "
+                                  f"{peak['conc']}"), label,
                               f"the {endpoint} chart does not say where {name} peaked")
 
     def test_every_bar_says_the_load_it_was_measured_at(self):
@@ -1752,20 +1860,24 @@ class HomepageChartTest(unittest.TestCase):
         server and the load it ran at. A reader who compares heights without
         that is comparing several different experiments, so the label has to be
         beside the bar rather than in a footnote.
+
+        The load is the third line under a bar: the name says which program,
+        the shape line says how it is deployed, and the note says the process
+        count and the concurrency.
         """
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            for arm in br.HOMEPAGE_ARMS:
-                peak = br.homepage_peak(rows, arm)
-                # The unit comes from the arm: FrankenPHP's number is worker
-                # threads, and a test that demanded "procs" of it would be
-                # asserting a label the data does not support.
-                unit = ("procs" if br.proc_unit(arm) == "processes"
-                        else br.proc_unit(arm))
-                label = f"{peak['workers']} {unit} at c={peak['conc']}"
+            for arm, peak in self.drawn(endpoint):
+                label = esc(br._homepage_load(arm, peak, peak["conc"]))
                 self.assertIn(f">{label}</text>", data,
-                              f"the {endpoint} chart does not print '{label}'")
+                              f"the {endpoint} chart does not print '{label}' for {arm}")
+            # And the memory chart carries the same process count, without the
+            # per-bar load: memory is sampled once, after the run's last pass.
+            mem = self.svg(self.memory_for(endpoint))
+            for arm, peak in self.drawn(endpoint):
+                self.assertIn(f">{br._homepage_load(arm, peak)}</text>", mem,
+                              f"the {endpoint} memory chart does not print {arm}'s "
+                              f"process count")
 
     def test_a_thread_count_is_not_called_a_process_count(self):
         """FrankenPHP's number is worker threads, and the page must say so.
@@ -1779,15 +1891,34 @@ class HomepageChartTest(unittest.TestCase):
         The harness already records this in `matrix.tsv`'s `proc_kind` column
         (`proc_kind() { ... frankenphp) echo "threads" ... }`), so the report is
         required to read the same fact rather than restate it from memory.
+
+        FrankenPHP is not in the top five of any current route, so the label
+        function is checked directly; if a route does draw it, the chart has to
+        call its number what it is.
         """
         self.assertEqual(br.proc_unit("frankenphp"), "threads")
         self.assertEqual(br.proc_unit("rr"), "processes")
         self.assertEqual(br.proc_unit("fpm"), "processes")
 
+        self.assertEqual(br._homepage_load("frankenphp",
+                                           {"workers": 4, "children": ""}, 384),
+                         "4 threads at c=384")
+        self.assertEqual(br._homepage_load("frankenphp",
+                                           {"workers": 8, "children": ""}), "8 threads")
+        self.assertEqual(br._homepage_load("rr", {"workers": 32, "children": ""}, 384),
+                         "32 procs at c=384")
+        # A forked cold pool is counted by its children, not by its slots.
+        self.assertEqual(br._homepage_load("volucer-prefork",
+                                           {"workers": 1, "children": "32"}, 256),
+                         "32 children at c=256")
+
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
             data = self.svg(self.chart_for(endpoint))
-            peak = br.homepage_peak(rows, "frankenphp")
+            drawn = {arm for arm, _ in self.drawn(endpoint)}
+            if "frankenphp" not in drawn:
+                continue
+            peak = br.homepage_peak(br.matrix_rows_from(self.rows, endpoint),
+                                    "frankenphp")
             self.assertIn(f">{peak['workers']} threads at c={peak['conc']}</text>",
                           data,
                           f"the {endpoint} chart calls FrankenPHP's thread count "
@@ -1800,18 +1931,24 @@ class HomepageChartTest(unittest.TestCase):
     def test_no_bar_exceeds_the_published_ceiling(self):
         """The page stops where the report's comparison stops.
 
-        The run measured 64 processes as well, and above this ceiling only
-        php-fpm is still improving. A page that drew it would be making a point
-        about another server's ceiling, and would also pair a 64-process
-        throughput with memory sampled at a different load. Both are avoided by
-        the cap.
+        The ceiling is `HOMEPAGE_MAX_PROCESSES`: a cell above it is not
+        considered when a bar's best cell is found, so the page never draws a
+        deployment larger than the one the report compares.
         """
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
+            for arm, peak in self.drawn(endpoint):
+                self.assertIsNotNone(peak["procs"], f"{arm} has no size")
+                self.assertLessEqual(peak["procs"], br.HOMEPAGE_MAX_PROCESSES,
+                                     f"{arm} is drawn above the published ceiling "
+                                     f"on {endpoint}")
+            # And every arm's own peak, drawn or not, stays under the cap.
             for arm in br.HOMEPAGE_ARMS:
                 peak = br.homepage_peak(rows, arm)
-                self.assertLessEqual(peak["workers"], br.HOMEPAGE_MAX_PROCESSES,
-                                     f"{arm} is drawn above the published ceiling "
+                if peak["rps"] is None:
+                    continue
+                self.assertLessEqual(peak["procs"], br.HOMEPAGE_MAX_PROCESSES,
+                                     f"{arm} peaks above the published ceiling "
                                      f"on {endpoint}")
 
     def test_frankenphp_is_drawn_at_the_size_it_served_best(self):
@@ -1854,40 +1991,49 @@ class HomepageChartTest(unittest.TestCase):
         mem = [r for r in br.matrix_memory(self.entry["run"])
                if r.get("phase") == "post"]
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
-            peak = br.homepage_peak(rows, "rr")
-            expected_pss = br.cell_median(
-                mem, {"arm": "rr", "phase": "post", "workers": str(peak["workers"])},
-                "pss_mb")
-            self.assertIn(f"{expected_pss:,.1f}", self.svg(self.memory_for(endpoint)),
-                          f"the {endpoint} memory chart does not print the value "
-                          "from the run")
+            drawn = dict(self.drawn(endpoint))
+            for arm in drawn:
+                peak = drawn[arm]
+                key = {"arm": arm, "phase": "post", "workers": str(peak["workers"])}
+                if arm in br.PREFORK_ARMS:
+                    key["children"] = peak["children"]
+                expected_pss = br.cell_median(mem, key, "pss_mb")
+                self.assertIn(f"{expected_pss:,.1f}",
+                              self.svg(self.memory_for(endpoint)),
+                              f"the {endpoint} memory chart does not print {arm}'s "
+                              "value from the run")
+                self.assertIn(f"{peak['rps']:,.0f}", self.svg(self.chart_for(endpoint)))
 
     def test_each_memory_chart_uses_its_own_route_peak(self):
         """The memory figure follows the route whose charts it sits beside.
 
         The failure this pins is silent: one memory chart drawn at one route's
-        process count, shown under all three. Nothing in the output says so — the
+        process count, shown under all four. Nothing in the output says so — the
         bars and their labels agree with each other, they just belong to a
-        different route. RoadRunner is the case that exposes it, because 16
-        processes on `/api/items` is a different footprint from 32 elsewhere.
+        different route. The cache arms peak at different process counts on
+        different routes (12 on `/echo`, 32 on `/`), so their memory figure
+        follows the route's own peak.
         """
-        routes = {}
+        routes: dict[str, int] = {}
         for endpoint in self.endpoints:
-            rows = br.matrix_rows_from(self.rows, endpoint)
-            peak = br.homepage_peak(rows, "rr")
+            drawn = dict(self.drawn(endpoint))
             data = br.homepage_caption()["endpoints"][endpoint]
-            drawn = data["memory_shapes"]["RoadRunner"]["workers"]
-            self.assertEqual(drawn, peak["workers"],
-                             f"{endpoint}'s memory chart is not drawn at that "
-                             f"route's peak ({drawn} vs {peak['workers']})")
-            routes[endpoint] = drawn
+            for arm, peak in drawn.items():
+                label = br.homepage_label(arm)
+                shown = data["memory_shapes"][label]["workers"]
+                self.assertEqual(shown, peak["workers"],
+                                 f"{endpoint}'s memory chart is not drawn at "
+                                 f"{arm}'s peak ({shown} vs {peak['workers']})")
+                if arm == "swoole-upstream-cache":
+                    routes[endpoint] = shown
 
         # And the pair is only worth drawing separately when the peaks differ.
-        other = [r for r in self.endpoints if r != self.endpoints[0]]
-        if other and routes[self.endpoints[0]] != routes[other[0]]:
-            self.assertNotEqual(self.svg(self.memory_for(self.endpoints[0])),
-                                self.svg(self.memory_for(other[0])),
+        if len({routes[e] for e in self.endpoints if e in routes}) > 1:
+            peaks = sorted(set(routes.values()))
+            first = next(e for e in self.endpoints if routes.get(e) == peaks[0])
+            second = next(e for e in self.endpoints if routes.get(e) == peaks[1])
+            self.assertNotEqual(self.svg(self.memory_for(first)),
+                                self.svg(self.memory_for(second)),
                                 "two routes at different peaks drew the same chart")
 
     def test_every_pair_names_its_own_route(self):
@@ -1941,7 +2087,7 @@ class HomepageChartTest(unittest.TestCase):
     def test_the_section_draws_one_tile_per_chart(self):
         """The partial is what the homepage includes, so its tiles are the page."""
         text = br.homepage_caption_partial()
-        tiles = text.count('class="col-md-6"')
+        tiles = text.count('class="col-12"')
         self.assertEqual(tiles, len(self.charts),
                          f"the section draws {tiles} tiles for {len(self.charts)} charts")
         for name in self.charts:
@@ -2056,11 +2202,25 @@ class HomepageChartTest(unittest.TestCase):
                           f"{name} made the light card transparent too")
 
     def test_volucer_is_drawn_in_the_brand_blue_in_both_themes(self):
-        """The bar the page is about uses the brand blue, lifted on dark."""
-        data = self.svg([n for n in self.charts if "throughput" in n][0])
-        self.assertIn(".bar-0{fill:#2F87F9}", data)
-        self.assertIn("@media (prefers-color-scheme: dark){", data)
-        self.assertIn(".bar-0{fill:#43BDFA}", data)
+        """The bar the page is about uses the brand blue, lifted on dark.
+
+        Bars are ordered fastest first, so which bar is `bar-0` depends on the
+        route: the test therefore asserts the volucer arms carry the brand blue
+        in the colour map, and that a chart which draws one of them renders the
+        colour in both themes. The dark value is a lighter tint of the same
+        hue, so a dark reader keeps the bar but loses none of its contrast.
+        """
+        for arm in ("volucer-attach", "volucer-attach-cache"):
+            self.assertEqual(br.HOMEPAGE_COLOURS[arm], ("#2F87F9", "#43BDFA"),
+                             f"{arm} is not drawn in the brand blue")
+        for endpoint in self.endpoints:
+            drawn = {br.homepage_label(arm) for arm, _ in self.drawn(endpoint)}
+            if br.homepage_label("volucer-attach-cache") not in drawn:
+                continue
+            data = self.svg(self.chart_for(endpoint))
+            self.assertIn("fill:#2F87F9}", data)
+            self.assertIn("@media (prefers-color-scheme: dark){", data)
+            self.assertIn("fill:#43BDFA}", data)
 
 
 class RetiredViewTest(unittest.TestCase):
@@ -2413,6 +2573,71 @@ class ChartBuildLineTest(unittest.TestCase):
                         label, text,
                         f"{chart.name} names {label}, which is not in the chart",
                     )
+
+    def test_the_markdown_links_carry_a_version_query(self):
+        """A regenerated chart must reach the browser, not its cached copy.
+
+        The charts are static files with long cache lifetimes, so a link
+        without a query keeps showing the old drawing after a rebuild. The
+        query is a hash of the chart's own bytes: any change to the drawing
+        changes the URL, and an unchanged chart keeps its cached copy.
+        """
+        out = self.out
+        markdown = (out / "benchmarks.md").read_text(encoding="utf-8")
+        links = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
+        self.assertTrue(links, "the page references no chart")
+        for link in links:
+            self.assertRegex(link, r"^svg/benchmarks/[\w.-]+\.svg\?v=[0-9a-f]{10}$",
+                             f"the chart link {link!r} carries no version query")
+        # And the query is the file's own content hash, so it moves with the SVG.
+        for link in links[:5]:
+            path_part, query = link.split("?", 1)
+            expected = br.chart_version_of(out / path_part)
+            self.assertEqual(query, f"v={expected}",
+                             f"{link} does not carry the chart's own version")
+
+    def test_every_docs_chart_row_names_its_arm(self):
+        """Rows of the same server have to be tellable apart on the chart.
+
+        The left column used to print "volucer" on four rows — `attach`,
+        `attach + cache`, `prefork` and `prefork + cache` — with the difference
+        only in the small print under it, so a reader scanning the chart could
+        not tell which bar was which. Every arm now has its own row name, and
+        the distinct shapes of the same server differ in it.
+        """
+        arms_in_chart = [arm for arm in br.COMPARISON_ARMS
+                         if br.homepage_peak(docs_rows(), arm)["rps"] is not None]
+        labels = {arm: br.chart_label(arm) for arm in arms_in_chart}
+        # The row's name says which program and shape, and the line under it
+        # says the rest: the pair is what has to be unique, and the name alone
+        # has to be unique among arms that differ only by cache.
+        pairs = {arm: (labels[arm], br.SHORT_MODELS.get(arm, "")) for arm in arms_in_chart}
+        self.assertEqual(len(set(pairs.values())), len(pairs),
+                         f"two arms are drawn with the same label: {pairs}")
+        uncached = {arm: labels[arm] for arm in arms_in_chart
+                    if not arm.endswith("-cache")}
+        cached = {arm: labels[arm] for arm in arms_in_chart if arm.endswith("-cache")}
+        self.assertNotEqual(uncached, cached,
+                            "a cached arm has the same chart label as its uncached twin")
+        for arm, label in labels.items():
+            self.assertIn(label.split(" -> ")[0].split(" - ")[0],
+                          label, f"{arm}'s chart label lost its program: {label}")
+        chart = self.out / "svg" / "benchmarks" / "benchmarks-echo-on-c128.svg"
+        text = " ".join(re.findall(r"<text[^>]*>(.*?)</text>",
+                                   chart.read_text(encoding="utf-8")))
+        for label in labels.values():
+            self.assertIn(esc(label), text,
+                          f"a chart row does not carry the label {label!r}")
+
+    def test_the_version_line_names_swoole_only_for_a_swoole_arm(self):
+        """A chart with a Swoole origin names the Swoole version, and one without it does not."""
+        version = br.version_value(self.meta, "swoole")
+        if not version:
+            self.skipTest("the run did not record a Swoole version")
+        with_swoole = br.versions_line(self.meta, ["swoole-upstream-cache"])
+        self.assertIn(f"Swoole {version}", with_swoole)
+        without = br.versions_line(self.meta, ["volucer-attach", "fpm"])
+        self.assertNotIn("Swoole", without)
 
     def test_the_version_line_is_inside_the_image(self):
         """Not only in the page: the figure has to carry it too.
