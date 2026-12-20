@@ -224,6 +224,8 @@ ARM_ORDER = [
     "nginx-swoole-cache",
     "volucer-embedded",
     "volucer-embedded-cache",
+    "volucer-embedded-prefork",
+    "volucer-embedded-prefork-cache",
 ]
 ARM_NAME = {
     "volucer-worker": "volucer worker (warm, pipe)",
@@ -247,6 +249,8 @@ ARM_NAME = {
     "nginx-swoole-cache": "nginx proxy_cache -> Swoole BASE (hit/origin mix)",
     "volucer-embedded": "volucer embedded PHP (no hop, lanes)",
     "volucer-embedded-cache": "volucer embedded PHP + HTTP cache (disk, hit/origin mix)",
+    "volucer-embedded-prefork": "volucer embedded NTS prefork (no hop, forked workers)",
+    "volucer-embedded-prefork-cache": "volucer embedded NTS prefork + HTTP cache (memory per worker, hit/origin mix)",
 }
 
 

@@ -48,12 +48,25 @@
 #     nginx-swoole-cache nginx proxy_cache -> Swoole BASE (cache hit/origin mix)
 #     volucer-embedded volucer `embedded_language` (no hop, interpreter in-process)
 #     volucer-embedded-cache same backend + HTTP cache, disk driver (mixed hit/origin)
+#     volucer-embedded-prefork volucer `embedded_prefork` (no hop, NTS interpreter per forked worker)
+#     volucer-embedded-prefork-cache same backend + HTTP cache, memory driver (per worker)
 #
 # `volucer-embedded` needs a PHP interpreter module (EMBEDDED_MODULE, default
 # `$HOME/volucer-php-plugin/target/release/libvolucer_php.so`) built against a
 # ZTS embed SDK (the engine runs as one interpreter thread per lane inside the
 # server process). It is opt-in and not in the default ARMS: a run that does not
 # have one must fail as a missing arm, not silently lose a row.
+#
+# `volucer-embedded-prefork` needs a *non-thread-safe* module
+# (EMBEDDED_PREFORK_MODULE, default
+# `$HOME/volucer-php-plugin/nts/libvolucer_php.so`) built against an NTS embed
+# SDK: a PHP-free supervisor binds the listener, a manager starts the engine
+# once and forks `processes` workers, and each worker serves HTTP itself. The
+# module path is separate from `EMBEDDED_MODULE` because the two engines are
+# different ABIs built from the same source tree. Its cache arm is memory-driver
+# only — `embedded_prefork` refuses a disk pool (the lock is not multi-process
+# safe) — so each worker caches on its own and the mix comes from the bypass
+# header, not from a shared store.
 #
 # Its `ini` block is the only php.ini the engine sees, so the JIT mode there
 # must match what the NTS arms get from the host's conf.d; assert_mode_live
@@ -229,6 +242,9 @@
 #                 For a CA-signed pair, or to pin a specific one across runs.
 #   EMBEDDED_MODULE  the PHP interpreter module for `volucer-embedded`
 #                 [default: $HOME/volucer-php-plugin/target/release/libvolucer_php.so]
+#   EMBEDDED_PREFORK_MODULE  the NTS PHP interpreter module for
+#                 `volucer-embedded-prefork`
+#                 [default: $HOME/volucer-php-plugin/nts/libvolucer_php.so]
 #
 # RUNNING ON 8.5
 #   PHP=/usr/bin/php8.5 PHP_CGI=/usr/bin/php-cgi8.5 \
@@ -430,6 +446,10 @@ NGINX_WORKERS="${NGINX_WORKERS:-4}"
 # ZTS PHP embed SDK; the arm is opt-in and fails as a missing prerequisite when
 # the file is not there, rather than recording a cell under a name that never ran.
 EMBEDDED_MODULE="${EMBEDDED_MODULE:-$HOME/volucer-php-plugin/target/release/libvolucer_php.so}"
+# The NTS engine module for `volucer-embedded-prefork`. A separate path, because a ZTS module
+# and an NTS module are different ABIs built from one source tree and the loader refuses the
+# wrong one by name.
+EMBEDDED_PREFORK_MODULE="${EMBEDDED_PREFORK_MODULE:-$HOME/volucer-php-plugin/nts/libvolucer_php.so}"
 
 ENDPOINT="${ENDPOINT:-/items}"
 # Endpoints to measure, comma-separated. A single `ENDPOINT` is still honoured and
@@ -500,6 +520,9 @@ PORT_SCOM=$((PORT_BASE + 27))
 # arm: its own port, so a stale listener cannot answer a later cell's URL.
 PORT_E=$((PORT_BASE + 28))
 PORT_EC=$((PORT_BASE + 29))
+# The embedded_prefork arms: the same rule, one port each (uncached and cached).
+PORT_EP=$((PORT_BASE + 30))
+PORT_EPC=$((PORT_BASE + 31))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -959,7 +982,7 @@ wait_port_free() {
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 30) print "    " $4
+            if (port >= base && port < base + 32) print "    " $4
         }' >&2
     return 1
 }
@@ -1081,6 +1104,7 @@ proc_kind() { # arm
         volucer-attach|volucer-attach-cache|volucer-attach-cache-memory)    echo "connections" ;;
         fpm|fpm-cache)    echo "fpm-children" ;;
         volucer-embedded|volucer-embedded-cache) echo "lanes" ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache) echo "processes" ;;
         frankenphp)       echo "threads" ;;
         nginx-swoole|nginx-swoole-cache) echo "processes" ;;
         *)                echo "processes" ;;
@@ -1098,6 +1122,7 @@ cache_arm_shape() { # arm
         volucer-prefork-cache|volucer-prefork-cache-memory)      echo "volucer-prefork" ;;
         swoole-upstream-cache|swoole-upstream-cache-memory)      echo "swoole-upstream" ;;
         volucer-embedded-cache)                                 echo "volucer-embedded" ;;
+        volucer-embedded-prefork-cache)                         echo "volucer-embedded-prefork" ;;
         fpm-cache)                  echo "fpm" ;;
         nginx-swoole-cache)         echo "nginx-swoole" ;;
         *)                          echo "$1" ;;
@@ -1116,6 +1141,9 @@ cache_disk_path_for() { # arm workers mode [children]
 cache_driver_for() { # arm
     case "$1" in
         *-cache-memory) echo "memory" ;;
+        # `embedded_prefork` refuses a disk pool (the lock is not multi-process safe), so
+        # its cache arm is memory-only and the mix comes from the bypass header.
+        volucer-embedded-prefork-cache) echo "memory" ;;
         *)              echo "disk" ;;
     esac
 }
@@ -1143,6 +1171,9 @@ php_processes() { # arm workers children
         # The embedded interpreter is one process with `lanes` interpreter threads;
         # the count that matters for the cap is the lanes.
         volucer-embedded|volucer-embedded-cache) echo $(( $2 )) ;;
+        # embedded_prefork forks `processes` workers (each one NTS interpreter); the
+        # manager holds the warm engine image and is one more process.
+        volucer-embedded-prefork|volucer-embedded-prefork-cache) echo $(( $2 + 1 )) ;;
         *)               echo $(( $2 )) ;;
     esac
 }
@@ -1508,6 +1539,71 @@ kind = "embedded_language"
 module = "$EMBEDDED_MODULE"
 request_timeout = "30s"
 lanes = $3
+mode = "worker"
+entrypoint = "$ROOT/embedded-worker.php"
+
+ini = '''
+opcache.enable=$oc
+opcache.validate_timestamps=0
+$jit_ini
+memory_limit=512M
+date.timezone=UTC
+display_errors=0
+error_log=$ini_log
+'''$cache
+EOF
+}
+
+# `embedded_prefork`: an NTS interpreter started once in a manager, forked into
+# `processes` workers, each serving HTTP itself in a current-thread runtime.
+# There is no `lanes` key on this kind — concurrency is `processes`, and writing
+# `lanes` is refused rather than ignored.
+#
+# `processes` is the number of forked workers; the supervisor and the manager are
+# two more processes. The module is the NTS build, on its own path, because the
+# loader refuses a thread-safe module by name.
+#
+# The `ini` block is the only php.ini the engine sees, exactly as for
+# `embedded_language`, so the JIT mode is written here and read back by
+# `assert_mode_live` from the same per-cell log sink.
+cfg_volucer_embedded_prefork() { # file port workers mode [cache|plain] [disk_path]
+    local cache_mode="${5:-plain}" disk_path="${6:-}"
+    local oc jit_ini ini_log
+    oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    if [ "$4" = "on" ]; then
+        jit_ini="opcache.jit=tracing
+opcache.jit_buffer_size=64M"
+    else
+        jit_ini="opcache.jit=disable"
+    fi
+    ini_log="$LOG/$(basename "${1%.toml}")-ini.log"
+    rm -f "$ini_log"
+    local cache=""
+    if [ "$cache_mode" = "cache" ]; then
+        cache="
+
+$(cache_config_block "$CACHE_TTL" "$disk_path")"
+    fi
+    cat > "$1" <<EOF
+# volucer \`embedded_prefork\`: NTS interpreter, forked workers, no hop.
+#
+# \`[server] threads\` is deliberately NOT written here: the front-end is one
+# current-thread runtime per forked worker, not a thread pool, so the key would
+# be a no-op and the row's \`workers\` column already is the concurrency.
+[server]
+default_backend = "app"
+
+http = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"$(server_tls_block)
+
+[server.static_files]
+enabled = false
+
+[backends.app]
+kind = "embedded_prefork"
+module = "$EMBEDDED_PREFORK_MODULE"
+request_timeout = "30s"
+processes = $3
 mode = "worker"
 entrypoint = "$ROOT/embedded-worker.php"
 
@@ -1898,6 +1994,14 @@ start_arm() { # arm workers mode
             cfg_volucer_embedded "$CFG/$arm-$n-$mode.toml" "$PORT_EC" "$n" "$mode" cache "$disk_path"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
+        volucer-embedded-prefork)
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EP" "$n" "$mode"
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-embedded-prefork-cache)
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPC" "$n" "$mode" cache
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
         volucer-attach-cache|volucer-attach-cache-memory)
             local cache_port="$PORT_AC" disk_path=""
             if [ "$arm" = "volucer-attach-cache-memory" ]; then
@@ -2033,6 +2137,8 @@ port_of() {
         nginx-swoole-cache) echo "$PORT_NSC" ;;
         volucer-embedded) echo "$PORT_E" ;;
         volucer-embedded-cache) echo "$PORT_EC" ;;
+        volucer-embedded-prefork) echo "$PORT_EP" ;;
+        volucer-embedded-prefork-cache) echo "$PORT_EPC" ;;
     esac
 }
 
@@ -2088,7 +2194,7 @@ assert_mode_live() { # arm workers mode
     local arm="$1" n="$2" mode="$3" want active log
     want=$([ "$mode" = "on" ] && echo 1 || echo 0)
     case "$arm" in
-        volucer-embedded|volucer-embedded-cache)
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-prefork|volucer-embedded-prefork-cache)
             log="$LOG/$arm-$n-$mode-ini.log"
             local line
             line="$(grep -oE '\[embedded-worker\].*' "$log" 2>/dev/null | head -1)"
@@ -2200,6 +2306,37 @@ assert_arm_shape() { # arm workers mode children
                 return 1
             fi
             ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache)
+            # The arm's claim is that NTS workers were forked and each runs the
+            # front-end itself, in worker mode, with `processes` equal to the
+            # swept count. A config that fell back to embedded_language would
+            # still answer 200, so both the backend name and the counts are read
+            # back from `volucer check` rather than assumed.
+            local pcfg="$CFG/$arm-$n-$mode.toml" pout
+            pout="$("$BIN" check -c "$pcfg" 2>&1)"
+            case "$pout" in
+                *"app: embedded-prefork (default)"*) ;;
+                *) echo "  shape check [$arm]: the default backend is not embedded-prefork:" | tee -a "$META" >&2
+                   echo "$pout" | sed -n '/backends:/,/routes:/p' | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
+            case "$pout" in
+                *"processes:         $n forked worker(s)"*) ;;
+                *) echo "  shape check [$arm]: check does not report $n forked workers:" | tee -a "$META" >&2
+                   echo "$pout" | grep -i 'processes:' | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
+            if ! grep -qF "processes = $n" "$pcfg"; then
+                echo "  shape check [$arm]: config does not set processes = $n" | tee -a "$META" >&2
+                grep -E '^processes =' "$pcfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            if ! grep -qF 'mode = "worker"' "$pcfg"; then
+                echo "  shape check [$arm]: config is not in worker mode" | tee -a "$META" >&2
+                grep -E '^mode =' "$pcfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            ;;
         nginx-swoole|nginx-swoole-cache)
             local ncfg="$CFG/$arm-$n-$mode.conf"
             local want_origin="server 127.0.0.1:"
@@ -2232,12 +2369,24 @@ assert_arm_shape() { # arm workers mode children
     # A SERVER_THREADS pin is either in the config and resolved by `check`, or
     # it was lost — and a run that records the wrong thread count measures a
     # different front-end than every other row in the file without looking like one.
+    #
+    # `embedded_prefork` is exempt because its front-end is not a thread pool:
+    # each forked worker runs one current-thread runtime, so the concurrency is
+    # `processes` (one network thread and one PHP lane per worker), and
+    # `[server] threads` has no effect there. The cell's `workers` column is
+    # already that process count.
     if [ -n "$SERVER_THREADS" ]; then
-        case "$out" in
-            *"http threads:     $SERVER_THREADS"*) ;;
-            *) echo "  shape check [$arm]: http threads is not $SERVER_THREADS:" | tee -a "$META" >&2
-               echo "$out" | grep -i 'http threads' | sed 's/^/    /' >&2
-               return 1 ;;
+        case "$arm" in
+            volucer-embedded-prefork|volucer-embedded-prefork-cache)
+                ;;
+            *)
+                case "$out" in
+                    *"http threads:     $SERVER_THREADS"*) ;;
+                    *) echo "  shape check [$arm]: http threads is not $SERVER_THREADS:" | tee -a "$META" >&2
+                       echo "$out" | grep -i 'http threads' | sed 's/^/    /' >&2
+                       return 1 ;;
+                esac
+                ;;
         esac
     fi
 
@@ -2613,7 +2762,7 @@ fi
 # rows under a name nobody could reproduce, instead of refusing up front.
 for arm in "${ARMS_LIST[@]}"; do
     if [ -z "$(port_of "$arm")" ]; then
-        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache)"
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache, volucer-embedded-prefork, volucer-embedded-prefork-cache)"
     fi
 done
 
