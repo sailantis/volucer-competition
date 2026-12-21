@@ -633,7 +633,7 @@ Diagnostics, kept because each one settled a question that was otherwise argued:
 |---|---|
 | `diag-split.sh` | server CPU versus PHP-worker CPU, per arm |
 | `diag-transport.sh` | what the socket transport costs, and whether it is a round trip or a copy |
-| `diag-profile.sh` | `perf record` on the server process, flat symbol report |
+| `diag-profile.sh` | `perf record`/`perf stat` on the server process, per-arm (`P`, `T`, `R`, `S` volucer→Swoole, `N` nginx→Swoole, `A` volucer-attach, `F` nginx+php-fpm), flat symbol report plus front/origin CPU per request, rps and p99 |
 | `diag-slots.sh` | the pool's own slot-wait histogram against the client's p99 |
 | `diag-checksum.sh` | what the checksum cost, in CPU per request, across three builds |
 | `diag-fpm-memory.sh` | per-child PSS vs RSS vs private: is opcache shared or copied? |
