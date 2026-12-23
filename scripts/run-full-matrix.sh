@@ -2,9 +2,10 @@
 # The published matrix: 12/32/64/96 workers, four endpoints, five rounds.
 #
 # Arms: attach (+ cache), prefork (+ cache), Swoole behind Volucer (+ cache),
-# RoadRunner, FrankenPHP, nginx + php-fpm (plain and fastcgi_cache), and nginx
-# in front of Swoole BASE (plain and proxy_cache).
-# The matrix runs with `wrk` on the
+# RoadRunner, FrankenPHP, nginx + php-fpm (plain and fastcgi_cache), nginx
+# in front of Swoole BASE (plain and proxy_cache), the volucer embedded arms
+# (worker and per-request modes, uncached and cached), and ePHPm (per_request
+# and worker). The matrix runs with `wrk` on the
 # separate client VM (CLIENT_SSH, client -> network -> server), so the numbers
 # are lower than earlier same-host runs but include the network and leave the
 # server's cores to the server.
@@ -18,6 +19,13 @@
 # and w=12 stalls to 0 requests); `rr` peaks at 32 (and 96 costs 2.4 GiB PSS);
 # `fpm-cache` peaks at 32. The cache arms, including `fpm-cache`, take the same
 # bypass mix (15 % of requests hit php-fpm; 85 % are cache hits).
+#
+# The embedded/ePHPm arms were swept on their own (echo + items-fast, c=128/256):
+# `volucer-embedded` peaks at 12 lanes, `volucer-embedded-cache` at 8,
+# `volucer-embedded-prefork` and its cache twin at 10 processes,
+# `volucer-embedded-per-request` at 12-16 lanes and its prefork twin at 12-16
+# processes, `ephpm-per-request` at 16-24 threads (still rising at 24 on
+# /items-fast) and `ephpm-worker` at 16-24 (flat beyond).
 #
 # INI_SCAN_DIR is deliberately NOT set: the host's PHP 8.5 SAPI conf.d already
 # loads JIT (99-jit.ini) and has no xdebug/psr, and overriding the scan dir with
@@ -39,10 +47,10 @@ cd "$HOME/volucer-competition" || exit 1
 rm -rf "$HOME/matrix-warm-modes"
 
 BIN="${BIN:-$HOME/volucer/target/release/volucer}" \
-ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache \
+ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache,volucer-embedded,volucer-embedded-cache,volucer-embedded-prefork,volucer-embedded-prefork-cache,volucer-embedded-per-request,volucer-embedded-prefork-per-request,ephpm-per-request,ephpm-worker \
 ENDPOINTS="/echo,/,/api/items-fast,/items-fast" \
 WORKERS_LIST=12,32,64,96 \
-ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32" \
+ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32;volucer-embedded=12;volucer-embedded-cache=8;volucer-embedded-prefork=10;volucer-embedded-prefork-cache=10;volucer-embedded-per-request=12,16;volucer-embedded-prefork-per-request=12,16;ephpm-per-request=16,24;ephpm-worker=16,24" \
 CHILDREN_LIST="12,32,64" \
 CONC=64,128,256,384 \
 OPCACHE_MODES=on \

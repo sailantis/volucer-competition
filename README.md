@@ -121,6 +121,43 @@ count; nginx uses the same `NGINX_WORKERS` setting as the `fpm` arms.
 `ARMS=...` but are no longer in the default matrix; the default `ARMS` is the twelve
 above.
 
+### Embedded, per-request and ePHPm arms
+
+These four are opt-in (`ARMS=...`) and are not in the default list. They exist to put
+the in-process interpreters and the cold model of one server on the same tables:
+
+| arm | server | model | needs |
+|---|---|---|---|
+| `volucer-embedded-per-request` | volucer `embedded_language`, `mode = "per_request"` | cold — full PHP lifecycle per request, interpreter in-process | `EMBEDDED_MODULE` |
+| `volucer-embedded-prefork-per-request` | volucer `embedded_prefork`, `mode = "per_request"` | cold — per-request lifecycle, NTS interpreter per forked worker | `EMBEDDED_PREFORK_MODULE` |
+| `ephpm-per-request` | ePHPm `mode = "per_request"` | cold — one PHP thread per in-flight request | `EPHPM` binary |
+| `ephpm-worker` | ePHPm `mode = "worker"` | warm — boots `public/ephpm-worker.php` once per worker | `EPHPM` binary |
+
+The two `volucer-embedded*-per-request` arms are the same backends as
+`volucer-embedded` / `volucer-embedded-prefork` with `mode = "per_request"`: no
+`entrypoint` is set, the script comes from each request's `SCRIPT_FILENAME` through
+the front controller (`public/index.php`), and the framework boot is paid per request.
+The harness proves the mode from `volucer check` (`per_request` in the resolved
+configuration and `per-request reset: yes`) rather than assuming it.
+
+`ephpm-per-request` and `ephpm-worker` put ePHPm in front of the same application:
+`workers` in the table is ePHPm's `[php] concurrency` (PHP threads in one process).
+`ephpm-worker` boots `public/ephpm-worker.php` once per worker and loops on
+`\Ephpm\Worker\take_request()`; `max_requests = 0` disables ePHPm's 10 000-request
+recycle. ePHPm has no HTTP cache, so neither has a cached twin. The effective OPcache
+mode and JIT mode are read back per cell: for `ephpm-per-request` and the two
+`-per-request` embedded arms from a probe request (`/bench-ini-probe.php`, a non-dot
+name because ePHPm's dotfile gate and volucer's router refuse dot-paths before PHP),
+for `ephpm-worker` from the worker's boot line in its log. ePHPm's segment sizes are
+pinned to PHP's own defaults (128 MB / 8 MB / 10000 files) — the same values the
+NTS/FPM arms get from the host's conf.d — rather than its serve-mode autotune.
+
+```bash
+ARMS=volucer-embedded-per-request,volucer-embedded-prefork-per-request,ephpm-per-request,ephpm-worker \
+  WORKERS_LIST=12 CONC=64,128,256,384 ENDPOINTS=/echo,/,/api/items-fast,/items-fast \
+  OPCACHE_MODES=on ROUNDS=2 DUR=3s bash scripts/matrix.sh
+```
+
 ### Cache storage: disk by default, memory as a twin
 
 The default Volucer cache arms (`volucer-attach-cache`, `volucer-prefork-cache`,
@@ -590,6 +627,8 @@ than waiting.
 ```
 BenchApp.php            the application: bootstrap once, dispatch, cleanup
 public/index.php        the COLD entry point (the cold arms)
+public/ephpm-worker.php the WARM entry point (ePHPm worker arm)
+embedded-worker.php     the WARM entry point (volucer embedded arms)
 worker.php              the WARM entry point (volucer warm arms)
 roadrunner-worker.php   the WARM entry point (RoadRunner)
 frankenphp-worker.php   the WARM entry point (FrankenPHP), PHP embedded in the server

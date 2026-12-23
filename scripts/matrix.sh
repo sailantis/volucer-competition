@@ -50,6 +50,10 @@
 #     volucer-embedded-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork volucer `embedded_prefork` (no hop, NTS interpreter per forked worker)
 #     volucer-embedded-prefork-cache same backend + HTTP cache, memory driver (per worker)
+#     volucer-embedded-per-request volucer `embedded_language`, mode = per_request (full lifecycle per request)
+#     volucer-embedded-prefork-per-request volucer `embedded_prefork`, mode = per_request
+#     ephpm-per-request ePHPm `per_request` (one ZTS process, `concurrency` threads)
+#     ephpm-worker     ePHPm `worker` (same process and threads, one boot per worker)
 #
 # `volucer-embedded` needs a PHP interpreter module (EMBEDDED_MODULE, default
 # `$HOME/volucer-php-plugin/target/release/libvolucer_php.so`) built against a
@@ -70,7 +74,19 @@
 #
 # Its `ini` block is the only php.ini the engine sees, so the JIT mode there
 # must match what the NTS arms get from the host's conf.d; assert_mode_live
-# reads both back and refuses a run where they differ.
+# reads both back and refuses a run where they differ. The two `-per-request`
+# arms are the same backends in `mode = "per_request"`: each HTTP request runs a
+# full PHP request lifecycle and executes the script its URL names (through the
+# front controller), so the framework boot is paid per request and that mode is
+# measured next to the resident `mode = "worker"` one.
+#
+# `ephpm-per-request` and `ephpm-worker` put ePHPm itself in front of the same
+# application: one process with a PHP thread pool whose size is `concurrency`
+# (the `workers` column). `ephpm-worker` boots the application once per worker
+# (`public/ephpm-worker.php`, the entrypoint); `ephpm-per-request` runs
+# `public/index.php` per request. ePHPm has no HTTP cache, so these two have no
+# cached twin. They need the ephpm binary (EPHPM, default
+# `$HOME/ephpm-dist/ephpm` when present) and are opt-in, not in default ARMS.
 #
 # The default ARMS is the measured matrix:
 # volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
@@ -222,6 +238,8 @@
 #   CACHE_BYPASS_EVERY  legacy 1-in-N spelling; if set it wins and
 #                 is converted to the nearest integer percentage.
 #   BIN / RR / FP volucer, RoadRunner, FrankenPHP binaries
+#   EPHPM         ePHPm binary, needed only for the `ephpm-*` arms
+#                 [default: $HOME/ephpm-dist/ephpm if present]
 #   PHP / PHP_CGI / PHP_FPM  the interpreter, per SAPI    [distro default]
 #   INI_SCAN_DIR  PHP_INI_SCAN_DIR for every PHP process  [unset]
 #                 Lets a run exclude a conf.d entry without
@@ -278,6 +296,13 @@ ROOT="${ROOT:-$(dirname "$SCRIPT_DIR")}"
 BIN="${BIN:-$HOME/volucer-bench/target/release/volucer}"
 RR="${RR:-$HOME/bin/rr}"
 FP="${FP:-$HOME/bin/frankenphp}"
+# The ephpm binary for the `ephpm-*` arms. It is not on PATH on the benchmark rig
+# (it lives beside the checkout), so a private build is preferred when present.
+EPHPM="${EPHPM:-}"
+if [ -z "$EPHPM" ]; then
+    if [ -x "$HOME/ephpm-dist/ephpm" ]; then EPHPM="$HOME/ephpm-dist/ephpm"
+    else EPHPM="$(command -v ephpm || true)"; fi
+fi
 PHP="${PHP:-$(command -v php || true)}"
 PHP_CGI="${PHP_CGI:-$(command -v php-cgi || true)}"
 # `PHP_FPM` is matched to the CLI major.minor when the caller did not name one,
@@ -523,6 +548,13 @@ PORT_EC=$((PORT_BASE + 29))
 # The embedded_prefork arms: the same rule, one port each (uncached and cached).
 PORT_EP=$((PORT_BASE + 30))
 PORT_EPC=$((PORT_BASE + 31))
+# The per-request embedded arms and the ePHPm arms: one port each, same rule.
+PORT_EPR=$((PORT_BASE + 32))
+PORT_EPPR=$((PORT_BASE + 33))
+PORT_EM=$((PORT_BASE + 34))
+PORT_EMW=$((PORT_BASE + 35))
+# One past the last port above, so the preflight and teardown checks cover every arm.
+PORT_RANGE_END=$((PORT_BASE + 36))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -542,6 +574,14 @@ fail() { echo "FATAL: $*" >&2; exit 1; }
 [ -n "$PHP_CGI" ] || fail "no php-cgi on PATH"
 [ -n "$PHP_FPM" ] || fail "no php-fpm on PATH"
 [ -n "$NGINX" ] || fail "no nginx on PATH"
+# The ephpm binary is a prerequisite of the ephpm arms only, and it is not on
+# PATH on this host: failing here keeps a run that names an ephpm arm from
+# recording FAIL rows for a binary that was never there.
+case ",$ARMS," in
+    *,ephpm-per-request,*|*,ephpm-worker,*)
+        [ -n "$EPHPM" ] && [ -x "$EPHPM" ] ||
+            fail "no ephpm binary at '${EPHPM:-<unset>}' (the ephpm-* arms need it; set EPHPM)" ;;
+esac
 case "$SERVER_THREADS" in
     '') ;;
     *[!0-9]*) fail "SERVER_THREADS must be a positive integer or empty (got '$SERVER_THREADS')" ;;
@@ -567,11 +607,11 @@ fi
 # processes this run started.
 check_ports_free() {
     local bound
-    bound="$(ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" '
+    bound="$(ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" -v end="$PORT_RANGE_END" '
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 30) print $4
+            if (port >= base && port < end) print $4
         }')"
     [ -z "$bound" ] && return 0
     echo "FATAL: a listener is already bound on the benchmark port range (base $PORT_BASE):" >&2
@@ -966,11 +1006,11 @@ stop_arm() {
 wait_port_free() {
     local i bound
     for i in $(seq 1 60); do
-        bound="$(ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" '
+        bound="$(ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" -v end="$PORT_RANGE_END" '
             NR > 1 {
                 port = $4
                 sub(/.*:/, "", port)
-                if (port >= base && port < base + 30) n++
+                if (port >= base && port < end) n++
             }
             END { print n + 0 }')"
         [ "$bound" = "0" ] && return 0
@@ -978,11 +1018,11 @@ wait_port_free() {
     done
     echo "  LISTENERS: $bound benchmark port(s) still bound after teardown (base $PORT_BASE)" \
         | tee -a "$META" >&2
-    ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" '
+    ss -ltn 2>/dev/null | awk -v base="$PORT_BASE" -v end="$PORT_RANGE_END" '
         NR > 1 {
             port = $4
             sub(/.*:/, "", port)
-            if (port >= base && port < base + 32) print "    " $4
+            if (port >= base && port < end) print "    " $4
         }' >&2
     return 1
 }
@@ -1103,9 +1143,10 @@ proc_kind() { # arm
         volucer-prefork|volucer-prefork-cache|volucer-prefork-cache-memory)  echo "slots+children" ;;
         volucer-attach|volucer-attach-cache|volucer-attach-cache-memory)    echo "connections" ;;
         fpm|fpm-cache)    echo "fpm-children" ;;
-        volucer-embedded|volucer-embedded-cache) echo "lanes" ;;
-        volucer-embedded-prefork|volucer-embedded-prefork-cache) echo "processes" ;;
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request) echo "lanes" ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request) echo "processes" ;;
         frankenphp)       echo "threads" ;;
+        ephpm-per-request|ephpm-worker) echo "threads" ;;
         nginx-swoole|nginx-swoole-cache) echo "processes" ;;
         *)                echo "processes" ;;
     esac
@@ -1170,10 +1211,12 @@ php_processes() { # arm workers children
         nginx-swoole|nginx-swoole-cache) echo $(( $2 )) ;;
         # The embedded interpreter is one process with `lanes` interpreter threads;
         # the count that matters for the cap is the lanes.
-        volucer-embedded|volucer-embedded-cache) echo $(( $2 )) ;;
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request) echo $(( $2 )) ;;
         # embedded_prefork forks `processes` workers (each one NTS interpreter); the
         # manager holds the warm engine image and is one more process.
-        volucer-embedded-prefork|volucer-embedded-prefork-cache) echo $(( $2 + 1 )) ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request) echo $(( $2 + 1 )) ;;
+        # ePHPm is one process with `concurrency` PHP threads in either mode.
+        ephpm-per-request|ephpm-worker) echo $(( $2 )) ;;
         *)               echo $(( $2 )) ;;
     esac
 }
@@ -1495,12 +1538,26 @@ EOF
 # makes the entrypoint boot once per lane and loop, so the warm model matches
 # `attach`/`worker`: the boot is paid once per lane, not per request.
 #
+# `mode = "per_request"` is the same engine with PHP's whole request lifecycle
+# run for every HTTP request: the script comes from the request's
+# `SCRIPT_FILENAME` (the front controller `index.php` under `document_root`), so
+# `entrypoint` must not be set and `embedded-worker.php` never runs. The cold
+# lifecycle the `fpm` and `spawn_cgi` arms pay per request is paid here too —
+# inside the server process, with no socket hop.
+#
 # The per-request `opcache=off` mode is written into the `ini` block, because
 # there is no wrapper process to pass `-d` to — the engine is started with these
 # lines and never sees an ini change afterwards. `opcache.enable=1` is the
 # *system* directive here (embed SAPI), not the CLI spelling.
-cfg_volucer_embedded() { # file port workers mode [cache|plain] [disk_path]
-    local cache_mode="${5:-plain}" disk_path="${6:-}"
+cfg_volucer_embedded() { # file port workers opcache_mode [cache|plain] [disk_path] [worker|per_request]
+    local cache_mode="${5:-plain}" disk_path="${6:-}" serve_mode="${7:-worker}"
+    local mode_block
+    if [ "$serve_mode" = "per_request" ]; then
+        mode_block='mode = "per_request"'
+    else
+        mode_block="mode = \"worker\"
+entrypoint = \"$ROOT/embedded-worker.php\""
+    fi
     local oc jit_ini ini_log
     oc=$([ "$4" = "on" ] && echo 1 || echo 0)
     if [ "$4" = "on" ]; then
@@ -1539,8 +1596,7 @@ kind = "embedded_language"
 module = "$EMBEDDED_MODULE"
 request_timeout = "30s"
 lanes = $3
-mode = "worker"
-entrypoint = "$ROOT/embedded-worker.php"
+$mode_block
 
 ini = '''
 opcache.enable=$oc
@@ -1566,8 +1622,19 @@ EOF
 # The `ini` block is the only php.ini the engine sees, exactly as for
 # `embedded_language`, so the JIT mode is written here and read back by
 # `assert_mode_live` from the same per-cell log sink.
-cfg_volucer_embedded_prefork() { # file port workers mode [cache|plain] [disk_path]
-    local cache_mode="${5:-plain}" disk_path="${6:-}"
+#
+# `mode = "per_request"` runs a full PHP request lifecycle per HTTP request in
+# each forked worker (the script resolved through the front controller), with no
+# `entrypoint`; see `cfg_volucer_embedded` for the same mode on the ZTS engine.
+cfg_volucer_embedded_prefork() { # file port workers opcache_mode [cache|plain] [disk_path] [worker|per_request]
+    local cache_mode="${5:-plain}" disk_path="${6:-}" serve_mode="${7:-worker}"
+    local mode_block
+    if [ "$serve_mode" = "per_request" ]; then
+        mode_block='mode = "per_request"'
+    else
+        mode_block="mode = \"worker\"
+entrypoint = \"$ROOT/embedded-worker.php\""
+    fi
     local oc jit_ini ini_log
     oc=$([ "$4" = "on" ] && echo 1 || echo 0)
     if [ "$4" = "on" ]; then
@@ -1604,8 +1671,7 @@ kind = "embedded_prefork"
 module = "$EMBEDDED_PREFORK_MODULE"
 request_timeout = "30s"
 processes = $3
-mode = "worker"
-entrypoint = "$ROOT/embedded-worker.php"
+$mode_block
 
 ini = '''
 opcache.enable=$oc
@@ -1616,6 +1682,95 @@ date.timezone=UTC
 display_errors=0
 error_log=$ini_log
 '''$cache
+EOF
+}
+
+# The `[server.tls]` table ePHPm carries when TLS=on. Same certificate as every
+# other arm (the harness generates one per run); the key names are ePHPm's
+# (`cert`/`key`, not `certificate`/`key`).
+ephpm_tls_block() {
+    [ "$TLS" = "on" ] || return 0
+    printf '\n[server.tls]\ncert = "%s"\nkey = "%s"\n' "$TLS_CERT" "$TLS_KEY"
+}
+
+# The `[php]` block ePHPm's arms share, in either mode.
+#
+# `concurrency` is the PHP thread count (the row's `workers` column).
+# `opcache.enable` is set through `ini_overrides` rather than a table key
+# because it is the switch the opcache axis varies and ePHPm has no per-mode
+# opcache switch; the probe reads the effective value back per cell.
+#
+# The segment sizes are pinned to PHP's own defaults (128 MB / 8 MB / 10000
+# files) — the same values the NTS/FPM arms get from the host's php.ini and the
+# embedded arms from their `ini` block — so ePHPm's serve-mode autotune (which
+# would pick 512 MB / 32 MB / 20000 on this host) does not hand one arm a
+# different OPcache size than every other arm in the same table.
+#
+# `env_allowlist` widens ePHPm's scrubbed environment by `BENCH_BARE`, because
+# the other arms' SAPIs pass the harness environment through and the bare-mode
+# diagnostic reads `BENCH_BARE` from `getenv()`.
+cfg_ephpm_php_block() { # mode concurrency oc jit
+    local mode="$1" concurrency="$2" oc="$3" jit="$4"
+    cat <<EOF
+
+[php]
+mode = "$mode"
+concurrency = $concurrency
+memory_limit = "512M"
+opcache_memory_consumption = 128
+opcache_interned_strings_buffer = 8
+opcache_max_accelerated_files = 10000
+opcache_validate_timestamps = false
+opcache_jit = "$jit"
+opcache_jit_buffer_size = 64
+ini_overrides = [["opcache.enable", "$oc"]]
+env_allowlist = ["PATH", "TZ", "LANG", "LC_*", "BENCH_BARE"]
+EOF
+}
+
+# `ephpm-per-request`: ePHPm's default mode — one PHP thread per in-flight
+# request, `public/index.php` (the front controller) executed with a full
+# request lifecycle each time. That is the same cold model the `fpm` arm runs,
+# inside ePHPm's own process with no socket hop.
+cfg_ephpm_per_request() { # file port workers opcache_mode
+    local oc jit
+    oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    jit=$([ "$4" = "on" ] && echo tracing || echo disable)
+    cat > "$1" <<EOF
+# ePHPm: per-request mode, one PHP thread per request, no hop.
+[server]
+listen = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"
+index_files = ["index.php"]$(ephpm_tls_block)
+EOF
+    cfg_ephpm_php_block per_request "$3" "$oc" "$jit" >> "$1"
+}
+
+# `ephpm-worker`: ePHPm's resident worker mode — `concurrency` workers that each
+# boot `public/ephpm-worker.php` once and then loop over
+# `\Ephpm\Worker\take_request()`, the same warm model as `volucer-embedded`
+# (worker mode). `max_requests = 0` disables ePHPm's default 10 000-request
+# recycle, matching `max_requests = 0` / `pm.max_requests = 0` on every other arm.
+#
+# ePHPm resolves the worker script under `document_root`, so the script lives in
+# `public/` with the front controller and requires the app as `dirname(__DIR__)`.
+cfg_ephpm_worker() { # file port workers opcache_mode
+    local oc jit
+    oc=$([ "$4" = "on" ] && echo 1 || echo 0)
+    jit=$([ "$4" = "on" ] && echo tracing || echo disable)
+    cat > "$1" <<EOF
+# ePHPm: resident worker mode, one boot per worker, no hop.
+[server]
+listen = "$SERVER_BIND:$2"
+document_root = "$ROOT/public"
+index_files = ["index.php"]$(ephpm_tls_block)
+EOF
+    cfg_ephpm_php_block worker "$3" "$oc" "$jit" >> "$1"
+    cat >> "$1" <<EOF
+
+[php.worker]
+script = "ephpm-worker.php"
+max_requests = 0
 EOF
 }
 
@@ -2002,6 +2157,22 @@ start_arm() { # arm workers mode
             cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPC" "$n" "$mode" cache
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
+        volucer-embedded-per-request)
+            cfg_volucer_embedded "$CFG/$arm-$n-$mode.toml" "$PORT_EPR" "$n" "$mode" plain "" per_request
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-embedded-prefork-per-request)
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPPR" "$n" "$mode" plain "" per_request
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        ephpm-per-request)
+            cfg_ephpm_per_request "$CFG/$arm-$n-$mode.toml" "$PORT_EM" "$n" "$mode"
+            start_bg "$LOG/$arm-$n-$mode.log" "$EPHPM" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        ephpm-worker)
+            cfg_ephpm_worker "$CFG/$arm-$n-$mode.toml" "$PORT_EMW" "$n" "$mode"
+            start_bg "$LOG/$arm-$n-$mode.log" "$EPHPM" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
         volucer-attach-cache|volucer-attach-cache-memory)
             local cache_port="$PORT_AC" disk_path=""
             if [ "$arm" = "volucer-attach-cache-memory" ]; then
@@ -2139,6 +2310,10 @@ port_of() {
         volucer-embedded-cache) echo "$PORT_EC" ;;
         volucer-embedded-prefork) echo "$PORT_EP" ;;
         volucer-embedded-prefork-cache) echo "$PORT_EPC" ;;
+        volucer-embedded-per-request) echo "$PORT_EPR" ;;
+        volucer-embedded-prefork-per-request) echo "$PORT_EPPR" ;;
+        ephpm-per-request) echo "$PORT_EM" ;;
+        ephpm-worker) echo "$PORT_EMW" ;;
     esac
 }
 
@@ -2181,6 +2356,48 @@ assert_tls_live() { # arm workers mode
     esac
 }
 
+# ePHPm's log is written by a tracing subscriber that styles field names with
+# ANSI escapes even when redirected to a file, so a line cannot be matched on
+# its text until the escapes are gone: `mode="worker"` arrives as
+# `\e[3mmode\e[0m\e[2m=\e[0m"worker"`.
+strip_ansi() {
+    sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g'
+}
+
+# The effective JIT mode a line reported by an engine with its own php.ini must
+# equal the one the NTS wrapper resolved from the host's conf.d.
+#
+# **The JIT mode is part of the claim.** The NTS arms take `opcache.jit` from
+# the host's conf.d; the embedded engines and ePHPm are started from a config's
+# `ini` block/keys and never see that file. A run that gave one arm a weaker mode
+# (the embedded arm once ran `function` while everyone else ran `tracing`)
+# compares a JIT setting, not a server — so the effective mode is read back and
+# refused when it differs from what the NTS wrapper reports. `$3` is the text
+# carrying `jit=... jit_on=... jit_kind=...` (the embedded worker's `error_log`
+# line, or the probe's response body).
+assert_jit_matches_nts() { # arm mode text
+    local arm="$1" mode="$2" text="$3"
+    [ "$mode" = "on" ] || return 0
+    local jit eon ekind wjit won wkind
+    jit="$(printf '%s' "$text" | grep -oE 'jit=[^ ]+' | cut -d= -f2)"
+    eon="$(printf '%s' "$text" | grep -oE 'jit_on=[^ ]+' | cut -d= -f2)"
+    ekind="$(printf '%s' "$text" | grep -oE 'jit_kind=[^ ]+' | cut -d= -f2)"
+    wjit="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f1)"
+    won="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f2)"
+    wkind="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f3)"
+    if [ -z "$eon" ]; then
+        echo "  mode check [$arm/$mode]: FAILED - no jit line to compare (got '${text}')" |
+            tee -a "$META" >&2
+        return 1
+    fi
+    if [ "$eon" != "$won" ] || { [ "$won" = "true" ] && [ "$ekind" != "$wkind" ]; }; then
+        echo "  mode check [$arm/$mode]: FAILED - jit mismatch: arm $jit on=$eon kind=$ekind, NTS wrapper $wjit on=$won kind=$wkind" |
+            tee -a "$META" >&2
+        return 1
+    fi
+    return 0
+}
+
 # ---------------------------------------------------------------------------
 # Prove the opcache mode INSIDE the running server.
 #
@@ -2194,6 +2411,56 @@ assert_mode_live() { # arm workers mode
     local arm="$1" n="$2" mode="$3" want active log
     want=$([ "$mode" = "on" ] && echo 1 || echo 0)
     case "$arm" in
+        ephpm-worker)
+            # The worker logs its effective ini when it boots (one line per
+            # worker, before the request loop), the same way the embedded worker
+            # mode does. The probe path cannot be used here: in worker mode ePHPm
+            # hands the request to the worker loop instead of running the script
+            # it names, so the probe would never execute as a PHP script.
+            log="$LOG/$arm-$n-$mode.log"
+            local line clean
+            clean="$(strip_ansi < "$log" 2>/dev/null)"
+            line="$(printf '%s\n' "$clean" | grep -oE '\[ephpm-worker\].*' | head -1)"
+            active="$(printf '%s' "$line" | grep -oE 'opcache=(true|false)' | cut -d= -f2)"
+            if [ -z "$active" ]; then
+                echo "  mode check [$arm/$mode]: FAILED - the ephpm worker logged no ini line" |
+                    tee -a "$META" >&2
+                return 1
+            fi
+            if [ "$active" != "$([ "$want" = "1" ] && echo true || echo false)" ]; then
+                echo "  mode check [$arm/$mode]: FAILED - the ephpm worker reports opcache=$active" |
+                    tee -a "$META" >&2
+                return 1
+            fi
+            assert_jit_matches_nts "$arm" "$mode" "$line"
+            ;;
+        ephpm-per-request|volucer-embedded-per-request|volucer-embedded-prefork-per-request)
+            # These three run PHP's own request lifecycle per request, so there is
+            # no resident worker to log its ini at boot: the effective mode is
+            # asked of a probe script through the live listener instead - the same
+            # question `fpm` asks, over the same probe file. ePHPm's dotfile gate
+            # returns 403 for the dot-named probe, so the probe is reached under
+            # the non-dot name `bench-ini-probe.php`, which only exists while the
+            # run goes and is removed by the trap.
+            local body probe_port
+            probe_port="$(port_of "$arm")"
+            body="$(curl -sS $(probe_curl_flags) --max-time 20 "$(probe_url "$probe_port" /bench-ini-probe.php)" 2>/dev/null)"
+            case "$body" in
+                *"active=1"*) active=1 ;;
+                *"active=0"*) active=0 ;;
+                *)
+                    echo "  mode check [$arm/$mode]: FAILED - the probe returned '$body'" |
+                        tee -a "$META" >&2
+                    return 1
+                    ;;
+            esac
+            if [ "$active" != "$want" ]; then
+                echo "  mode check [$arm/$mode]: FAILED - the server reports active=$active" |
+                    tee -a "$META" >&2
+                return 1
+            fi
+            assert_jit_matches_nts "$arm" "$mode" "$body"
+            ;;
         volucer-embedded|volucer-embedded-cache|volucer-embedded-prefork|volucer-embedded-prefork-cache)
             log="$LOG/$arm-$n-$mode-ini.log"
             local line
@@ -2209,27 +2476,7 @@ assert_mode_live() { # arm workers mode
                     tee -a "$META" >&2
                 return 1
             fi
-            # **The JIT mode is part of the claim.** The NTS arms take
-            # `opcache.jit` from the host's conf.d; this engine is started from
-            # the `ini` block and never sees that file. A run that gave the
-            # embedded arm a weaker mode (it once ran `function` while everyone
-            # else ran `tracing`) compares a JIT setting, not a server — so the
-            # effective mode is read back and refused when it differs from what
-            # the NTS wrapper reports.
-            if [ "$mode" = "on" ]; then
-                local ejit eon ekind wjit won wkind
-                ejit="$(printf '%s' "$line" | grep -oE 'jit=[^ ]+' | cut -d= -f2)"
-                eon="$(printf '%s' "$line" | grep -oE 'jit_on=[^ ]+' | cut -d= -f2)"
-                ekind="$(printf '%s' "$line" | grep -oE 'jit_kind=[^ ]+' | cut -d= -f2)"
-                wjit="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f1)"
-                won="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f2)"
-                wkind="$(printf '%s' "${WRAPPER_JIT:-}" | cut -d'|' -f3)"
-                if [ "$eon" != "$won" ] || { [ "$won" = "true" ] && [ "$ekind" != "$wkind" ]; }; then
-                    echo "  mode check [$arm/$mode]: FAILED - jit mismatch: embedded $ejit on=$eon kind=$ekind, NTS wrapper $wjit on=$won kind=$wkind" |
-                        tee -a "$META" >&2
-                    return 1
-                fi
-            fi
+            assert_jit_matches_nts "$arm" "$mode" "$line"
             ;;
         frankenphp)
             log="$LOG/$arm-$n-$mode.log"
@@ -2283,11 +2530,13 @@ assert_arm_shape() { # arm workers mode children
     local arm="$1" n="$2" mode="$3" children="$4"
     case "$arm" in
         volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|volucer-attach-cache-memory|volucer-prefork-cache-memory|swoole-upstream|swoole-upstream-cache|swoole-upstream-cache-memory) ;;
-        volucer-embedded|volucer-embedded-cache)
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request)
             # The arm's claim is that the interpreter runs in this process as
-            # `lanes` threads, in worker mode. A config that silently fell back to
-            # another backend would still answer 200.
-            local ecfg="$CFG/$arm-$n-$mode.toml" eout
+            # `lanes` threads, in worker mode (or, for `-per-request`, in
+            # per_request mode with a full lifecycle per request). A config that
+            # silently fell back to another backend would still answer 200.
+            local ecfg="$CFG/$arm-$n-$mode.toml" eout want_mode="worker" want_reset="no (application-scoped worker)"
+            [ "$arm" = "volucer-embedded-per-request" ] && { want_mode="per_request"; want_reset="yes (reset by the backend, per request)"; }
             eout="$("$BIN" check -c "$ecfg" 2>&1)"
             case "$eout" in
                 *"app: embedded-language (default)"*) ;;
@@ -2295,29 +2544,43 @@ assert_arm_shape() { # arm workers mode children
                    echo "$eout" | sed -n '/backends:/,/routes:/p' | sed 's/^/    /' >&2
                    return 1 ;;
             esac
+            case "$eout" in
+                *"per-request reset: $want_reset"*) ;;
+                *) echo "  shape check [$arm]: check does not report per-request reset: $want_reset" | tee -a "$META" >&2
+                   echo "$eout" | grep -i 'per-request reset' | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
             if ! grep -qF "lanes = $n" "$ecfg"; then
                 echo "  shape check [$arm]: config does not set lanes = $n" | tee -a "$META" >&2
                 grep -E '^lanes =' "$ecfg" | sed 's/^/    /' >&2
                 return 1
             fi
-            if ! grep -qF 'mode = "worker"' "$ecfg"; then
-                echo "  shape check [$arm]: config is not in worker mode" | tee -a "$META" >&2
+            if ! grep -qF "mode = \"$want_mode\"" "$ecfg"; then
+                echo "  shape check [$arm]: config is not in $want_mode mode" | tee -a "$META" >&2
                 grep -E '^mode =' "$ecfg" | sed 's/^/    /' >&2
                 return 1
             fi
             ;;
-        volucer-embedded-prefork|volucer-embedded-prefork-cache)
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request)
             # The arm's claim is that NTS workers were forked and each runs the
-            # front-end itself, in worker mode, with `processes` equal to the
-            # swept count. A config that fell back to embedded_language would
-            # still answer 200, so both the backend name and the counts are read
-            # back from `volucer check` rather than assumed.
-            local pcfg="$CFG/$arm-$n-$mode.toml" pout
+            # front-end itself, in worker mode (or per_request for the
+            # `-per-request` shape), with `processes` equal to the swept count. A
+            # config that fell back to embedded_language would still answer 200,
+            # so both the backend name and the counts are read back from
+            # `volucer check` rather than assumed.
+            local pcfg="$CFG/$arm-$n-$mode.toml" pout want_mode="worker" want_reset="no (application-scoped worker)"
+            [ "$arm" = "volucer-embedded-prefork-per-request" ] && { want_mode="per_request"; want_reset="yes (reset by the backend, per request)"; }
             pout="$("$BIN" check -c "$pcfg" 2>&1)"
             case "$pout" in
                 *"app: embedded-prefork (default)"*) ;;
                 *) echo "  shape check [$arm]: the default backend is not embedded-prefork:" | tee -a "$META" >&2
                    echo "$pout" | sed -n '/backends:/,/routes:/p' | sed 's/^/    /' >&2
+                   return 1 ;;
+            esac
+            case "$pout" in
+                *"per-request reset: $want_reset"*) ;;
+                *) echo "  shape check [$arm]: check does not report per-request reset: $want_reset" | tee -a "$META" >&2
+                   echo "$pout" | grep -i 'per-request reset' | sed 's/^/    /' >&2
                    return 1 ;;
             esac
             case "$pout" in
@@ -2331,11 +2594,66 @@ assert_arm_shape() { # arm workers mode children
                 grep -E '^processes =' "$pcfg" | sed 's/^/    /' >&2
                 return 1
             fi
-            if ! grep -qF 'mode = "worker"' "$pcfg"; then
-                echo "  shape check [$arm]: config is not in worker mode" | tee -a "$META" >&2
+            if ! grep -qF "mode = \"$want_mode\"" "$pcfg"; then
+                echo "  shape check [$arm]: config is not in $want_mode mode" | tee -a "$META" >&2
                 grep -E '^mode =' "$pcfg" | sed 's/^/    /' >&2
                 return 1
             fi
+            ;;
+        ephpm-per-request|ephpm-worker)
+            # ePHPm is its own server with its own config language, so `volucer
+            # check` cannot describe it; the claim is read back from the config
+            # file and from the server's own log instead. The log line names the
+            # mode, the concurrency the pool actually started with, and (for
+            # worker mode) the worker script and the recycle policy - each of
+            # which is a way the arm could silently be a different shape.
+            local xcfg="$CFG/$arm-$n-$mode.toml" xlog="$LOG/$arm-$n-$mode.log"
+            local xmode="per_request" want_line
+            [ "$arm" = "ephpm-worker" ] && xmode="worker"
+            if ! grep -qF "mode = \"$xmode\"" "$xcfg"; then
+                echo "  shape check [$arm]: config does not set mode = $xmode" | tee -a "$META" >&2
+                grep -E '^mode =' "$xcfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            if ! grep -qF "concurrency = $n" "$xcfg"; then
+                echo "  shape check [$arm]: config does not set concurrency = $n" | tee -a "$META" >&2
+                grep -E '^concurrency =' "$xcfg" | sed 's/^/    /' >&2
+                return 1
+            fi
+            want_line="php execution configured mode=\"$xmode\" concurrency=$n "
+            # Matched against a variable rather than a `strip_ansi | grep -q`
+            # pipeline: `set -o pipefail` turns grep's early exit into a SIGPIPE
+            # failure of sed, which made this check fail on exactly the cells
+            # where the line WAS there.
+            local xclean
+            xclean="$(strip_ansi < "$xlog" 2>/dev/null)"
+            case "$xclean" in
+                *"$want_line"*) ;;
+                *)
+                    echo "  shape check [$arm]: the server did not report '$want_line':" | tee -a "$META" >&2
+                    printf '%s\n' "$xclean" | grep -i 'execution configured' | sed 's/^/    /' >&2
+                    return 1
+                    ;;
+            esac
+            if [ "$arm" = "ephpm-worker" ]; then
+                case "$xclean" in
+                    *recycle_policy=disabled*) ;;
+                    *)
+                        echo "  shape check [$arm]: the worker pool did not disable recycling:" | tee -a "$META" >&2
+                        printf '%s\n' "$xclean" | grep -i 'worker pool started' | sed 's/^/    /' >&2
+                        return 1
+                        ;;
+                esac
+                case "$xclean" in
+                    *"worker pool started worker_count=$n "*) ;;
+                    *)
+                        echo "  shape check [$arm]: the worker pool did not start $n workers:" | tee -a "$META" >&2
+                        printf '%s\n' "$xclean" | grep -i 'worker pool started' | sed 's/^/    /' >&2
+                        return 1
+                        ;;
+                esac
+            fi
+            return 0
             ;;
         nginx-swoole|nginx-swoole-cache)
             local ncfg="$CFG/$arm-$n-$mode.conf"
@@ -2377,7 +2695,7 @@ assert_arm_shape() { # arm workers mode children
     # already that process count.
     if [ -n "$SERVER_THREADS" ]; then
         case "$arm" in
-            volucer-embedded-prefork|volucer-embedded-prefork-cache)
+            volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request)
                 ;;
             *)
                 case "$out" in
@@ -2762,7 +3080,7 @@ fi
 # rows under a name nobody could reproduce, instead of refusing up front.
 for arm in "${ARMS_LIST[@]}"; do
     if [ -z "$(port_of "$arm")" ]; then
-        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache, volucer-embedded-prefork, volucer-embedded-prefork-cache)"
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache, volucer-embedded-prefork, volucer-embedded-prefork-cache, volucer-embedded-per-request, volucer-embedded-prefork-per-request, ephpm-per-request, ephpm-worker)"
     fi
 done
 
@@ -2788,6 +3106,9 @@ done
     # binary was built in - and a run whose binary cannot be traced to a
     # commit says so, rather than leaving the reader to assume one.
     echo "  volucer ref: $(volucer_ref)"
+    # ePHPm is another server, not another volucer shape: its version is part of
+    # the record for the same reason volucer's is.
+    [ -n "$EPHPM" ] && [ -x "$EPHPM" ] && echo "  ephpm:       $("$EPHPM" --version 2>/dev/null | head -1)"
     echo "  roadrunner:  $($RR --version 2>/dev/null | head -1)"
     echo "  frankenphp:  $($FP version 2>/dev/null | head -1)"
     echo "  app:         $ROOT"
@@ -2885,18 +3206,28 @@ if [ -n "$newest" ]; then
     sleep 3
 fi
 
-# The FPM probe file. It lives only for the duration of the run and is removed by
+# The ini probe file. It lives only for the duration of the run and is removed by
 # the trap; `public/` is otherwise untouched.
+#
+# Two names, one script: `/.bench-ini-probe.php` for the arms that reach PHP
+# through a front-end that serves dot-paths (`fpm`/`fpm-cache` through nginx),
+# and `/bench-ini-probe.php` for the per-request arms whose front-end refuses a
+# dot-path before PHP (ePHPm's static layer answers 403). The non-dot copy is
+# only read by `assert_mode_live` for those arms; no measured endpoint names it.
 cat > "$ROOT/public/.bench-ini-probe.php" <<'PROBE'
 <?php
 header('Content-Type: text/plain');
 $st = @opcache_get_status(false);
-printf("opcache_enable=%s active=%d validate=%s memory=%s\n",
+printf("opcache_enable=%s active=%d validate=%s memory=%s jit=%s jit_on=%s jit_kind=%s\n",
     ini_get('opcache.enable'), $st ? 1 : 0,
-    ini_get('opcache.validate_timestamps'), ini_get('memory_limit'));
+    ini_get('opcache.validate_timestamps'), ini_get('memory_limit'),
+    (string) ini_get('opcache.jit'),
+    (($st['jit']['on'] ?? false) ? 'true' : 'false'),
+    (string) ($st['jit']['kind'] ?? '-'));
 PROBE
+cp "$ROOT/public/.bench-ini-probe.php" "$ROOT/public/bench-ini-probe.php"
 
-cleanup_probe() { rm -f "$ROOT/public/.bench-ini-probe.php"; }
+cleanup_probe() { rm -f "$ROOT/public/.bench-ini-probe.php" "$ROOT/public/bench-ini-probe.php"; }
 trap 'stop_arm; cleanup_probe' EXIT
 
 printf 'path\tarm\tworkers\topcache\tconc\tround\tthreads\trps\tp50\tp99\terrors\tchildren\tproc_kind\n' >> "$RESULTS"

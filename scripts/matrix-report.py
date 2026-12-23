@@ -226,6 +226,10 @@ ARM_ORDER = [
     "volucer-embedded-cache",
     "volucer-embedded-prefork",
     "volucer-embedded-prefork-cache",
+    "volucer-embedded-per-request",
+    "volucer-embedded-prefork-per-request",
+    "ephpm-per-request",
+    "ephpm-worker",
 ]
 ARM_NAME = {
     "volucer-worker": "volucer worker (warm, pipe)",
@@ -251,6 +255,10 @@ ARM_NAME = {
     "volucer-embedded-cache": "volucer embedded PHP + HTTP cache (disk, hit/origin mix)",
     "volucer-embedded-prefork": "volucer embedded NTS prefork (no hop, forked workers)",
     "volucer-embedded-prefork-cache": "volucer embedded NTS prefork + HTTP cache (memory per worker, hit/origin mix)",
+    "volucer-embedded-per-request": "volucer embedded PHP, per_request mode (full lifecycle per request)",
+    "volucer-embedded-prefork-per-request": "volucer embedded NTS prefork, per_request mode",
+    "ephpm-per-request": "ePHPm per_request (one PHP thread per request)",
+    "ephpm-worker": "ePHPm worker (warm, one boot per worker)",
 }
 
 
