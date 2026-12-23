@@ -61,6 +61,15 @@
 # server process). It is opt-in and not in the default ARMS: a run that does not
 # have one must fail as a missing arm, not silently lose a row.
 #
+# The embedded arms' prerequisites are checked before anything starts: the
+# module file must exist, and `volucer version` must list the backend the arm
+# names (`embedded_language` / `embedded_prefork`). The benchmark rig carries an
+# older build in `~/volucer-bench` (0.8.0, no embedded backends) beside the
+# current checkout in `~/volucer`; a run that picked the old one up recorded a
+# cell of FAIL rows per arm instead of refusing. BIN prefers `~/volucer` and
+# falls back to `~/volucer-bench`, and a binary without the backend an arm names
+# is refused here.
+#
 # `volucer-embedded-prefork` needs a *non-thread-safe* module
 # (EMBEDDED_PREFORK_MODULE, default
 # `$HOME/volucer-php-plugin/nts/libvolucer_php.so`) built against an NTS embed
@@ -237,7 +246,9 @@
 #                 any integer percentage is exact over a run.
 #   CACHE_BYPASS_EVERY  legacy 1-in-N spelling; if set it wins and
 #                 is converted to the nearest integer percentage.
-#   BIN / RR / FP volucer, RoadRunner, FrankenPHP binaries
+#   BIN           volucer binary  [$HOME/volucer/target/release/volucer, else
+#                 $HOME/volucer-bench/target/release/volucer]
+#   RR / FP       RoadRunner, FrankenPHP binaries
 #   EPHPM         ePHPm binary, needed only for the `ephpm-*` arms
 #                 [default: $HOME/ephpm-dist/ephpm if present]
 #   PHP / PHP_CGI / PHP_FPM  the interpreter, per SAPI    [distro default]
@@ -293,7 +304,18 @@ export LC_ALL=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${ROOT:-$(dirname "$SCRIPT_DIR")}"
-BIN="${BIN:-$HOME/volucer-bench/target/release/volucer}"
+# The binary under test. The published runs build the current checkout at
+# `~/volucer`, which is what `run-full-matrix.sh` pins; `~/volucer-bench` on the
+# rig is an older 0.8.0 build without the embedded backends and is only a
+# fallback. A binary that lacks a backend an arm names is refused in the
+# preflight below, not measured as FAIL rows.
+if [ -z "${BIN:-}" ]; then
+    if [ -x "$HOME/volucer/target/release/volucer" ]; then
+        BIN="$HOME/volucer/target/release/volucer"
+    else
+        BIN="$HOME/volucer-bench/target/release/volucer"
+    fi
+fi
 RR="${RR:-$HOME/bin/rr}"
 FP="${FP:-$HOME/bin/frankenphp}"
 # The ephpm binary for the `ephpm-*` arms. It is not on PATH on the benchmark rig
@@ -581,6 +603,38 @@ case ",$ARMS," in
     *,ephpm-per-request,*|*,ephpm-worker,*)
         [ -n "$EPHPM" ] && [ -x "$EPHPM" ] ||
             fail "no ephpm binary at '${EPHPM:-<unset>}' (the ephpm-* arms need it; set EPHPM)" ;;
+esac
+# The embedded arms need a module file that exists and a binary whose
+# `version` lists the backend they run. The rig has an old build (0.8.0) beside
+# the current checkout; starting a run on it answers every embedded cell as FAIL
+# rows instead of naming the missing prerequisite. Checked here, before anything
+# starts, the same way the ephpm binary is.
+volucer_backends() {
+    "$BIN" version 2>/dev/null | sed -n 's/^[[:space:]]*backends:[[:space:]]*//p' | head -1
+}
+require_embedded_module() { # arm label module_var module_path
+    [ -n "$3" ] && [ -f "$3" ] ||
+        fail "no PHP module for the $1 arm at '${3:-<unset>}' (set $2 or build volucer-php-plugin)"
+}
+require_volucer_backend() { # arm backend
+    local backends
+    backends="$(volucer_backends)"
+    case "$backends" in
+        *"$2"*) ;;
+        *) fail "the binary at $BIN does not list $2 among its backends (got '${backends:-none}'); the $1* arms need a build with it (set BIN)" ;;
+    esac
+}
+case ",$ARMS," in
+    *,volucer-embedded,*|*,volucer-embedded-cache,*|*,volucer-embedded-per-request,*)
+        require_embedded_module "volucer-embedded" EMBEDDED_MODULE "$EMBEDDED_MODULE"
+        require_volucer_backend volucer-embedded embedded_language
+        ;;
+esac
+case ",$ARMS," in
+    *,volucer-embedded-prefork,*|*,volucer-embedded-prefork-cache,*|*,volucer-embedded-prefork-per-request,*)
+        require_embedded_module "volucer-embedded-prefork" EMBEDDED_PREFORK_MODULE "$EMBEDDED_PREFORK_MODULE"
+        require_volucer_backend volucer-embedded-prefork embedded_prefork
+        ;;
 esac
 case "$SERVER_THREADS" in
     '') ;;
