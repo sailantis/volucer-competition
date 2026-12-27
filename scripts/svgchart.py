@@ -335,8 +335,9 @@ def grouped_bars(categories: Sequence[str],
     )
 
     group_width = plot_width / max(len(categories), 1)
-    bar_gap = 5
-    bar_width = max((group_width * 0.9) / max(len(series), 1) - bar_gap, 4)
+    slot = (group_width * 0.9) / max(len(series), 1)
+    bar_gap = min(5.0, slot * 0.2)
+    bar_width = max(slot - bar_gap, 1.0)
 
     for index, category in enumerate(categories):
         group_x = pad_left + group_width * index
@@ -803,8 +804,17 @@ def _fmt_factor(value: float | None) -> str:
 def throughput_dots(rows: Sequence[Mapping], title: str = "", note: str = "",
                      unit: str = "requests per second", width: int = 960,
                      height: int | None = None,
-                     stamp: str = "", versions: str = "") -> str:
-    """A bar chart of throughput, every bar labelled with how much slower it is.
+                     stamp: str = "", versions: str = "",
+                     ascending: bool = False, value_format=None) -> str:
+    """A ranked list of horizontal bars, every bar labelled with its factor.
+
+    The chart is the same for throughput and for memory: one row per measured
+    deployment (or deployment and size), a bar from zero, a value column, and a
+    floating factor against the reference. Throughput sorts fastest first with
+    the factor as a slowdown; memory passes ``ascending=True`` with a MiB
+    ``value_format`` and sorts smallest first, where the factor is how many
+    times the reference's footprint the row is.
+
 
     The chart this replaces plotted *ratios* against a fixed reference arm.
     That answered the comparison well, but it buried the number a reader
@@ -866,7 +876,11 @@ def throughput_dots(rows: Sequence[Mapping], title: str = "", note: str = "",
     if not rows:
         return ""
 
-    ordered = sorted(rows, key=lambda row: -(row.get("rps") or 0.0))
+    if ascending:
+        ordered = sorted(rows, key=lambda row: (
+            float("inf") if row.get("rps") is None else row["rps"]))
+    else:
+        ordered = sorted(rows, key=lambda row: -(row.get("rps") or 0.0))
 
     # The left-hand columns. The name and the model are stacked, because a
     # chart row has room for a name and a model, not a sentence: the table
@@ -876,7 +890,8 @@ def throughput_dots(rows: Sequence[Mapping], title: str = "", note: str = "",
         label_width = max(label_width,
                           _approx_text_width(row.get("name", ""), NAME_SIZE),
                           _approx_text_width(row.get("model", ""), MODEL_SIZE))
-    rps_texts = [_fmt_rps(row.get("rps")) for row in ordered]
+    format_value = value_format or _fmt_rps
+    rps_texts = [format_value(row.get("rps")) for row in ordered]
     rps_width = max((_approx_text_width(text, VALUE_SIZE) for text in rps_texts),
                     default=0.0)
 
