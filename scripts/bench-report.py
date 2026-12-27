@@ -38,9 +38,9 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from svgchart import (  # noqa: E402
-    compact_bars,
     grouped_bars,
     range_bars,
+    ranked_bars,
     throughput_dots,
     write,
 )
@@ -2574,10 +2574,10 @@ HOMEPAGE_MAX_PROCESSES = 64
 # which is a fact about the framework rather than about the server, and the
 # documentation report is where the framework's own cost is the subject.
 #
-# Each route is drawn once per deployment model (`HOMEPAGE_MODELS`) as a throughput
-# chart; memory is the report's subject and stays off the landing page, where the
-# question is which server is fastest in each model rather than what each one held
-# while serving.
+# Each route is drawn once per boot model (`HOMEPAGE_MODELS`) as a throughput chart,
+# with the cached arms and the uncached arms as two sections inside it; memory is
+# the report's subject and stays off the landing page, where the question is which
+# server is fastest in each model rather than what each one held while serving.
 #
 # The order below is the page's READING order, not numeric: `/echo` is the floor,
 # then `/` for the first template, then the JSON route, then the template that reads
@@ -2602,15 +2602,15 @@ HOMEPAGE_THROUGHPUT_ENDPOINTS: tuple[str, ...] = ("/echo", "/", "/api/items-fast
 # on the machine that generated it. They are separate arguments for that reason.
 HOMEPAGE_CHART_URL = "/assets/images/volucer/benchmarks"
 
-# The card the compact charts are drawn in, in the partial's pixel space.
+# The card the ranked homepage charts are drawn in, in the partial's pixel space.
 #
-# The homepage's benchmark tiles are full-width stacked figures (one per deployment
+# The homepage's benchmark tiles are full-width stacked figures (one per boot
 # model), so the chart gets the whole column rather than half a row: the page's
 # `.container-lg` is 1140px wide and a chart drawn at 960 fits inside it at its
-# natural size without the browser shrinking its type. With eight bars the
-# auto-width rule in `compact_bars` would still fit the bars in a half-width card
-# only by drawing them at half scale, which is how the earlier five-bar chart became
-# unreadable beside a six-line caption.
+# natural size without the browser shrinking its type. A chart of up to ten bars
+# with a name and a load line each is tall, not narrow: squeezing it into a
+# half-width card would draw the labels at half scale, which is how an earlier
+# chart became unreadable beside a caption.
 HOMEPAGE_CHART_WIDTH = 960
 
 # The competition each measured route answers, and the words to describe it.
@@ -2729,8 +2729,8 @@ def endpoint_chart_name(endpoint: str) -> str:
 def endpoint_chart_title(endpoint: str, prefix: str, suffix: str = "") -> str:
     """A chart title: what is plotted, and which competition and route it is.
 
-    ``suffix`` names the deployment model when a route is drawn more than once, so
-    the four charts for one route say which model each of them ranks.
+    ``suffix`` names the boot model when a route is drawn more than once, so the
+    two charts for one route say which model each of them ranks.
     """
     title = f"{prefix} — {endpoint_chart_name(endpoint)}"
     return f"{title} · {suffix}" if suffix else title
@@ -2738,16 +2738,22 @@ def endpoint_chart_title(endpoint: str, prefix: str, suffix: str = "") -> str:
 # The product page's bar colours as (light theme, dark theme). The volucer blue is
 # the brand's; the other three keep the report's hues, lifted on a dark card.
 #
-# The volucer bars share one hue in four values: they are the same server, so a
-# second family of colour would say they were four competitors. `attach` keeps the
-# brand blue because it is the shape that wins, its cached twin takes the report's
-# darker blue, and the Swoole-origin pair takes the report's teal — a reader who
-# follows the link to the report finds each bar the colour it was on the page.
+# The volucer bars share one hue in several values: they are the same server, so a
+# second family of colour would say they were several competitors. `attach` keeps
+# the brand blue because it is the shape that wins, its cached twin takes the
+# report's darker blue, and the Swoole-origin pair takes the report's teal — a
+# reader who follows the link to the report finds each bar the colour it was on the
+# page.
+#
+# The cached and uncached arm of a pair are drawn in different shades, not the same
+# colour. They used to be separate charts, where the pair could share one; now they
+# are two sections of one chart, and one colour on two bars would read as one server
+# measured twice rather than as an origin and the cache in front of it.
 HOMEPAGE_COLOURS = {
     "volucer-attach": ("#2F87F9", "#43BDFA"),
-    "volucer-attach-cache": ("#2F87F9", "#43BDFA"),
-    "volucer-prefork": ("#1e40af", "#60a5fa"),
-    "volucer-prefork-cache": ("#1e40af", "#60a5fa"),
+    "volucer-attach-cache": ("#1e40af", "#60a5fa"),
+    "volucer-prefork": ("#c2410c", "#fb923c"),
+    "volucer-prefork-cache": ("#9a3412", "#fdba74"),
     "swoole-upstream": ("#0891b2", "#22d3ee"),
     "swoole-upstream-cache": ("#155e75", "#67e8f9"),
     "volucer-worker": ("#2563eb", "#60a5fa"),
@@ -2778,12 +2784,13 @@ HOMEPAGE_COLOURS = {
 # bar's name has to carry the program, the deployment shape and the cache layer
 # on its own.
 #
-# The label is split in three: a category under the bar (`volucer - attach`,
-# `volucer -> Swoole`, `nginx -> Swoole`), a shape line below it (`+ cache`,
-# `no cache`, `worker`), and the measurement's load under that. The split is
-# what lets the bars be told apart at a glance — the first homepage chart had
-# two bars called "swoole upstream" and "swoole + cache" without saying they
-# were served by Volucer, and four Volucer shapes are indistinguishable when
+# The label is split in two lines on the chart: the name above (`volucer -
+# attach`, `volucer -> Swoole`, `nginx -> Swoole`, with `+ cache` kept for the
+# cached arms) and a shape line below it (`unix relay`, `in-process, lanes`,
+# `forked pool`, `PHP threads`, `HTTP origin`), then the load it was measured at.
+# The split is what lets the bars be told apart at a glance — the first homepage
+# chart had two bars called "swoole upstream" and "swoole + cache" without saying
+# they were served by Volucer, and four Volucer shapes are indistinguishable when
 # every one of them is just "volucer".
 HOMEPAGE_ARM_LABELS = {
     "volucer-attach": "volucer - attach",
@@ -2847,36 +2854,51 @@ HOMEPAGE_ARM_SHAPES = {
     "ephpm-worker": "PHP threads",
 }
 
-# The four deployment models the product page compares, in reading order.
+# The two boot models the product page draws, in reading order, and the arms of
+# each split by whether a cache sits in front of the origin.
 #
 # Throughput does not rank one list of servers. A resident worker and a pool that
-# boots PHP on every request are answering different questions, and a cache in
-# front of either changes the answer again, so one top-five chart across all the
-# arms mixed four models into one ranking and made a cache look like a faster
-# server rather than a layer in front of the same server. Each route is therefore
-# drawn four times, once per model, and each chart ranks only the arms in it.
+# boots PHP on every request are answering different questions, so ranking them
+# together would put two different experiments on one axis. Each route is
+# therefore drawn once per *boot model*.
 #
 # `cold` and `per-request` name the same effect, not two of them: the harness
 # writes `cold` for the CGI and FPM pools (`spawn_cgi`, `php-fpm`) and
 # `mode = "per_request"` for the embedded and ePHPm arms, and every one of them
-# boots the application for each request. Ranking them separately would split
-# one model in two. The page calls the combined model `per-request` in the titles
-# and says `cold` beside it, so either word a reader has seen in the report finds
-# the chart.
+# boots the application for each request. Ranking them separately would split one
+# model in two. The page calls the combined model `per-request` in the titles and
+# says `cold` beside it, so either word a reader has seen in the report finds the
+# chart.
 #
-# The cache models are the cached arms only and the others are the uncached arms
-# only, so a cache never competes with the origin it sits in front of.
+# Inside one boot model the cached arms and the uncached arms are two *sections*
+# of the same chart — `HOMEPAGE_SECTIONS` below — rather than two charts: a cache
+# is a layer in front of the origin it sits behind, and a reader comparing them
+# needs to see the origin and the cache on the same axis. The sections are ranked
+# separately and read in order (cached first), so a cache never competes with the
+# origin it sits in front of; the chart's one reference line is the fastest arm
+# anywhere in it.
+#
+# `cache` and `uncached` are a partition of `COMPARISON_ARMS` across both models
+# together, which a test asserts: a new arm cannot be quietly ranked in two places
+# or in none.
 #
 # A run that measured fewer arms or fewer routes still draws: unmeasured arms are
-# simply absent from the ranking, and a model left with fewer than two measured
-# arms draws no chart rather than a chart of one bar.
+# simply absent from the ranking, and a boot model left with fewer than two
+# measured arms draws no chart rather than a chart of one bar.
 HOMEPAGE_MODELS: tuple[dict, ...] = (
     {
         "key": "warm",
         "label": "warm",
         "heading": "Warm",
         "mode": "PHP boots once per worker",
-        "arms": (
+        "cache": (
+            "volucer-attach-cache",
+            "volucer-embedded-cache",
+            "volucer-embedded-prefork-cache",
+            "swoole-upstream-cache",
+            "nginx-swoole-cache",
+        ),
+        "uncached": (
             "volucer-attach",
             "volucer-embedded",
             "volucer-embedded-prefork",
@@ -2890,24 +2912,17 @@ HOMEPAGE_MODELS: tuple[dict, ...] = (
         ),
     },
     {
-        "key": "warm-cache",
-        "label": "warm + cache",
-        "heading": "Warm + cache",
-        "mode": "a warm origin behind an HTTP cache",
-        "arms": (
-            "volucer-attach-cache",
-            "volucer-embedded-cache",
-            "volucer-embedded-prefork-cache",
-            "swoole-upstream-cache",
-            "nginx-swoole-cache",
-        ),
-    },
-    {
         "key": "per-request",
         "label": "per-request",
         "heading": "Per-request",
-        "mode": "cold — PHP boots on every request",
-        "arms": (
+        "mode": "cold \u2014 PHP boots on every request",
+        "cache": (
+            "volucer-prefork-cache",
+            "volucer-embedded-per-request-cache",
+            "volucer-embedded-prefork-per-request-cache",
+            "fpm-cache",
+        ),
+        "uncached": (
             "volucer-prefork",
             "volucer-embedded-per-request",
             "volucer-embedded-prefork-per-request",
@@ -2915,52 +2930,62 @@ HOMEPAGE_MODELS: tuple[dict, ...] = (
             "ephpm-per-request",
         ),
     },
+)
+
+# The two cache sections of a boot model's chart, in reading order.
+#
+# A section names its members by the key on `HOMEPAGE_MODELS`: `model["cache"]`
+# for this one and `model["uncached"]` for the other. The heading is what the
+# chart prints above the section's first row; the label is what prose calls it.
+HOMEPAGE_SECTIONS: tuple[dict, ...] = (
     {
-        "key": "per-request-cache",
-        "label": "per-request + cache",
-        "heading": "Per-request + cache",
-        "mode": "a cold origin behind an HTTP cache",
-        "arms": (
-            "volucer-prefork-cache",
-            "volucer-embedded-per-request-cache",
-            "volucer-embedded-prefork-per-request-cache",
-            "fpm-cache",
-        ),
+        "key": "cache",
+        "label": "behind an HTTP cache",
+        "heading": "Behind an HTTP cache",
+    },
+    {
+        "key": "uncached",
+        "label": "uncached",
+        "heading": "Uncached",
     },
 )
+
+
+def section_arms(model: dict, section: dict) -> tuple[str, ...]:
+    """The arms one section of one boot model's chart ranks."""
+    return tuple(model.get(section["key"], ()))
 
 
 def homepage_arms() -> tuple[str, ...]:
     """Every arm the product page draws, once, in the models' reading order."""
     found: list[str] = []
     for model in HOMEPAGE_MODELS:
-        for arm in model["arms"]:
-            if arm not in found:
-                found.append(arm)
+        for section in HOMEPAGE_SECTIONS:
+            for arm in section_arms(model, section):
+                if arm not in found:
+                    found.append(arm)
     return tuple(found)
 
 
 HOMEPAGE_ARMS: tuple[str, ...] = homepage_arms()
 
-# How many bars one chart draws: the fastest `HOMEPAGE_TOP` arms of its model.
+# How many bars one section of one chart draws: the fastest `HOMEPAGE_TOP` arms
+# of that section. The cache sections are smaller than the uncached ones, so the
+# cap is a ceiling rather than a quota: a section with two measured arms draws
+# two bars.
 HOMEPAGE_TOP = 5
 
 
 def homepage_label(arm: str) -> str:
-    """The full name of one arm on the product page: program, shape and cache."""
-    return HOMEPAGE_ARM_LABELS.get(arm, SERVER_ARMS.get(arm, (arm, ""))[0])
+    """The full name of one arm on the product page: program, shape and cache.
 
-
-def homepage_category(arm: str) -> str:
-    """The name printed right under the bar: which program served the request.
-
-    The cache and per-request qualifiers come off here because the chart's title
-    already names the model: a bar reading `volucer - embedded prefork
-    (per-request)` under a chart titled `per-request` would state it twice, and
-    at five bars the duplication is what pushes the labels into each other.
+    The full label is kept whole — `volucer - embedded prefork + cache` — because
+    the chart no longer puts the cache layer in its title: the section heading
+    says "Behind an HTTP cache" and the bar says which arm it is, and a bar that
+    dropped the `+ cache` would be indistinguishable from the uncached arm two
+    rows below it.
     """
-    return (homepage_label(arm).split(" + cache")[0].split(" (unix)")[0]
-            .split(" (per-request)")[0])
+    return HOMEPAGE_ARM_LABELS.get(arm, SERVER_ARMS.get(arm, (arm, ""))[0])
 
 
 def homepage_shape(arm: str) -> str:
@@ -2971,14 +2996,14 @@ def homepage_shape(arm: str) -> str:
 def homepage_top(rows: list[dict], limit: int = HOMEPAGE_TOP,
                  arms: tuple[str, ...] | list[str] | None = None
                  ) -> list[tuple[str, dict]]:
-    """The fastest arms of one model on one route, fastest first.
+    """The fastest arms of one section on one route, fastest first.
 
     ``rows`` is already narrowed to one route by the caller, for the same reason
     `homepage_peak()` requires it: a median across different amounts of work
-    describes no route in particular. ``arms`` narrows the ranking to one
-    deployment model, so a cached arm is never ranked against the origin it sits
-    in front of and a pool that boots PHP per request is never ranked against a
-    resident worker.
+    describes no route in particular. ``arms`` narrows the ranking to one cache
+    section of one boot model, so a cached arm is never ranked against the origin
+    it sits in front of and a pool that boots PHP per request is never ranked
+    against a resident worker.
     """
     candidates = HOMEPAGE_ARMS if arms is None else arms
     ranked: list[tuple[float, str, dict]] = []
@@ -2989,6 +3014,28 @@ def homepage_top(rows: list[dict], limit: int = HOMEPAGE_TOP,
         ranked.append((peak["rps"], arm, peak))
     ranked.sort(key=lambda item: (-item[0], item[1]))
     return [(arm, peak) for _, arm, peak in ranked[:limit]]
+
+
+def homepage_key(arm: str, peak: dict, mode: str = "on") -> dict:
+    """The cell a homepage bar is drawn at, as the key the rows are pooled on.
+
+    `homepage_peak()` picks one (workers, concurrency, children) cell per arm;
+    this is the same cell written as the dict `cell_median()` and
+    `round_paired_ratios()` match rows against. `threads` is deliberately left out:
+    a run's rows for one cell share a thread count that the homepage label does not
+    print, and a key that named a thread count the label does not would be a
+    comparison the page cannot describe.
+    """
+    key = {
+        "arm": arm,
+        "workers": str(peak["workers"]),
+        "opcache": mode,
+        "conc": str(peak["conc"]),
+    }
+    if (arm in PREFORK_ARMS and str(peak.get("children") or "").isdigit()
+            and int(peak["children"]) > 1):
+        key["children"] = str(peak["children"])
+    return key
 
 
 # The caption facts from the most recent `view_homepage()`, so the caller can
@@ -3099,57 +3146,62 @@ def homepage_chart_title(endpoint: str, model: dict) -> str:
 
 
 def view_homepage(out_dir: Path) -> list[str]:
-    """The compact throughput charts the product page embeds, and nothing else.
+    """The throughput charts the product page embeds, and nothing else.
 
     The documentation page argues; a landing page shows. So this view draws no
-    page, no table, no factor labels, no per-bar ranges and no memory charts:
-    the reader who wants the reasoning follows the link to the report, which is
-    where every one of these numbers is defended.
+    page, no table and no memory charts: the reader who wants the reasoning
+    follows the link to the report, which is where every one of these numbers is
+    defended.
 
-    Each route is drawn once per *deployment model* (`HOMEPAGE_MODELS`): warm,
-    warm + cache, per-request, and per-request + cache. One top-five chart across
-    all the arms mixed four models into one ranking, which made a cache look like
-    a faster server rather than a layer in front of the same server, and ranked a
-    pool that boots PHP on every request against one that boots it once. Within a
-    chart the arms are the same model throughout, so a taller bar means a faster
-    server or a larger cache, never a different question.
+    Each route is drawn once per *boot model* (`HOMEPAGE_MODELS`): `warm`, where
+    PHP boots once per worker, and `per-request`, where it boots on every request.
+    Within a chart the cached arms and the uncached arms are two *sections*
+    (`HOMEPAGE_SECTIONS`), cached first, ranked separately so a cache is never
+    drawn against the origin it sits in front of. One ranking across both sections
+    would have made the cache look like a faster server rather than a layer in
+    front of the same server; one ranking across both boot models would have put
+    two different experiments on one axis.
 
-    The bars are the *programs*, each in the configuration the run measured it
-    in. Volucer appears in several shapes — `attach` and its HTTP cache, the
-    embedded and prefork forms, and the Swoole origin behind Volucer — because
-    those are the shapes a reader choosing how to deploy it is actually choosing
-    between. The other shapes stay on the report, which is where a per-shape
-    comparison belongs.
+    The chart is a ranked list of horizontal bars, the shape the report uses: a
+    bar from zero on a shared axis, the rate printed beside it, and — because a
+    landing page chart is a claim a reader will check — the factor relative to the
+    chart's fastest arm and the range of the round-paired comparison. The reference
+    is the fastest arm anywhere in the chart, cached or uncached, marked by one
+    dashed line: it is the yardstick the factors are against, and the page's caption
+    says so.
 
-    Every number is read from the committed run at build time, so a
-    re-measurement updates the page by regenerating it rather than by editing
-    it.
+    The bars are the *programs*, each in the configuration the run measured it in.
+    Volucer appears in several shapes — `attach` and its HTTP cache, the embedded
+    and prefork forms, and the Swoole origin behind Volucer — because those are the
+    shapes a reader choosing how to deploy it is actually choosing between. The
+    other shapes stay on the report, which is where a per-shape comparison belongs.
 
-    Each bar is that program's *best measured cell*: the process count and the
-    load at which it served the most requests in this run. That rule is the
-    same for every bar, so no program is drawn at a size or a load that
-    flattered somebody else's peak. The cost of it is that the bars no longer
-    share their conditions — FrankenPHP peaks at 4 threads at c=384, the others
-    at 12–32 processes at c=64–384 — so every bar carries its own load under its
-    name, and the alternative text repeats it. A reader who compares bar heights
-    without noticing that is comparing several different experiments, which is
-    why the label is on the bar and not in a footnote.
+    Every number is read from the committed run at build time, so a re-measurement
+    updates the page by regenerating it rather than by editing it.
+
+    Each bar is that program's *best measured cell*: the process count and the load
+    at which it served the most requests in this run. That rule is the same for
+    every bar, so no program is drawn at a size or a load that flattered somebody
+    else's peak. The cost of it is that the bars no longer share their conditions —
+    FrankenPHP peaks at 4 threads at c=384, the others at 12–32 processes at
+    c=64–384 — so every bar carries its own load under its name, and the alternative
+    text repeats it.
 
     No bar exceeds `HOMEPAGE_MAX_PROCESSES`, the ceiling the published report
     compares at; the page draws no bar at a tier the report publishes no throughput
     row for.
 
-    A model left with fewer than two measured arms on a route draws no chart: one
-    bar is not a comparison. A model that declares four arms but was measured with
-    two, as `per-request + cache` was in `rc.7`, draws the two it has; the two
-    `volucer-embedded*-per-request-cache` twins that bring it to four are wired
-    for the next run.
+    A boot model left with fewer than two measured arms on a route draws no chart:
+    one bar is not a comparison. A model that declares four cached arms but was
+    measured with two, as `per-request + cache` was in `rc.7`, draws the two it has;
+    the two `volucer-embedded*-per-request-cache` twins that bring it to four are
+    wired for the next run.
 
     The run may have measured several pages, and this draws one set of charts per
-    page the page declares rather than one pooled chart: pooling is exactly what
-    the guard on `matrix_rows()` refuses, because a median across different
-    amounts of work describes no page. Which pages those are comes from
-    `results/benchmarks.tsv`, along with the run itself.
+    page the page declares rather than one pooled chart: pooling is exactly what the
+    guard on `matrix_rows()` refuses, because a median across different amounts of
+    work describes no page. Which pages those are comes from `results/benchmarks.tsv`,
+    along with the run itself.
     """
     directory = manifest_entry("homepage", MATRIX_DIRS["homepage"],
                                ",".join(HOMEPAGE_THROUGHPUT_ENDPOINTS))["run"]
@@ -3191,29 +3243,76 @@ def view_homepage(out_dir: Path) -> list[str]:
         slug = _slug(endpoint)
         groups: list[dict] = []
         for model in HOMEPAGE_MODELS:
-            ranked = homepage_top(rows, arms=model["arms"])
-            if len(ranked) < 2:
+            sections: list[dict] = []
+            for section in HOMEPAGE_SECTIONS:
+                ranked = homepage_top(rows, arms=section_arms(model, section))
+                if ranked:
+                    sections.append(dict(section, ranked=ranked))
+
+            # One reference for the whole chart: the fastest arm anywhere in it.
+            candidates = [peak for section in sections for _, peak in section["ranked"]]
+            if len(candidates) < 2:
                 continue
-            present = [arm for arm, _ in ranked]
-            throughput = {arm: peak["rps"] for arm, peak in ranked}
-            shapes = {arm: dict(peak, arm=arm) for arm, peak in ranked}
+            fastest = max(candidates, key=lambda peak: peak["rps"])
+            reference_arm = next(
+                arm for section in sections for arm, peak in section["ranked"]
+                if peak is fastest)
+            reference_key = homepage_key(reference_arm, fastest)
+
+            chart_rows: list[dict] = []
+            present: list[str] = []
+            throughput: dict[str, float] = {}
+            shapes: dict[str, dict] = {}
+            for section in sections:
+                for arm, peak in section["ranked"]:
+                    label = homepage_label(arm)
+                    present.append(arm)
+                    throughput[arm] = peak["rps"]
+                    shapes[arm] = dict(peak, arm=arm)
+
+                    is_reference = arm == reference_arm
+                    if is_reference:
+                        spread = {"centre": 1.0, "low": None, "high": None}
+                    else:
+                        spread = ratio_with_spread(
+                            rows, reference_key, homepage_key(arm, peak))
+                    row = {
+                        "name": label,
+                        "model": f"{homepage_shape(arm)} · "
+                                 f"{_homepage_load(arm, peak, peak['conc'])}",
+                        "color": HOMEPAGE_COLOURS.get(arm, ("#64748b", "#9aa6bd")),
+                        "rps": peak["rps"],
+                        "low": None,
+                        "high": None,
+                        "factor": spread["centre"],
+                        "reference": is_reference,
+                        "group": section["heading"].upper(),
+                    }
+                    if spread["low"] is not None and spread["high"] is not None:
+                        row["low"] = fastest["rps"] / spread["high"]
+                        row["high"] = fastest["rps"] / spread["low"]
+                    chart_rows.append(row)
 
             name = f"benchmarks-homepage-throughput-{slug}-{model['key']}.svg"
-            text = compact_bars(
-                categories=[homepage_category(arm) for arm in present],
-                values=[throughput[arm] for arm in present],
-                colours=[HOMEPAGE_COLOURS[arm] for arm in present],
+            text = ranked_bars(
+                rows=chart_rows,
                 title=homepage_chart_title(endpoint, model),
-                value_format=lambda value: f"{value:,.0f}",
-                caption="higher is better",
-                sublabels=[homepage_shape(arm) for arm in present],
-                notes=[_homepage_load(arm, shapes[arm], shapes[arm]["conc"])
-                       for arm in present],
-                aria_label=rate_label([homepage_label(arm) for arm in present],
-                                      [throughput[arm] for arm in present],
-                                      [shapes[arm] for arm in present],
-                                      endpoint=endpoint, model=model["label"]),
+                note=(
+                    f"Each section ranks its own arms at their best measured load "
+                    f"and size. The label is the factor relative to the fastest "
+                    f"server in the chart, marked by the dashed line. Each range is "
+                    f"the spread of the comparison — the round-paired ratios, "
+                    f"converted back to requests per second."
+                ),
                 width=HOMEPAGE_CHART_WIDTH,
+                aria_label=rate_label(
+                    [homepage_label(arm) for arm in present],
+                    [throughput[arm] for arm in present],
+                    [shapes[arm] for arm in present],
+                    endpoint=endpoint, model=model["label"],
+                    reference=homepage_label(reference_arm),
+                    sections=[(section["label"], len(section["ranked"]))
+                              for section in sections]),
             )
             if not text:
                 continue
@@ -3229,6 +3328,16 @@ def view_homepage(out_dir: Path) -> list[str]:
                 "endpoint": endpoint,
                 "throughput": {homepage_label(arm): throughput[arm] for arm in present},
                 "shapes": {homepage_label(arm): shapes[arm] for arm in present},
+                "reference": homepage_label(reference_arm),
+                "sections": [
+                    {
+                        "key": section["key"],
+                        "label": section["label"],
+                        "heading": section["heading"],
+                        "arms": [homepage_label(arm) for arm, _ in section["ranked"]],
+                    }
+                    for section in sections
+                ],
             })
 
         if groups:
@@ -3299,7 +3408,8 @@ def homepage_caption_lines() -> list[str]:
         described += (" and " if len(endpoints) > 1 else "") + describe_competition(
             endpoints[-1])
         subject = "route" if len(endpoints) == 1 else "routes"
-        opener = ("Each route below is drawn four times: once per deployment model."
+        opener = ("Each route below is drawn twice: once for a warm server and "
+                  "once for a per-request one."
                   if len(endpoints) > 1 else "")
         lines.append(" ".join(x for x in (
             f"All servers ran the same {subject}: {described}.", opener) if x))
@@ -3329,22 +3439,23 @@ def homepage_caption_lines() -> list[str]:
     mix = facts.get("cache_mix", "")
 
     lines.append(
-        "Each route is drawn for the four deployment models, ranked separately so "
-        "a cache is never drawn against the origin it sits in front of and a pool "
-        "that boots PHP per request is never drawn against a resident worker: "
-        "warm (PHP boots once per worker), warm + cache, per-request (cold — PHP "
-        "boots on every request), and per-request + cache. Each chart draws up to "
-        f"the {HOMEPAGE_TOP} fastest arms of its model on that route, by requests "
-        "per second; the report compares all the arms at every size. “volucer -> "
-        "Swoole” and “nginx -> Swoole” are a Swoole BASE origin behind Volucer or "
-        "behind nginx, not a third server."
+        "Each route is drawn for the two boot models: "
+        "warm (PHP boots once per worker) and per-request (cold — PHP boots "
+        "on every request). Inside each chart the cached arms are one section and "
+        "the uncached arms another, ranked separately so a cache is never drawn "
+        "against the origin it sits in front of; one dashed line marks the fastest "
+        "arm anywhere in the chart, and every factor is relative to it. Each "
+        f"section draws up to the {HOMEPAGE_TOP} fastest arms of the route, by "
+        "requests per second; the report compares all the arms at every size. "
+        "“volucer -> Swoole” and “nginx -> Swoole” are a Swoole BASE origin behind "
+        "Volucer or behind nginx, not a third server."
     )
 
     if mix:
         lines.append(
-            f"Every cached chart puts a cache in front of its own origin at a fixed "
-            f"{mix} mix, on a disk-backed cache, so the cached figure is the cache "
-            "layer's output rather than the origin's uncached rate."
+            f"Every cached section puts a cache in front of its own origin at a "
+            f"fixed {mix} mix, on a disk-backed cache, so the cached figure is the "
+            "cache layer's output rather than the origin's uncached rate."
         )
 
     units = set()
@@ -3451,7 +3562,7 @@ def homepage_caption_partial(chart_prefix: str = HOMEPAGE_CHART_URL) -> str:
         f'      <div class="bench-panels" data-bench-panels>\n'
         + "\n".join(panels) + "\n"
         f"      </div>\n"
-        f'      <p class="text-center text-muted small mt-4 mb-0">\n'
+        f'      <p class="text-center text-muted smaller mt-4 mb-0">\n'
         f"        {_html(trailing)}\n"
         f"      </p>\n"
     )
@@ -3507,8 +3618,12 @@ def _group_aria_label(group: dict) -> str:
     names = list(group["throughput"])
     values = list(group["throughput"].values())
     shapes = [group["shapes"][name] for name in names]
+    sections = [(section["label"], len(section["arms"]))
+                for section in group.get("sections", [])]
     return rate_label(names, values, shapes, endpoint=group.get("endpoint"),
-                      model=group.get("label", ""))
+                      model=group.get("label", ""),
+                      reference=group.get("reference", ""),
+                      sections=sections)
 
 
 def homepage_peak(rows: list[dict], arm: str, mode: str = "on") -> dict:
@@ -3583,15 +3698,26 @@ def aria_shape(arm: str, shape: dict) -> str:
 def rate_label(names: list[str], values: list[float], shapes: list[dict],
                endpoint: str | None = None,
                top: int | None = None,
-               model: str = "") -> str:
+               model: str = "",
+               reference: str = "",
+               sections: list[tuple[str, int]] | None = None) -> str:
     """The alternative text for a throughput chart: every bar, as a sentence.
 
     A reader who cannot see the bars has to be told the numbers they carry,
     because the numbers are the entire content of the figure. The load and the
     process count are printed per bar, because no two bars were measured under
     the same conditions. The route is named because a rate with no page beside
-    it cannot be compared with a rate from somewhere else, and the model is
+    it cannot be compared with a rate from somewhere else, and the boot model is
     named because the chart ranks only that model.
+
+    The chart's two sections — behind an HTTP cache, then uncached — are named
+    here even though a sighted reader reads them off the section headings: a
+    reader who cannot see the figure is told which bars are behind a cache by
+    their own names, and told where the dashed line sits by ``reference``,
+    because the factor every bar carries is measured against it. ``sections`` is
+    the (label, bar count) of each section in reading order, so the opening can
+    say "the 5 fastest servers behind an HTTP cache and the 5 fastest uncached"
+    rather than claiming ten servers were ranked together — they were not.
 
     The count is the number of bars the sentence is about to list, not
     `HOMEPAGE_TOP`: a two-bar chart announced as "the 5 fastest" would be
@@ -3602,11 +3728,21 @@ def rate_label(names: list[str], values: list[float], shapes: list[dict],
         f"at concurrency {shape['conc']}"
         for name, value, shape in zip(names, values, shapes)
     )
-    count = len(names) if top is None else top
     of = f" in the {model} model" if model else ""
     subject = f"serving GET {endpoint}. " if endpoint else ""
-    return (f"The {count} fastest servers{of} at their best measured load and "
-            f"process count, {subject}Requests per second: {parts}.")
+    yardstick = (f" {reference} is the fastest and the factor of each bar is "
+                 f"relative to it." if reference else "")
+    if sections:
+        opening = " and the ".join(
+            (f"{count} fastest servers" if label == "uncached"
+             else f"{count} fastest servers {label}")
+            for label, count in sections)
+        heading = f"The {opening}{of}"
+    else:
+        count = len(names) if top is None else top
+        heading = f"The {count} fastest servers{of}"
+    return (f"{heading} at their best measured load and "
+            f"process count, {subject}Requests per second: {parts}.{yardstick}")
 
 
 def build_homepage(target: str) -> list[str]:

@@ -11,10 +11,10 @@ survive when the ``.svg`` is embedded with ``<img src="...">``. Each report
 chart paints its own card background and uses fixed ink colours that read on
 both a light and a dark page.
 
-The exception is ``compact_bars``. It is written as a static asset for the
-product page and is never passed through a Markdown renderer, so it carries a
-``<style>`` block with a ``prefers-color-scheme: dark`` rule, the same way the
-product illustration does. It follows the reader's theme.
+The exception is ``compact_bars`` and ``ranked_bars``. They are written as static
+assets for the product page and are never passed through a Markdown renderer, so
+they carry a ``<style>`` block with a ``prefers-color-scheme: dark`` rule, the same
+way the product illustration does. They follow the reader's theme.
 
 Usage:
 
@@ -369,6 +369,52 @@ def grouped_bars(categories: Sequence[str],
     return "".join(parts)
 
 
+def _mix(colour: str, target: str, amount: float) -> str:
+    """Blend a ``#rrggbb`` colour toward another, for a text-sized tint."""
+    def channel(value: str, index: int) -> int:
+        return int(value[index:index + 2], 16)
+
+    mixed = []
+    for index in (1, 3, 5):
+        a = channel(colour, index)
+        b = channel(target, index)
+        mixed.append(round(a + (b - a) * amount))
+    return "#%02x%02x%02x" % tuple(mixed)
+
+
+def _luminance(colour: str) -> float:
+    """Relative luminance of a ``#rrggbb`` colour, for a contrast check."""
+    value = colour.lstrip("#")
+    channels = [int(value[index:index + 2], 16) / 255 for index in (0, 2, 4)]
+    channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                for c in channels]
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def contrast_ratio(colour: str, background: str) -> float:
+    """The WCAG contrast ratio between two ``#rrggbb`` colours."""
+    first, second = _luminance(colour), _luminance(background)
+    lighter, darker = max(first, second), min(first, second)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def readable_name(colour: str, background: str, toward: str,
+                  minimum: float = 4.5) -> str:
+    """A row colour adjusted until it reads as text on its card.
+
+    A bar's colour is chosen to be a fill, and a fill can be too light to read
+    as 15px text: `volucer-attach`'s pale blue is 2.7:1 on a white card. The
+    name keeps the row's hue — a label in a different colour from its bar would
+    undo the reason for colouring it — and is mixed toward black or white in
+    small steps until it clears the WCAG AA ratio for normal text.
+    """
+    for step in range(21):
+        candidate = _mix(colour, toward, step * 0.04)
+        if contrast_ratio(candidate, background) >= minimum:
+            return candidate
+    return _mix(colour, toward, 1.0)
+
+
 def _compact_theme(colours: Sequence[tuple[str, str]]) -> str:
     """The ``<style>`` block that makes a compact chart follow the reader's theme.
 
@@ -390,16 +436,37 @@ def _compact_theme(colours: Sequence[tuple[str, str]]) -> str:
         "ink": "fill:#1e293b",
         "soft": "fill:#64748b",
         "axis": "stroke:#cbd5e1",
+        "grid": "stroke:#f1f5f9",
     }
     dark = {
         "card": "fill:#1b2231;fill-opacity:0.5;stroke:#2c3850",
         "ink": "fill:#eef2fa",
         "soft": "fill:#9aa6bd",
         "axis": "stroke:#3a4760",
+        "grid": "stroke:#222c40",
     }
+    # A row's mark is a bar, a whisker and a dot, and they are painted by
+    # different properties: a bar takes `fill`, a whisker is a stroked line and
+    # takes `stroke`, and the dot has a fill in its colour and a stroke in the
+    # card's. So there are two classes per row, both carrying the same colour:
+    # `bar-N` for the filled shapes and `line-N` for the stroked ones. The class
+    # is what lets the dark block swap the colour, so every shape carries one.
     for index, (light_colour, dark_colour) in enumerate(colours):
         light[f"bar-{index}"] = f"fill:{light_colour}"
         dark[f"bar-{index}"] = f"fill:{dark_colour}"
+        light[f"line-{index}"] = f"stroke:{light_colour}"
+        dark[f"line-{index}"] = f"stroke:{dark_colour}"
+        # The row's name is drawn in the row's own colour too, so a reader who has
+        # found a bar can find its label without counting rows. It is a third
+        # class because a colour that reads as a 16px bar fill can be too light
+        # for 15px text, so the name pair is the same hue nudged toward black or
+        # white until it is readable on its card.
+        light[f"name-{index}"] = f"fill:{readable_name(light_colour, CARD_BG, '#000000')}"
+        dark[f"name-{index}"] = f"fill:{readable_name(dark_colour, '#1b2231', '#ffffff')}"
+    # The dot's ring is the card, not the brand, so it follows the card's own
+    # light/dark pair rather than the row's colour.
+    light["dot"] = f"stroke:{CARD_BG}"
+    dark["dot"] = "stroke:#1b2231"
 
     def rules(table: Mapping[str, str]) -> str:
         return "".join(f".{name}{{{body}}}" for name, body in table.items())
@@ -556,6 +623,289 @@ def compact_bars(categories: Sequence[str],
                      + (13.0 if notes is not None else 0.0))
         parts.append(_text(pad_left, caption_y, caption, size=9.5,
                            css_class="soft", italic=True))
+
+    parts.append(_chart_close())
+    return "".join(parts)
+
+
+def ranked_bars(rows: Sequence[Mapping], title: str = "",
+                note: str = "", width: int = 960, height: int | None = None,
+                unit: str = "requests per second", ascending: bool = False,
+                value_format=None, aria_label: str = "") -> str:
+    """A ranked list of horizontal bars in sections, with a range on each bar.
+
+    This is the landing page's shape, not the report's. It is the ranked list a
+    reader can scan vertically — every bar named in a left-hand column, its rate
+    beside it, and the bar drawn to that rate from zero on one shared axis, in
+    the colour of its server — where the report's chart carries a note, a stamp,
+    a versions line and a dashed reference for the factor.
+
+    A chart is a *group* of rows: `group` names the section a row belongs to,
+    and rows are drawn in the order given, so one card can show two comparisons
+    (a warm server behind a cache, then the same servers uncached) that the
+    reader must not rank against each other. `HOMEPAGE_MODELS` is what the
+    sections mean.
+
+    Each row dict carries:
+
+    - `name` — the bar's label, in the left-hand column;
+    - `model` — the line under the name: what shape the arm is, at which load;
+    - `color` — its brand colour, as a ``(light, dark)`` pair: the bar, the dot
+      and the whisker are drawn in the light one and swapped for the dark one by
+      the chart's own style block;
+    - `rps` — the value, drawn as a bar from zero and printed to its left;
+    - `low` / `high` — the range of the round-paired comparison, in requests per
+      second, drawn as a whisker on the bar;
+    - `factor` — how many times slower than the chart's reference, printed
+      behind the bar as ``x1.7``; ``None`` for the reference itself;
+    - `reference` — whether the row is the yardstick the factors are against,
+      marked by a dashed line;
+    - `group` — the section heading printed above the row when it changes.
+
+    The **range** is the range of the round-paired ratios, scaled back into
+    requests per second, not the spread of the server alone: for each round both
+    arms were measured the ratio of that round's two numbers was taken, and the
+    extremes of those ratios are the range. Pairing by round is what makes it
+    honest — a host that drifts over the run moves both arms in the same round,
+    so the ratio inside a round is far steadier than either arm's own spread.
+
+    The bars start at zero, and the axis is scaled by the largest value in the
+    chart, with a nice-number top so the grid reads as a scale. A bar that
+    started anywhere else would exaggerate, and the near-ties at the top are the
+    ones a reader most needs to see honestly.
+
+    The **reference** is one row in the chart, and the dashed line is drawn
+    through its rate. It is one line for the whole card even when the card is
+    two sections: the line says "this is the fastest thing here", and two lines
+    would say two different things about one axis.
+    """
+    if not rows:
+        return ""
+
+    # Rows are drawn in the order given, section by section: a caller that
+    # passes groups has already decided which arm goes in which section and in
+    # which order the sections read. Within a section the rows are ranked by
+    # value, so "fastest first" is a property of the chart rather than a promise
+    # the caller has to keep. A chart with no groups is one section.
+    sections: list[str | None] = []
+    for row in rows:
+        if row.get("group") not in sections:
+            sections.append(row.get("group"))
+
+    def rank(value: float | None) -> float:
+        if value is None or not math.isfinite(value):
+            return float("inf")
+        return value if ascending else -value
+
+    ordered = sorted(
+        rows,
+        key=lambda row: (sections.index(row.get("group")), rank(row.get("rps"))),
+    )
+
+    name_size, model_size, value_size = 15.0, 12.5, 15.0
+    row_height, bar_height, cap_height = 48.0, 16.0, 9.0
+    group_height, group_size = 30.0, 11.0
+
+    # The left-hand columns, sized from the strings that will actually be
+    # printed: a fixed reserve clips the moment a label outgrows it.
+    label_width = max(
+        max(_approx_text_width(row.get("name", ""), name_size) for row in ordered),
+        max((_approx_text_width(row.get("model", ""), model_size) for row in ordered),
+            default=0.0),
+    )
+    format_value = value_format or _fmt_rps
+    value_texts = [format_value(row.get("rps")) for row in ordered]
+    value_width = max((_approx_text_width(text, value_size) for text in value_texts),
+                      default=0.0)
+
+    label_x = 16.0
+    value_right = label_x + label_width + 24.0 + value_width
+    pad_left = value_right + 24.0
+
+    # The gutter on the right holds the factor labels that float behind the
+    # bars. It is reserved rather than improvised per row, sized from the labels
+    # that will actually be printed.
+    factor_texts = [
+        _fmt_factor(row.get("factor")) if row.get("factor") is not None else ""
+        for row in ordered
+    ]
+    widest_factor = max(
+        (_approx_text_width("x" + text, FACTOR_SIZE) for text in factor_texts if text),
+        default=0.0,
+    )
+    gutter = max(60.0, widest_factor + 24.0)
+    plot_width = max(width - 16.0 - gutter - pad_left, 80.0)
+
+    values: list[float] = []
+    for row in ordered:
+        for key in ("rps", "low", "high"):
+            value = row.get(key)
+            if value is None or not math.isfinite(value) or value < 0:
+                continue
+            values.append(value)
+    data_max = max(values) if values else 0.0
+    if data_max <= 0:
+        data_max = 1.0
+    ticks = _nice_ticks(data_max, 6)
+    axis_max = ticks[-1] if ticks else data_max
+    if axis_max <= 0:
+        axis_max = 1.0
+
+    def to_x(value: float) -> float:
+        return pad_left + plot_width * (value / axis_max)
+
+    # The header: the title, then the note that says how to read the bars. The
+    # note is wrapped, because a single <text> does not wrap and a long one would
+    # be clipped at the card edge rather than broken.
+    title_y = 38.0
+    note_lines = _wrap(note, width - 64.0 - 12.0, NOTE_SIZE) if note else []
+    pad_top = (title_y + 26.0) + 20.0 * len(note_lines) + 16.0
+
+    # One heading per group, printed where the group changes, so the line is
+    # only as tall as the number of sections it actually has.
+    headings = [index for index, row in enumerate(ordered)
+                if index == 0 or row.get("group") != ordered[index - 1].get("group")]
+    grid_bottom = (pad_top + len(ordered) * row_height
+                   + len(headings) * group_height + 10.0)
+    if height is None:
+        height = int(round(grid_bottom + 62.0))
+
+    reference_row = next((row for row in ordered if row.get("reference")), None)
+    if reference_row is None:
+        reference_row = max(ordered, key=lambda row: row.get("rps") or 0.0)
+
+    # A style block is what lets the chart follow the reader's theme, and the
+    # rows' colours are (light, dark) pairs so the brand blue can be lifted on a
+    # dark card without changing any hue. The bar, its dot and its whisker are
+    # drawn in the light colour as a presentation attribute and given a class so
+    # the dark block can swap them; nothing else is styled by class, so a chart
+    # embedded where styles are stripped still draws every mark.
+    pairs = {
+        index: row.get("color", ("#64748b", "#9aa6bd"))
+        for index, row in enumerate(ordered)
+    }
+    for index, colour in pairs.items():
+        if not isinstance(colour, (list, tuple)):
+            pairs[index] = (colour, colour)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="{_escape(aria_label or title)}">',
+        _compact_theme(list(pairs.values())),
+    ]
+    parts.append(
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="8" '
+        f'class="card"/>'
+    )
+    if title:
+        parts.append(_text(64, title_y, title, size=TITLE_SIZE, css_class="ink",
+                           weight="600"))
+    if unit:
+        parts.append(_text(width - 16, 38, unit, size=STAMP_SIZE,
+                           css_class="soft", anchor="end"))
+
+    y = title_y + 24.0
+    for line in note_lines:
+        parts.append(_text(64.0, y, line, size=NOTE_SIZE, css_class="soft"))
+        y += 20.0
+
+    for tick in ticks:
+        x = to_x(tick)
+        if x < pad_left - 0.5 or x > pad_left + plot_width + 0.5:
+            continue
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{pad_top - 6:.1f}" x2="{x:.1f}" '
+            f'y2="{grid_bottom:.1f}" stroke="{GRID}" stroke-width="1" '
+            f'class="grid"/>'
+        )
+        parts.append(_text(x, grid_bottom + 22, _fmt(tick), size=TICK_SIZE,
+                            css_class="soft", anchor="middle"))
+
+    x_reference = to_x(reference_row.get("rps") or 0.0)
+    parts.append(
+        f'<line x1="{x_reference:.1f}" y1="{pad_top - 6:.1f}" '
+        f'x2="{x_reference:.1f}" y2="{grid_bottom:.1f}" '
+        f'stroke="{AXIS}" stroke-width="1.5" stroke-dasharray="5 4" '
+        f'class="axis"/>'
+    )
+    parts.append(
+        f'<line x1="{pad_left:.1f}" y1="{grid_bottom:.1f}" '
+        f'x2="{pad_left + plot_width:.1f}" y2="{grid_bottom:.1f}" '
+        f'stroke="{AXIS}" stroke-width="1" class="axis"/>'
+    )
+
+    cursor = pad_top
+    previous_group = None
+    for position, row in enumerate(ordered):
+        group = row.get("group")
+        if group and group != previous_group:
+            parts.append(_text(label_x, cursor + 18.0, group, size=group_size,
+                               css_class="soft", weight="700"))
+            cursor += group_height
+            previous_group = group
+        row_y = cursor + row_height * 0.38
+        cursor += row_height
+
+        name = row.get("name", "")
+        model = row.get("model", "")
+        light_colour, dark_colour = pairs[position]
+        rps = row.get("rps")
+        low = row.get("low")
+        high = row.get("high")
+        factor = row.get("factor")
+
+        if rps is None:
+            parts.append(_text(label_x, row_y + 5.0, name, size=name_size,
+                               css_class="soft", weight="700"))
+            parts.append(_text(value_right, row_y + 5.0, "-", size=value_size,
+                               css_class="soft", weight="700", anchor="end"))
+            continue
+
+        x_end = to_x(rps)
+        bar_class = f"bar-{position}"
+        line_class = f"line-{position}"
+        parts.append(
+            f'<rect x="{pad_left:.1f}" y="{row_y - bar_height / 2:.1f}" '
+            f'width="{max(x_end - pad_left, 1.0):.1f}" height="{bar_height:.1f}" '
+            f'rx="4" fill="{light_colour}" fill-opacity="0.16" class="{bar_class}"/>'
+        )
+        if low is not None and high is not None:
+            x_low = to_x(min(low, rps))
+            x_high = to_x(max(high, rps))
+            parts.append(
+                f'<line x1="{x_low:.1f}" y1="{row_y:.1f}" x2="{x_high:.1f}" '
+                f'y2="{row_y:.1f}" stroke="{light_colour}" stroke-width="3" '
+                f'stroke-linecap="round" opacity="0.6" class="{line_class}"/>'
+            )
+            for x_cap in (x_low, x_high):
+                parts.append(
+                    f'<line x1="{x_cap:.1f}" y1="{row_y - cap_height:.1f}" '
+                    f'x2="{x_cap:.1f}" y2="{row_y + cap_height:.1f}" '
+                    f'stroke="{light_colour}" stroke-width="3" '
+                    f'stroke-linecap="round" class="{line_class}"/>'
+                )
+        parts.append(
+            f'<circle cx="{x_end:.1f}" cy="{row_y:.1f}" r="6.5" '
+            f'fill="{light_colour}" stroke="{CARD_BG}" stroke-width="2" '
+            f'class="{bar_class} dot"/>'
+        )
+        parts.append(_text(label_x, row_y + 5.0, name, size=name_size,
+                           css_class=f"name-{position}", weight="700"))
+        if model:
+            parts.append(_text(label_x, row_y + 21.0, model, size=model_size,
+                               css_class="soft"))
+        parts.append(_text(value_right, row_y + 5.0, value_texts[position],
+                           size=value_size, css_class="ink", weight="700",
+                           anchor="end"))
+        if factor is not None:
+            factor_text = _fmt_factor(factor)
+            if factor_text not in ("", "1.0"):
+                mark_x = x_end
+                if high is not None:
+                    mark_x = max(mark_x, to_x(high))
+                parts.append(_text(mark_x + 11.0, row_y + 5.0, f"x{factor_text}",
+                                   size=FACTOR_SIZE, css_class="soft"))
 
     parts.append(_chart_close())
     return "".join(parts)

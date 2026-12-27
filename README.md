@@ -499,7 +499,7 @@ the cost of building a page — and because it is the route where the ranking ch
 most, which the column for it above shows and a single-route page could not.
 
 The **landing page** draws the same four routes — `/echo`, `/`, `/items-fast` and
-`/api/items-fast` — as four throughput charts each, one per deployment model, and a
+`/api/items-fast` — as two throughput charts each, one per boot model, and a
 switch above them showing one route at a time. Four routes rather than one because the
 servers do not rank the same way on all of them: the gap is widest on a constant handler,
 narrows once a template has to be rendered, and narrows again once the request touches a
@@ -515,34 +515,47 @@ route beside an unhydrated one would put a second variable between two charts th
 supposed to compare servers. `/api/items-fast` and `/items-fast` differ only in JSON
 serialization versus a template.
 
-The four models are `HOMEPAGE_MODELS` in `scripts/bench-report.py`:
+The two boot models are `HOMEPAGE_MODELS` in `scripts/bench-report.py`, and the two cache
+sections inside each of them are `HOMEPAGE_SECTIONS`:
 
-| model | arms | what it means |
-| --- | --- | --- |
-| `warm` | resident workers and warm proxies (`volucer-attach`, `volucer-embedded`, `volucer-embedded-prefork`, `swoole-upstream`, `nginx-swoole`, `ephpm-worker`, `rr`, `frankenphp`, the older `volucer-worker`/`volucer-unix`) | PHP boots once per worker and every request is served from that built state |
-| `warm-cache` | the cached warm arms (`volucer-attach-cache`, `volucer-embedded-cache`, `volucer-embedded-prefork-cache`, `swoole-upstream-cache`, `nginx-swoole-cache`) | a warm origin behind an HTTP cache |
-| `per-request` | the cold arms (`volucer-prefork`, `volucer-embedded-per-request`, `volucer-embedded-prefork-per-request`, `fpm`, `ephpm-per-request`) | PHP boots on every request — the harness calls these `cold` for the CGI/FPM pools and `per_request` for the embedded/ePHPm arms; both are the same effect, so the page ranks them together and calls the model `per-request`, saying `cold` beside it |
-| `per-request-cache` | `volucer-prefork-cache`, `volucer-embedded-per-request-cache`, `volucer-embedded-prefork-per-request-cache`, `fpm-cache` | a cold origin behind an HTTP cache |
+| boot model | cached section | uncached section | what it means |
+| --- | --- | --- | --- |
+| `warm` | `volucer-attach-cache`, `volucer-embedded-cache`, `volucer-embedded-prefork-cache`, `swoole-upstream-cache`, `nginx-swoole-cache` | `volucer-attach`, `volucer-embedded`, `volucer-embedded-prefork`, `swoole-upstream`, `nginx-swoole`, `ephpm-worker`, `rr`, `frankenphp`, the older `volucer-worker`/`volucer-unix` | PHP boots once per worker and every request is served from that built state — cached or uncached |
+| `per-request` | `volucer-prefork-cache`, `volucer-embedded-per-request-cache`, `volucer-embedded-prefork-per-request-cache`, `fpm-cache` | `volucer-prefork`, `volucer-embedded-per-request`, `volucer-embedded-prefork-per-request`, `fpm`, `ephpm-per-request` | PHP boots on every request — the harness calls these `cold` for the CGI/FPM pools and `per_request` for the embedded/ePHPm arms; both are the same effect, so the page ranks them together and calls the model `per-request`, saying `cold` beside it |
 
-Each model's chart ranks only the arms in it. A single top-five across all the arms mixed
-four models into one ranking: a cached arm beside the origin it sits in front of read as a
-faster server rather than as a cache in front of the same server, and a pool that boots
-PHP per request was ranked against a resident worker. There are **no memory charts on the
-landing page**; memory is the report's subject, where it is drawn as a ranked list with
-the factor against the smallest deployment.
+Inside a chart the cached arms are one section and the uncached arms another, drawn one
+above the other — "Behind an HTTP cache" then "Uncached" — and each section ranks only its
+own arms. A single ranking across both sections would put a cache beside the origin it
+sits in front of and make the cache read as a faster server rather than as a layer in
+front of the same server; a single chart across both boot models would rank a pool that
+boots PHP per request against a resident worker. The two sections share one axis and one
+dashed reference line, and the reference is the fastest arm anywhere in the chart —
+cached or uncached. There are **no memory charts on the landing page**; memory is the
+report's subject, where it is drawn as a ranked list with the factor against the smallest
+deployment.
 
-Each chart draws the **five fastest arms of its model on that route**, ranked by requests
-per second — `HOMEPAGE_TOP` in `scripts/bench-report.py`. The ranking is per route and per
-model because the order is not the same everywhere: `volucer-embedded` leads the warm
-group on the data routes while `volucer-embedded-prefork` leads it on `/echo` and `/`,
-and both cache groups change order once the query touches a database. That is why the
-page draws a handful of bars per chart rather than a fixed program list: the landing page
-is the answer, not the grid — the report compares all its measured arms at every size, which is
-what the link underneath the charts is for. A model with fewer than two measured arms on
-a route draws no chart; `per-request + cache` has two arms measured in `rc.7` and draws
-both, and its two new `-per-request-cache` embedded twins bring that model to four from
-the next run on. The bars are drawn full width and stacked, one model at a time per
-route, and every chart is drawn at the full column width so the labels stay legible.
+Each section draws the **five fastest arms of that section on that route**, ranked by
+requests per second — `HOMEPAGE_TOP` in `scripts/bench-report.py`. The ranking is per
+route and per section because the order is not the same everywhere:
+`volucer-embedded` leads the warm uncached section on the data routes while
+`volucer-embedded-prefork` leads it on `/echo` and `/`, and both cache sections change
+order once the query touches a database. That is why the page draws a handful of bars per
+chart rather than a fixed program list: the landing page is the answer, not the grid — the
+report compares all its measured arms at every size, which is what the link underneath the
+charts is for. A boot model with fewer than two measured arms on a route draws no chart,
+and a section with fewer than `HOMEPAGE_TOP` measured arms draws the ones it has:
+`per-request`'s cached section has two arms measured in `rc.7` and draws both, and its two
+new `-per-request-cache` embedded twins bring that section to four from the next run on.
+The bars are drawn full width and stacked, one boot model at a time per route, and every
+chart is drawn at the full column width so the labels stay legible.
+
+Each chart is a ranked list of horizontal bars, the shape the report uses: a bar from
+zero on a shared axis, the rate printed beside it, the factor relative to the chart's
+fastest arm, and the round-paired range as a whisker. The arm's title on the left is
+drawn in the arm's own colour, nudged toward black or white until it clears the WCAG AA
+contrast ratio on its card, so a row reads as one thing and the two shades of a cache
+pair stay distinguishable. The chart carries a light and a dark style block and follows
+the reader's colour scheme, the way the product illustration does.
 
 Each bar is labelled in three lines: the program and shape on one line
 (`volucer - attach`, `volucer - embedded`, `volucer -> Swoole`, `nginx -> Swoole`), the

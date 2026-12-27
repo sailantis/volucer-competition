@@ -1664,19 +1664,21 @@ class EndpointDescriptionTest(unittest.TestCase):
 class HomepageChartTest(unittest.TestCase):
     """The product page's charts, and the rules a product page needs.
 
-    These are a different shape from the report's: a handful of bars, no legend,
-    no factor, no range, no axis ticks. What must survive is that they are honest
-    (one shared scale, starting at zero), that they carry their numbers as text
-    (so the reader is not measuring bar lengths), that they say which route and
-    which deployment model each rate belongs to, and that they can be read by
+    Each route is drawn once per boot model — warm, where PHP boots once per
+    worker, and per-request, where it boots on every request — as a ranked list
+    of horizontal bars. Inside a chart the cached arms are one section and the
+    uncached arms another, ranked separately so a cache is never drawn against
+    the origin it sits in front of, sharing one axis and one dashed reference
+    line: the fastest arm anywhere in the chart.
+
+    What must survive is that the charts are honest (one shared scale, starting
+    at zero), that they carry their numbers as text, that they say which route
+    and which boot model each rate belongs to, that the sections are ranked
+    apart, that they follow the reader's theme, and that they can be read by
     somebody who cannot see them at all.
 
-    Each route is drawn once per deployment model — warm, warm + cache,
-    per-request, per-request + cache — rather than once across all the arms: a
-    cached arm and its origin in one ranking made the cache look like a faster
-    server, and a pool that boots PHP per request and a resident worker answer
-    different questions. There are no memory charts on the landing page; memory
-    is the report's subject.
+    There are no memory charts on the landing page; memory is the report's
+    subject.
     """
 
     def setUp(self):
@@ -1705,19 +1707,21 @@ class HomepageChartTest(unittest.TestCase):
                 return group
         self.fail(f"{endpoint} drew no {model['key']} chart")
 
-    def drawn(self, endpoint, model):
-        """The arms one model's chart for one route draws, fastest first."""
-        return br.homepage_top(br.matrix_rows_from(self.rows, endpoint),
-                               arms=model["arms"])
+    def section(self, endpoint, model, key):
+        """The arms one section of one chart draws, fastest first."""
+        rows = br.matrix_rows_from(self.rows, endpoint)
+        section = next(s for s in br.HOMEPAGE_SECTIONS if s["key"] == key)
+        return br.homepage_top(rows, arms=br.section_arms(model, section))
 
-    def _bar_count(self, data: str) -> int:
-        return len(re.findall(r'<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" '
-                              r'height="[\d.]+" rx="3" class="bar-\d+"', data))
+    def drawn(self, endpoint, model):
+        """The arms one chart draws, section by section, in drawing order."""
+        return [item for key in ("cache", "uncached")
+                for item in self.section(endpoint, model, key)]
 
     def test_it_draws_one_chart_per_model_and_route(self):
-        """Four charts per route, one per model, and no memory charts."""
+        """Two charts per route, one per boot model, and no memory charts."""
         self.assertEqual(len(self.charts), len(self.endpoints) * len(br.HOMEPAGE_MODELS),
-                         f"expected a chart per route and model, got {self.charts}")
+                         f"expected a chart per route and boot model, got {self.charts}")
         for endpoint in self.endpoints:
             for model in br.HOMEPAGE_MODELS:
                 name = self.chart_for(endpoint, model)
@@ -1726,82 +1730,85 @@ class HomepageChartTest(unittest.TestCase):
         self.assertFalse([n for n in self.charts if "memory" in n],
                          "a memory chart is still drawn on the landing page")
 
-    def test_each_model_ranks_only_its_own_arms(self):
-        """No chart mixes a cache with its origin or a cold pool with a worker.
+    def test_every_arm_belongs_to_exactly_one_model_and_section(self):
+        """The boot models and cache sections partition the compared arms.
 
         A chart that ranked a cached arm beside the origin it sits in front of
         showed the cache as a faster server rather than as a layer in front of the
-        same server. Membership is declared per model and every arm belongs to
-        exactly one model, so a new arm cannot be silently ranked in two of them.
+        same server; a chart that ranked a cold pool beside a warm worker put two
+        experiments on one axis. Membership is declared once, on
+        `HOMEPAGE_MODELS`, and a new arm cannot be silently ranked in two places
+        or in neither.
         """
         seen: dict[str, str] = {}
         for model in br.HOMEPAGE_MODELS:
-            for arm in model["arms"]:
-                self.assertNotIn(arm, seen,
-                                 f"{arm} is ranked in both {seen.get(arm)!r} and "
-                                 f"{model['key']!r}")
-                seen[arm] = model["key"]
+            for section in br.HOMEPAGE_SECTIONS:
+                for arm in br.section_arms(model, section):
+                    where = f"{model['key']}/{section['key']}"
+                    self.assertNotIn(arm, seen,
+                                     f"{arm} is ranked in both {seen.get(arm)!r} and "
+                                     f"{where!r}")
+                    seen[arm] = where
         self.assertEqual(set(seen), set(br.COMPARISON_ARMS),
-                         "the models do not partition the compared arms")
+                         "the models and sections do not partition the compared arms")
+        self.assertEqual(list(seen), list(br.HOMEPAGE_ARMS),
+                         "`HOMEPAGE_ARMS` is not the reading order of the partition")
 
+    def test_each_section_ranks_only_its_own_arms(self):
+        """A chart ranks its cached arms and its uncached arms separately."""
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
             for model in br.HOMEPAGE_MODELS:
-                drawn = self.drawn(endpoint, model)
-                self.assertLessEqual(len(drawn), br.HOMEPAGE_TOP,
-                                     f"{endpoint}/{model['key']} draws more than "
-                                     f"{br.HOMEPAGE_TOP} bars")
-                self.assertGreaterEqual(len(drawn), 2,
-                                        f"{endpoint}/{model['key']} draws no comparison")
-                for arm, _ in drawn:
-                    self.assertIn(arm, model["arms"],
-                                  f"{endpoint}/{model['key']} ranks {arm}, which is "
-                                  f"not in that model")
-                rates = [peak["rps"] for _, peak in drawn]
-                self.assertEqual(rates, sorted(rates, reverse=True),
-                                 f"{endpoint}/{model['key']} is not ordered fastest first")
-                # A measured arm of the model left out has to be slower than the
-                # slowest bar drawn, or the "fastest five" is a lie.
-                for arm in model["arms"]:
-                    peak = br.homepage_peak(rows, arm)
-                    if peak["rps"] is None or arm in [a for a, _ in drawn]:
-                        continue
-                    self.assertLessEqual(peak["rps"], rates[-1],
-                                         f"{endpoint}/{model['key']} leaves out {arm}, "
-                                         f"which is faster than the slowest bar it draws")
+                for section in br.HOMEPAGE_SECTIONS:
+                    members = br.section_arms(model, section)
+                    drawn = self.section(endpoint, model, section["key"])
+                    self.assertLessEqual(len(drawn), br.HOMEPAGE_TOP,
+                                         f"{endpoint}/{model['key']}/{section['key']} "
+                                         f"draws more than {br.HOMEPAGE_TOP} bars")
+                    for arm, _ in drawn:
+                        self.assertIn(arm, members,
+                                      f"{endpoint}/{model['key']}/{section['key']} "
+                                      f"ranks {arm}, which is not in that section")
+                    rates = [peak["rps"] for _, peak in drawn]
+                    self.assertEqual(rates, sorted(rates, reverse=True),
+                                     f"{endpoint}/{model['key']}/{section['key']} is "
+                                     f"not ordered fastest first")
+                    # A measured arm of the section left out has to be slower
+                    # than the slowest bar drawn, or "the fastest five" is a lie.
+                    for arm in members:
+                        peak = br.homepage_peak(rows, arm)
+                        if peak["rps"] is None or arm in [a for a, _ in drawn]:
+                            continue
+                        self.assertLessEqual(
+                            peak["rps"], rates[-1],
+                            f"{endpoint}/{model['key']}/{section['key']} leaves out "
+                            f"{arm}, which is faster than the slowest bar it draws")
 
-    def test_a_model_with_fewer_measured_arms_still_draws_them(self):
-        """A model with only two measured arms still draws both of them.
+    def test_a_section_with_fewer_measured_arms_still_draws_them(self):
+        """The per-request cached section has two measured arms in rc.7 and draws both.
 
-        `per-request + cache` declares four arms but the rc.7 grid measured only
-        the two it had when the run was made; the newer `-per-request-cache`
-        embedded arms are wired and measured from the next run on. What must hold
-        is that every measured arm of the model is drawn (up to `HOMEPAGE_TOP`),
-        that none is clipped to make the layout uniform, and that the chart has
-        at least two bars to compare.
+        The `-per-request-cache` embedded arms are wired for the next run; what must
+        hold meanwhile is that every measured arm of the section is drawn (up to
+        `HOMEPAGE_TOP`), that none is clipped to make the layout uniform, and that
+        the chart has at least two bars to compare.
         """
-        model = next(m for m in br.HOMEPAGE_MODELS if m["key"] == "per-request-cache")
+        model = next(m for m in br.HOMEPAGE_MODELS if m["key"] == "per-request")
         for endpoint in self.endpoints:
             rows = br.matrix_rows_from(self.rows, endpoint)
-            measured = [arm for arm in model["arms"]
+            measured = [arm for arm in br.section_arms(model, br.HOMEPAGE_SECTIONS[0])
                         if br.homepage_peak(rows, arm)["rps"] is not None]
             if len(measured) < 2:
-                self.skipTest("the run measured fewer than two per-request + cache arms")
-            drawn = self.drawn(endpoint, model)
+                self.skipTest("the run measured fewer than two cached per-request arms")
+            drawn = self.section(endpoint, model, "cache")
             self.assertEqual(len(drawn), min(len(measured), br.HOMEPAGE_TOP))
             data = self.svg(self.chart_for(endpoint, model))
-            self.assertEqual(self._bar_count(data), len(drawn),
-                             f"{endpoint}'s per-request + cache chart is not drawing "
-                             f"its own arms")
+            self.assertIn(">BEHIND AN HTTP CACHE</text>", data,
+                          f"{endpoint}'s per-request chart has no cache section")
+            self.assertIn(">UNCACHED</text>", data,
+                          f"{endpoint}'s per-request chart has no uncached section")
 
     def test_the_bars_of_a_chart_are_tellable_apart(self):
-        """Two bars of one chart must not read as the same bar.
-
-        The full label — program, shape and model — has to be unique across the
-        arms, and the name and shape printed under a bar have to be enough to tell
-        the bars of one chart apart. The model is on the chart's heading, so two
-        bars in one chart never differ only by model.
-        """
+        """Two bars of one chart must not read as the same bar."""
         names = {}
         for arm in br.HOMEPAGE_ARMS:
             label = br.homepage_label(arm)
@@ -1815,36 +1822,39 @@ class HomepageChartTest(unittest.TestCase):
                 labels = [br.homepage_label(arm) for arm, _ in drawn]
                 self.assertEqual(len(labels), len(set(labels)),
                                  f"{endpoint}/{model['key']} names two bars the same")
-                printed = [(br.homepage_category(arm), br.homepage_shape(arm))
+                printed = [(br.homepage_label(arm), br.homepage_shape(arm))
                            for arm, _ in drawn]
                 self.assertEqual(len(printed), len(set(printed)),
                                  f"{endpoint}/{model['key']} prints two bars "
                                  f"identically: {printed}")
 
     def test_every_bar_carries_its_number_and_its_name_as_text(self):
-        """The value and the name are printed, not left to bar length or shape."""
+        """The value, the name and the shape are printed, not left to bar length."""
         for endpoint in self.endpoints:
             for model in br.HOMEPAGE_MODELS:
                 data = self.svg(self.chart_for(endpoint, model))
                 for arm, peak in self.drawn(endpoint, model):
-                    self.assertIn(f"{peak['rps']:,.0f}", data,
-                                  f"{endpoint}/{model['key']} does not print {arm}'s rate")
-                    self.assertIn(f">{esc(br.homepage_category(arm))}</text>", data,
+                    self.assertIn(f">{esc(br.homepage_label(arm))}</text>", data,
                                   f"{endpoint}/{model['key']} does not name {arm}")
-                    self.assertIn(f">{esc(br.homepage_shape(arm))}</text>", data,
+                    self.assertIn(f">{peak['rps']:,.0f}</text>", data,
+                                  f"{endpoint}/{model['key']} does not print {arm}'s rate")
+                    self.assertIn(esc(br.homepage_shape(arm)), data,
                                   f"{endpoint}/{model['key']} does not say how {arm} "
                                   f"is shaped")
 
     def test_the_bars_share_one_scale_and_start_at_zero(self):
-        """One axis per chart, from zero, scaled by that chart's maximum."""
+        """One axis per chart, every bar from the same zero on one scale."""
         for name in self.charts:
             data = self.svg(name)
-            rects = re.findall(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" '
-                               r'height="([\d.]+)" rx="3"', data)
+            rects = re.findall(r'<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" '
+                               r'height="16\.0" rx="4"', data)
             self.assertGreaterEqual(len(rects), 2, f"{name} draws no comparison")
-            bottoms = {round(float(y) + float(h), 1) for y, h in rects}
-            self.assertEqual(len(bottoms), 1,
-                             f"{name}'s bars do not share a baseline")
+            starts = {str(round(float(x), 1)) for x, _ in rects}
+            self.assertEqual(len(starts), 1,
+                             f"{name}'s bars do not start at one zero: {starts}")
+            widest = max(float(x) + float(w) for x, w in rects)
+            self.assertLessEqual(widest, br.HOMEPAGE_CHART_WIDTH,
+                                 f"{name}'s widest bar runs past the card")
 
     def test_the_caption_reads_the_run_and_names_the_cache_mix(self):
         """The caption states the JIT and the cache mix, and describes the models."""
@@ -1860,6 +1870,9 @@ class HomepageChartTest(unittest.TestCase):
         self.assertIn("per-request", text)
         self.assertIn("cold", text,
                       "the caption does not say that per-request is the cold model")
+        self.assertIn("warm", text)
+        self.assertIn("section", text,
+                      "the caption does not describe the cached and uncached sections")
         self.assertNotIn("Memory is", text,
                          "the caption still describes a memory chart the page no "
                          "longer draws")
@@ -1886,9 +1899,13 @@ class HomepageChartTest(unittest.TestCase):
                 self.assertIn(model["label"], label,
                               f"{endpoint}/{model['key']}'s text alternative does not "
                               f"say which model it ranks")
-                self.assertIn(f"The {len(drawn)} fastest", label,
-                              f"{endpoint}/{model['key']}'s text alternative claims a "
-                              f"bar count it does not draw")
+                # The two sections are named, not merged into one count.
+                self.assertIn("fastest servers behind an HTTP cache", label,
+                              f"{endpoint}/{model['key']} does not name its cache section")
+                self.assertEqual(label.count("is the fastest and the factor"), 1,
+                                 f"{endpoint}/{model['key']} does not name its reference")
+                self.assertIn("GET " + endpoint, label,
+                              f"{endpoint}/{model['key']} does not name its route")
 
     def test_each_program_is_shown_at_its_best_measured_cell(self):
         """A program is drawn at the load and size where it served best."""
@@ -1898,7 +1915,7 @@ class HomepageChartTest(unittest.TestCase):
                 label = self.svg_aria_label(data)
                 for arm, peak in self.drawn(endpoint, model):
                     name = br.homepage_label(arm)
-                    self.assertIn(f"{peak['rps']:,.0f}", data,
+                    self.assertIn(f">{peak['rps']:,.0f}</text>", data,
                                   f"{endpoint}/{model['key']} does not draw {name} at "
                                   f"its best cell")
                     self.assertIn(esc(f"{name} {peak['rps']:,.0f} with "
@@ -1914,7 +1931,7 @@ class HomepageChartTest(unittest.TestCase):
                 data = self.svg(self.chart_for(endpoint, model))
                 for arm, peak in self.drawn(endpoint, model):
                     label = esc(br._homepage_load(arm, peak, peak["conc"]))
-                    self.assertIn(f">{label}</text>", data,
+                    self.assertIn(label, data,
                                   f"{endpoint}/{model['key']} does not print '{label}' "
                                   f"for {arm}")
 
@@ -1945,12 +1962,10 @@ class HomepageChartTest(unittest.TestCase):
                     continue
                 peak = br.homepage_peak(br.matrix_rows_from(self.rows, endpoint),
                                         "frankenphp")
-                self.assertIn(f">{peak['workers']} threads at c={peak['conc']}</text>",
-                              data,
+                self.assertIn(f"{peak['workers']} threads at c={peak['conc']}", data,
                               f"{endpoint}'s chart calls FrankenPHP's thread count "
                               f"something other than threads")
-                self.assertNotIn(f">{peak['workers']} procs at c={peak['conc']}</text>",
-                                 data,
+                self.assertNotIn(f"{peak['workers']} procs at c={peak['conc']}", data,
                                  f"{endpoint}'s chart calls FrankenPHP's thread "
                                  f"count a process count")
 
@@ -1983,12 +1998,50 @@ class HomepageChartTest(unittest.TestCase):
         for arm, other in all_peaks.items():
             self.assertIsNotNone(other["rps"], f"{arm} has no measurement")
 
-    def test_it_carries_no_legend_factor_or_range(self):
-        """The compact shape is the point of these charts."""
+    def test_each_chart_carries_a_factor_and_a_range_against_one_reference(self):
+        """The figure is the report's shape: factor, range, one dashed line.
+
+        A landing-page chart is a claim a reader will check against the report, so
+        it carries the same encoding: a factor label behind every bar, the
+        round-paired range as a whisker, and one dashed line at the fastest arm in
+        the chart. The reference is the fastest arm anywhere in it — cached or
+        uncached — and the bar matching it is the only one with no factor: a
+        yardstick does not measure itself.
+        """
         for name in self.charts:
             data = self.svg(name)
-            self.assertNotIn("x1.", data, f"{name} draws a factor label")
-            self.assertNotIn("stroke-dasharray", data, f"{name} draws a reference line")
+            self.assertEqual(data.count("stroke-dasharray"), 1,
+                             f"{name} does not draw exactly one reference line")
+            factors = re.findall(r'>x(\d+\.\d)</text>', data)
+            self.assertTrue(factors, f"{name} draws no factor label")
+            # Whiskers: the round-paired range on every bar but the reference.
+            caps = re.findall(r'stroke-width="3" stroke-linecap="round"', data)
+            self.assertTrue(caps, f"{name} draws no range on its bars")
+
+    def test_the_factor_is_relative_to_the_fastest_arm_in_the_chart(self):
+        """One reference per chart, the fastest arm in it, cached or not."""
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            for model in br.HOMEPAGE_MODELS:
+                drawn = self.drawn(endpoint, model)
+                if len(drawn) < 2:
+                    continue
+                group = self.group_for(endpoint, model)
+                fastest_arm, fastest = max(drawn, key=lambda item: item[1]["rps"])
+                self.assertEqual(group["reference"], br.homepage_label(fastest_arm),
+                                 f"{endpoint}/{model['key']} names the wrong reference")
+                data = self.svg(self.chart_for(endpoint, model))
+                for arm, peak in drawn:
+                    if arm == fastest_arm:
+                        continue
+                    expected = fastest["rps"] / peak["rps"]
+                    if f"{expected:.1f}" == "1.0":
+                        # A factor that rounds to x1.0 says nothing and is left off.
+                        continue
+                    label = f">x{expected:.1f}</text>"
+                    self.assertIn(label, data,
+                                  f"{endpoint}/{model['key']} does not show {arm}'s "
+                                  f"factor relative to {fastest_arm}")
 
     def test_the_numbers_come_from_the_committed_run(self):
         """Regenerating from a re-measurement must move the chart with it."""
@@ -1996,21 +2049,22 @@ class HomepageChartTest(unittest.TestCase):
             for model in br.HOMEPAGE_MODELS:
                 data = self.svg(self.chart_for(endpoint, model))
                 for arm, peak in self.drawn(endpoint, model):
-                    self.assertIn(f"{peak['rps']:,.0f}", data,
+                    self.assertIn(f">{peak['rps']:,.0f}</text>", data,
                                   f"{endpoint}/{model['key']} does not print {arm}'s "
                                   f"rate from the run")
 
     def test_every_chart_names_its_own_route_and_model(self):
-        """A chart has to say which route and which model it is, in both media."""
+        """A chart has to say which route and which boot model it is, in both media."""
         for endpoint in self.endpoints:
             for model in br.HOMEPAGE_MODELS:
                 group = self.group_for(endpoint, model)
                 self.assertIn(f"GET {endpoint}", br._group_aria_label(group))
                 self.assertIn(model["label"], br._group_aria_label(group))
                 data = self.svg(self.chart_for(endpoint, model))
-                title = re.search(r'font-size="13"[^>]*>([^<]*)<', data).group(1)
-                self.assertIn(esc(br.endpoint_chart_name(endpoint)), title)
-                self.assertEqual(esc(model["label"]), title.rsplit(" · ", 1)[-1])
+                title = re.search(r'font-size="18"[^>]*>([^<]*)<', data)
+                self.assertIsNotNone(title, f"{endpoint}/{model['key']} has no title")
+                self.assertIn(esc(br.endpoint_chart_name(endpoint)), title.group(1))
+                self.assertEqual(esc(model["label"]), title.group(1).rsplit(" · ", 1)[-1])
 
     def test_the_page_draws_more_than_one_route(self):
         """The servers do not rank the same way on every route."""
@@ -2097,11 +2151,11 @@ class HomepageChartTest(unittest.TestCase):
     def test_stale_charts_are_removed_rather_than_left_behind(self):
         """A chart the current layout no longer draws must not survive a build.
 
-        The previous layout's ungrouped throughput chart and memory charts are the
-        real case: the asset tree is static, so a leftover SVG is still served and
-        still shows numbers nobody regenerated.
+        The previous layout's warm-cache and per-request-cache charts and the
+        memory charts are the real case: the asset tree is static, so a leftover
+        SVG is still served and still shows numbers nobody regenerated.
         """
-        stale = self.tmp / "benchmarks-homepage-throughput-echo.svg"
+        stale = self.tmp / "benchmarks-homepage-throughput-echo-warm-cache.svg"
         stale.write_text("<svg/>", encoding="utf-8")
         old_memory = self.tmp / "benchmarks-homepage-memory-echo.svg"
         old_memory.write_text("<svg/>", encoding="utf-8")
@@ -2124,9 +2178,66 @@ class HomepageChartTest(unittest.TestCase):
             data = self.svg(name)
             self.assertIn("<style>", data)
             self.assertIn("@media (prefers-color-scheme: dark)", data)
-            for rule in (".card{", ".ink{", ".soft{", ".axis{", ".bar-0{", ".bar-1{"):
+            for rule in (".card{", ".ink{", ".soft{", ".axis{", ".bar-0{", ".bar-1{",
+                         ".name-0{", ".name-1{"):
                 self.assertEqual(data.count(rule), 2,
                                  f"{name} needs a light and a dark {rule} rule")
+
+    def test_a_rows_name_is_drawn_in_its_rows_colour(self):
+        """The arm title is coloured to match its bar, so the row reads as one.
+
+        The label keeps the bar's hue in both themes and is nudged toward black or
+        white until it is readable as text — a fill colour can be too light to
+        read at 15px.
+        """
+        for endpoint in self.endpoints:
+            for model in br.HOMEPAGE_MODELS:
+                data = self.svg(self.chart_for(endpoint, model))
+                light_theme = data.split("@media (prefers-color-scheme: dark)", 1)[0]
+                dark_theme = data.split("@media (prefers-color-scheme: dark)", 1)[1]
+                for position, (arm, _) in enumerate(self.drawn(endpoint, model)):
+                    name_rule = re.search(rf"\.name-{position}\{{fill:(#[0-9A-Fa-f]{{6}})\}}",
+                                          light_theme)
+                    self.assertIsNotNone(name_rule,
+                                         f"{endpoint}/{model['key']} has no name colour "
+                                         f"for bar {position} ({arm})")
+                    name_fill = name_rule.group(1)
+                    self.assertIn(f'class="name-{position}"', data,
+                                  f"{endpoint}/{model['key']} does not colour {arm}'s "
+                                  f"title")
+                    self.assertIn(f">{esc(br.homepage_label(arm))}</text>", data)
+                    # The name's colour is the bar's colour: the same hue, not the
+                    # ink grey the other text uses.
+                    self.assertNotEqual(name_fill, "#1e293b",
+                                        f"{endpoint}/{model['key']} leaves {arm}'s "
+                                        f"title in the default ink")
+                    dark_rule = re.search(
+                        rf"\.name-{position}\{{fill:(#[0-9A-Fa-f]{{6}})\}}", dark_theme)
+                    self.assertIsNotNone(dark_rule)
+                    self.assertNotEqual(name_fill, dark_rule.group(1),
+                                        f"{endpoint}/{model['key']} draws {arm}'s "
+                                        f"title the same on light and dark")
+
+    def test_a_coloured_name_stays_readable_in_both_themes(self):
+        """A name colour clears the WCAG AA ratio on its card, light and dark."""
+        for arm, (light_colour, dark_colour) in br.HOMEPAGE_COLOURS.items():
+            light_name = BR_SVG.readable_name(light_colour, "#ffffff", "#000000")
+            dark_name = BR_SVG.readable_name(dark_colour, "#1b2231", "#ffffff")
+            self.assertGreaterEqual(
+                BR_SVG.contrast_ratio(light_name, "#ffffff"), 4.5,
+                f"{arm}'s name colour is unreadable on the light card")
+            self.assertGreaterEqual(
+                BR_SVG.contrast_ratio(dark_name, "#1b2231"), 4.5,
+                f"{arm}'s name colour is unreadable on the dark card")
+        # The adjustment never abandons the hue: it is the same colour nudged
+        # toward the card's text colour, never flipped to a different one.
+        for arm, (light_colour, _) in br.HOMEPAGE_COLOURS.items():
+            name = BR_SVG.readable_name(light_colour, "#ffffff", "#000000")
+            for index in (1, 3, 5):
+                before = int(light_colour[index:index + 2], 16)
+                after = int(name[index:index + 2], 16)
+                self.assertLessEqual(after, before,
+                                     f"{arm}'s name drifted lighter on the light card")
 
     def test_the_dark_card_lets_the_page_through(self):
         """The dark card is a tint, not a second surface."""
@@ -2141,18 +2252,33 @@ class HomepageChartTest(unittest.TestCase):
 
     def test_volucer_is_drawn_in_the_brand_blue_in_both_themes(self):
         """The bar the page is about uses the brand blue, lifted on dark."""
-        for arm in ("volucer-attach", "volucer-attach-cache"):
-            self.assertEqual(br.HOMEPAGE_COLOURS[arm], ("#2F87F9", "#43BDFA"),
-                             f"{arm} is not drawn in the brand blue")
+        self.assertEqual(br.HOMEPAGE_COLOURS["volucer-attach"], ("#2F87F9", "#43BDFA"),
+                         "volucer-attach is not drawn in the brand blue")
         for endpoint in self.endpoints:
             for model in br.HOMEPAGE_MODELS:
                 drawn = {br.homepage_label(arm) for arm, _ in self.drawn(endpoint, model)}
-                if br.homepage_label("volucer-attach-cache") not in drawn:
+                if br.homepage_label("volucer-attach") not in drawn:
                     continue
                 data = self.svg(self.chart_for(endpoint, model))
-                self.assertIn("fill:#2F87F9}", data)
+                self.assertIn("#2F87F9", data)
                 self.assertIn("@media (prefers-color-scheme: dark){", data)
-                self.assertIn("fill:#43BDFA}", data)
+                self.assertIn("#43BDFA", data)
+
+    def test_a_cache_pair_is_not_one_colour_on_two_bars(self):
+        """An arm and its cached twin are one chart now, so they need two colours.
+
+        The cached and uncached arms used to be drawn in separate charts, where the
+        pair could share a colour. They are two sections of one chart now, and one
+        colour on the row of the origin and the row of the cache in front of it
+        would read as one server measured twice.
+        """
+        for endpoint in self.endpoints:
+            for model in br.HOMEPAGE_MODELS:
+                drawn = [arm for arm, _ in self.drawn(endpoint, model)]
+                colours = [br.HOMEPAGE_COLOURS[arm] for arm in drawn]
+                self.assertEqual(len(colours), len(set(colours)),
+                                 f"{endpoint}/{model['key']} draws two arms in the "
+                                 f"same colour: {drawn}")
 
 
 class RetiredViewTest(unittest.TestCase):
