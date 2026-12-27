@@ -3131,10 +3131,10 @@ def view_homepage(out_dir: Path) -> list[str]:
     The chart is a ranked list of horizontal bars, the shape the report uses: a
     bar from zero on a shared axis, the rate printed beside it, and — because a
     landing page chart is a claim a reader will check — the factor relative to the
-    chart's fastest arm and the range of the round-paired comparison. The reference
-    is the fastest arm anywhere in the chart, cached or uncached, marked by one
-    dashed line: it is the yardstick the factors are against, and the page's caption
-    says so.
+    chart's fastest arm and a whisker for how far that arm's own rounds spread
+    around its median. The reference is the fastest arm anywhere in the chart,
+    cached or uncached, marked by one dashed line: it is the yardstick the factors
+    are against, and the page's caption says so.
 
     The bars are the *programs*, each in the configuration the run measured it in.
     Volucer appears in several shapes — `attach` and its HTTP cache, the embedded
@@ -3238,25 +3238,33 @@ def view_homepage(out_dir: Path) -> list[str]:
 
                     is_reference = arm == reference_arm
                     if is_reference:
-                        spread = {"centre": 1.0, "low": None, "high": None}
+                        factor = 1.0
                     else:
-                        spread = ratio_with_spread(
-                            rows, reference_key, homepage_key(arm, peak))
+                        factor = ratio_with_spread(
+                            rows, reference_key, homepage_key(arm, peak))["centre"]
+
+                    # The whisker is this arm's own stretch across the rounds —
+                    # its slowest to its fastest run in the cell the bar is
+                    # drawn at — so its width reads as how stable the arm is.
+                    # The dot stays the median of those rounds. The reference
+                    # gets the same whisker as every other arm: it is the
+                    # fastest bar, not a ruler, and its own stability is as
+                    # worth seeing as anyone's.
+                    stretch = by_round(rows, homepage_key(arm, peak))
+                    low = min(stretch.values()) if stretch else None
+                    high = max(stretch.values()) if stretch else None
                     row = {
                         "name": label,
                         "model": f"{homepage_shape(arm)} · "
                                  f"{_homepage_load(arm, peak, peak['conc'])}",
                         "color": HOMEPAGE_COLOURS.get(arm, ("#64748b", "#9aa6bd")),
                         "rps": peak["rps"],
-                        "low": None,
-                        "high": None,
-                        "factor": spread["centre"],
+                        "low": low,
+                        "high": high,
+                        "factor": factor,
                         "reference": is_reference,
                         "group": section["heading"].upper(),
                     }
-                    if spread["low"] is not None and spread["high"] is not None:
-                        row["low"] = fastest["rps"] / spread["high"]
-                        row["high"] = fastest["rps"] / spread["low"]
                     chart_rows.append(row)
 
             name = f"benchmarks-homepage-throughput-{slug}-{model['key']}.svg"
@@ -3266,9 +3274,10 @@ def view_homepage(out_dir: Path) -> list[str]:
                 note=(
                     f"Each section ranks its own arms at their best measured load "
                     f"and size. The label is the factor relative to the fastest "
-                    f"server in the chart, marked by the dashed line. Each range is "
-                    f"the spread of the comparison — the round-paired ratios, "
-                    f"converted back to requests per second."
+                    f"server in the chart, marked by the dashed line. Each bar is "
+                    f"that arm's median across the rounds; its range is how far "
+                    f"the rounds spread around it, slowest to fastest — a narrow "
+                    f"range is a stable arm."
                 ),
                 width=HOMEPAGE_CHART_WIDTH,
                 aria_label=rate_label(

@@ -551,7 +551,9 @@ chart is drawn at the full column width so the labels stay legible.
 
 Each chart is a ranked list of horizontal bars, the shape the report uses: a bar from
 zero on a shared axis, the rate printed beside it, the factor relative to the chart's
-fastest arm, and the round-paired range as a whisker. The arm's title on the left is
+fastest arm, and a whisker for the arm's own stretch across its rounds — slowest to
+fastest, with the dot at the median — so a narrow range reads as a stable arm and the
+reference gets the same whisker as everyone else. The arm's title on the left is
 drawn in the arm's own colour, nudged toward black or white until it clears the WCAG AA
 contrast ratio on its card, so a row reads as one thing and the two shades of a cache
 pair stay distinguishable. The chart carries a light and a dark style block and follows

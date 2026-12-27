@@ -654,20 +654,23 @@ def ranked_bars(rows: Sequence[Mapping], title: str = "",
       and the whisker are drawn in the light one and swapped for the dark one by
       the chart's own style block;
     - `rps` — the value, drawn as a bar from zero and printed to its left;
-    - `low` / `high` — the range of the round-paired comparison, in requests per
-      second, drawn as a whisker on the bar;
+    - `low` / `high` — the stretch of this arm across its own rounds, in
+      requests per second, drawn as a whisker on the bar: its slowest round to
+      its fastest, with `rps` the median between them;
     - `factor` — how many times slower than the chart's reference, printed
       behind the bar as ``x1.7``; ``None`` for the reference itself;
     - `reference` — whether the row is the yardstick the factors are against,
       marked by a dashed line;
     - `group` — the section heading printed above the row when it changes.
 
-    The **range** is the range of the round-paired ratios, scaled back into
-    requests per second, not the spread of the server alone: for each round both
-    arms were measured the ratio of that round's two numbers was taken, and the
-    extremes of those ratios are the range. Pairing by round is what makes it
-    honest — a host that drifts over the run moves both arms in the same round,
-    so the ratio inside a round is far steadier than either arm's own spread.
+    The **range** is the arm's own spread across the rounds it was measured in,
+    so its width reads as how stable the arm is: a narrow range is a server that
+    repeats within a few percent, and a wide one is a server whose rounds
+    disagreed. The dot remains the median of those rounds, so the whisker always
+    contains the number beside it. Unlike the report's chart, the range here is
+    not the round-paired comparison against the reference: the landing page is
+    read for how each arm performs, and its own spread is the measure of that —
+    the reference gets the same whisker as every other arm.
 
     The bars start at zero, and the axis is scaled by the largest value in the
     chart, with a nice-number top so the grid reads as a scale. A bar that

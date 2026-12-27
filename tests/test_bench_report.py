@@ -2024,25 +2024,114 @@ class HomepageChartTest(unittest.TestCase):
         for arm, other in all_peaks.items():
             self.assertIsNotNone(other["rps"], f"{arm} has no measurement")
 
-    def test_each_chart_carries_a_factor_and_a_range_against_one_reference(self):
-        """The figure is the report's shape: factor, range, one dashed line.
+    def test_each_chart_carries_a_factor_and_a_whisker_against_one_reference(self):
+        """The figure is the report's shape: factor, whisker, one dashed line.
 
         A landing-page chart is a claim a reader will check against the report, so
-        it carries the same encoding: a factor label behind every bar, the
-        round-paired range as a whisker, and one dashed line at the fastest arm in
-        the chart. The reference is the fastest arm anywhere in it — cached or
-        uncached — and the bar matching it is the only one with no factor: a
-        yardstick does not measure itself.
+        it carries the same encoding: a factor label behind every bar, a whisker
+        for each arm's own stretch across its rounds, and one dashed line at the
+        fastest arm in the chart. The reference is the fastest arm anywhere in it —
+        cached or uncached — and the bar matching it is the only one with no factor:
+        a yardstick does not measure itself. It still carries a whisker, because
+        its own stability is worth reading like any other arm's.
         """
-        for name in self.charts:
-            data = self.svg(name)
-            self.assertEqual(data.count("stroke-dasharray"), 1,
-                             f"{name} does not draw exactly one reference line")
-            factors = re.findall(r'>x(\d+\.\d)</text>', data)
-            self.assertTrue(factors, f"{name} draws no factor label")
-            # Whiskers: the round-paired range on every bar but the reference.
-            caps = re.findall(r'stroke-width="3" stroke-linecap="round"', data)
-            self.assertTrue(caps, f"{name} draws no range on its bars")
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            for model in br.HOMEPAGE_MODELS:
+                drawn = self.drawn(endpoint, model)
+                if len(drawn) < 2:
+                    continue
+                data = self.svg(self.chart_for(endpoint, model))
+                self.assertEqual(data.count("stroke-dasharray"), 1,
+                                 f"{endpoint}/{model['key']} does not draw exactly "
+                                 f"one reference line")
+                factors = re.findall(r'>x(\d+\.\d)</text>', data)
+                self.assertTrue(factors,
+                                f"{endpoint}/{model['key']} draws no factor label")
+                # One whisker per bar, the reference included: each arm's own
+                # rounds are drawn, so no bar is exempt.
+                for position, (arm, _) in enumerate(drawn):
+                    self.assertIn(f'class="line-{position}"', data,
+                                  f"{endpoint}/{model['key']} draws no whisker for "
+                                  f"{arm}")
+                caps = re.findall(r'stroke-width="3" stroke-linecap="round"', data)
+                self.assertEqual(len(caps), len(drawn) * 3,
+                                 f"{endpoint}/{model['key']} does not draw one "
+                                 f"whisker (stem plus two caps) per bar")
+
+    def test_a_whisker_is_the_arms_own_stretch_across_its_rounds(self):
+        """The whisker is the arm's slowest to fastest round, with the dot median.
+
+        Round-paired comparison is the report's encoding; the landing page asks a
+        different question — how stable each arm is — so the whisker spans the
+        arm's own rounds. The dot stays the median, so the whisker contains it,
+        and the slowest round sits at the left end and the fastest at the right.
+        The reference is no exception: it is the fastest bar, not a ruler.
+        """
+        for endpoint in self.endpoints:
+            rows = br.matrix_rows_from(self.rows, endpoint)
+            for model in br.HOMEPAGE_MODELS:
+                drawn = self.drawn(endpoint, model)
+                if len(drawn) < 2:
+                    continue
+                data = self.svg(self.chart_for(endpoint, model))
+                scale = self.x_scale(data)
+                for position, (arm, peak) in enumerate(drawn):
+                    stretch = br.by_round(rows, br.homepage_key(arm, peak))
+                    self.assertTrue(stretch,
+                                    f"{arm} has no rounds to stretch a whisker over")
+                    # The whisker's two caps sit at the round extremes, and the
+                    # dot sits at the median between them. The stem shares the
+                    # class, so select the vertical lines (x1 == x2).
+                    caps = re.findall(
+                        rf'<line x1="([\d.]+)" y1="[\d.]+" x2="\1" y2="[\d.]+" '
+                        rf'[^>]*class="line-{position}"/>', data)
+                    self.assertEqual(len(caps), 2,
+                                     f"{endpoint}/{model['key']} draws no whisker caps "
+                                     f"for {arm}")
+                    xs = sorted(float(x) for x in caps)
+                    self.assertAlmostEqual(scale.inverse(xs[0]), min(stretch.values()),
+                                           delta=min(stretch.values()) * 0.01,
+                                           msg=f"{arm}'s left cap is not its slowest round")
+                    self.assertAlmostEqual(scale.inverse(xs[1]), max(stretch.values()),
+                                           delta=max(stretch.values()) * 0.01,
+                                           msg=f"{arm}'s right cap is not its fastest round")
+                    dots = re.findall(
+                        rf'<circle cx="([\d.]+)" cy="[\d.]+" r="6\.5" [^>]*'
+                        rf'class="bar-{position} dot"/>', data)
+                    self.assertEqual(len(dots), 1,
+                                     f"{endpoint}/{model['key']} draws no dot for {arm}")
+                    self.assertAlmostEqual(scale.inverse(float(dots[0])), peak["rps"],
+                                           delta=peak["rps"] * 0.01,
+                                           msg=f"{arm}'s dot is not its median")
+                    self.assertLessEqual(xs[0], float(dots[0]) + 0.5,
+                                         f"{arm}'s whisker starts right of its dot")
+                    self.assertGreaterEqual(xs[1], float(dots[0]) - 0.5,
+                                            f"{arm}'s whisker ends left of its dot")
+
+    def x_scale(self, data):
+        """The chart's linear map from rate to x, read from its own tick labels.
+
+        The axis is drawn by `ranked_bars`, so the only way a test can check a
+        whisker's endpoint is to read the same scale off the SVG: two grid ticks
+        and their x positions fix the line.
+        """
+        ticks = re.findall(
+            r'<line x1="([\d.]+)"[^>]*class="grid"/>.*?'
+            r'<text x="([\d.]+)"[^>]*>([\d,]+)</text>', data)
+        self.assertGreaterEqual(len(ticks), 2, "the chart draws no tick scale")
+        points = [(float(value.replace(",", "")), float(x)) for _, x, value in ticks]
+
+        class Scale:
+            def __init__(self, points):
+                (v0, x0), (v1, x1) = points[0], points[-1]
+                self.slope = (x1 - x0) / (v1 - v0)
+                self.intercept = x0 - self.slope * v0
+
+            def inverse(self, x):
+                return (x - self.intercept) / self.slope
+
+        return Scale(points)
 
     def test_the_factor_is_relative_to_the_fastest_arm_in_the_chart(self):
         """One reference per chart, the fastest arm in it, cached or not."""
