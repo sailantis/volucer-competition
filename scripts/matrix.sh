@@ -51,7 +51,9 @@
 #     volucer-embedded-prefork volucer `embedded_prefork` (no hop, NTS interpreter per forked worker)
 #     volucer-embedded-prefork-cache same backend + HTTP cache, memory driver (per worker)
 #     volucer-embedded-per-request volucer `embedded_language`, mode = per_request (full lifecycle per request)
+#     volucer-embedded-per-request-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork-per-request volucer `embedded_prefork`, mode = per_request
+#     volucer-embedded-prefork-per-request-cache same backend + HTTP cache, memory driver (per worker)
 #     ephpm-per-request ePHPm `per_request` (one ZTS process, `concurrency` threads)
 #     ephpm-worker     ePHPm `worker` (same process and threads, one boot per worker)
 #
@@ -96,6 +98,13 @@
 # `public/index.php` per request. ePHPm has no HTTP cache, so these two have no
 # cached twin. They need the ephpm binary (EPHPM, default
 # `$HOME/ephpm-dist/ephpm` when present) and are opt-in, not in default ARMS.
+#
+# The per-request arms that *do* have a cache carry `[server.cache]` in front of
+# the same `mode = "per_request"` backend: `volucer-embedded-per-request-cache`
+# (disk driver) and `volucer-embedded-prefork-per-request-cache` (memory driver,
+# because `embedded_prefork` refuses a disk pool), and `volucer-prefork-cache`
+# and `fpm-cache` already cover the spawned and FPM cold pools. The mix is the
+# same bypass header as every other cache arm, so a hit never reaches PHP.
 #
 # The default ARMS is the measured matrix:
 # volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
@@ -248,6 +257,19 @@
 #                 is converted to the nearest integer percentage.
 #   BIN           volucer binary  [$HOME/volucer/target/release/volucer, else
 #                 $HOME/volucer-bench/target/release/volucer]
+#   REQUIRE_TAG   set to 1 to require the binary's checkout to be at an exact
+#                 release tag, whose name must match the version the binary
+#                 reports. The published grid (`run-full-matrix.sh`) sets it.
+#                 Off by default: the checkout must only be clean and on
+#                 `main` or `origin/main`.
+#   ALLOW_DIRTY   set to 1 to measure a checkout with uncommitted changes
+#   ALLOW_UNMERGED  set to 1 to measure a commit on neither `main` nor
+#                 `origin/main` and not a tag
+#   ALLOW_UNRELEASED  set to 1 to measure an untagged commit under REQUIRE_TAG,
+#                 or a binary whose version does not match its tag
+#   ALLOW_UNTRACKED  set to 1 to measure a binary with no git checkout beside it
+#                 The ALLOW_* overrides are for development sweeps and are
+#                 recorded in meta.txt; a published run must not use them.
 #   RR / FP       RoadRunner, FrankenPHP binaries
 #   EPHPM         ePHPm binary, needed only for the `ephpm-*` arms
 #                 [default: $HOME/ephpm-dist/ephpm if present]
@@ -570,13 +592,17 @@ PORT_EC=$((PORT_BASE + 29))
 # The embedded_prefork arms: the same rule, one port each (uncached and cached).
 PORT_EP=$((PORT_BASE + 30))
 PORT_EPC=$((PORT_BASE + 31))
-# The per-request embedded arms and the ePHPm arms: one port each, same rule.
+# The per-request embedded arms, cached and uncached, and the ePHPm arms: one
+# port each, same rule. The cached per-request arms are separate servers from
+# the uncached ones for the same reason every other cache arm is.
 PORT_EPR=$((PORT_BASE + 32))
 PORT_EPPR=$((PORT_BASE + 33))
 PORT_EM=$((PORT_BASE + 34))
 PORT_EMW=$((PORT_BASE + 35))
+PORT_EPRC=$((PORT_BASE + 36))
+PORT_EPPRC=$((PORT_BASE + 37))
 # One past the last port above, so the preflight and teardown checks cover every arm.
-PORT_RANGE_END=$((PORT_BASE + 36))
+PORT_RANGE_END=$((PORT_BASE + 38))
 
 CFG="$RUNDIR/cfg"
 LOG="$RUNDIR/log"
@@ -587,6 +613,11 @@ MEMFILE="$RUNDIR/memory.tsv"
 META="$RUNDIR/meta.txt"
 
 fail() { echo "FATAL: $*" >&2; exit 1; }
+
+# Which ALLOW_* overrides let a run start, if any. Recorded in meta.txt so a
+# sweep of an unpublished or modified tree is never mistaken for a release run.
+GUARD_OVERRIDES=""
+record_guard_override() { GUARD_OVERRIDES="${GUARD_OVERRIDES:+$GUARD_OVERRIDES }$1"; }
 
 [ -x "$BIN" ] || fail "no volucer binary at $BIN (set BIN)"
 [ -f "$ROOT/composer.json" ] || fail "no checkout at $ROOT (set ROOT)"
@@ -612,6 +643,89 @@ esac
 volucer_backends() {
     "$BIN" version 2>/dev/null | sed -n 's/^[[:space:]]*backends:[[:space:]]*//p' | head -1
 }
+volucer_version() {
+    "$BIN" version 2>/dev/null | sed -n 's/^volucer //p' | head -1
+}
+# The git checkout the binary was built in. The binary lives in a cargo target
+# directory, so the checkout is the `target/release` two levels up - the same
+# rule `volucer_ref` uses when it writes meta.txt. A binary built elsewhere, or
+# a prebuilt release archive, has no checkout and is refused unless the caller
+# opts out. This exists because an untracked VM branch with a dropped commit
+# (`2f97ff2c`, the inline prefork reactor) was measured as if it were rc.3:
+# the run recorded `2f97ff2c (working tree modified)` only after the fact, and
+# the commit was not on any branch of the repository. The guard makes that a
+# refusal before a single cell runs, not a footnote in meta.txt.
+volucer_checkout_dir() {
+    (cd "$(dirname "$BIN")/../.." 2>/dev/null && pwd)
+}
+# A checkout that is clean, traced to a commit that is part of main/origin/main
+# or an exact tag, and - for a published run (REQUIRE_TAG=1) - at a release tag
+# whose name matches the version the binary reports.
+require_volucer_source() { # release(0|1)
+    local release="${1:-0}" dir ref tag on_main version tag_version porcelain
+    dir="$(volucer_checkout_dir)"
+    # `.git` is a directory in a normal clone and a FILE in a linked worktree
+    # (`git worktree add`), so the existence test has to be `-e` rather than `-d`
+    # or a binary built in a worktree reads as "no checkout beside it".
+    if [ -z "$dir" ] || [ ! -e "$dir/.git" ]; then
+        [ "${ALLOW_UNTRACKED:-0}" = "1" ] || fail "no git checkout beside $BIN (looked in '${dir:-?}'); a binary that cannot be traced to a commit cannot be reproduced. Build from the Volucer checkout at \$HOME/volucer, or set ALLOW_UNTRACKED=1 to measure it anyway."
+        record_guard_override ALLOW_UNTRACKED
+        return 0
+    fi
+
+    porcelain="$(git -C "$dir" status --porcelain 2>/dev/null)"
+    if [ -n "$porcelain" ]; then
+        if [ "${ALLOW_DIRTY:-0}" != "1" ]; then
+            local summary
+            summary="$(printf '%s\n' "$porcelain" | head -5 | tr '\n' ';' | sed 's/;$//')"
+            fail "the Volucer checkout at $dir has uncommitted changes ($summary). Commit and rebuild, or set ALLOW_DIRTY=1 for a development sweep (recorded in meta.txt)."
+        fi
+        record_guard_override ALLOW_DIRTY
+    fi
+
+    ref="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null)"
+    tag="$(git -C "$dir" describe --tags --exact-match HEAD 2>/dev/null || true)"
+    version="$(volucer_version)"
+
+    if [ -n "$tag" ]; then
+        # A commit can carry more than one tag (a release tag and a moving tag);
+        # the version has to match at least one tag on HEAD, not whichever
+        # `describe` happened to pick.
+        local matched=0 t
+        for t in $(git -C "$dir" tag --points-at HEAD 2>/dev/null); do
+            [ "${t#v}" = "$version" ] && matched=1 && break
+        done
+        if [ -n "$version" ] && [ "$matched" = "0" ]; then
+            if [ "${ALLOW_UNRELEASED:-0}" != "1" ]; then
+                fail "the binary at $BIN reports volucer $version but its checkout is tagged $tag (tags on HEAD: $(git -C "$dir" tag --points-at HEAD | tr '\n' ' ')); the tag and the version have to agree. Rebuild after the version bump, or set ALLOW_UNRELEASED=1."
+            fi
+            record_guard_override ALLOW_UNRELEASED
+        fi
+        return 0
+    fi
+
+    if [ "$release" = "1" ]; then
+        if [ "${ALLOW_UNRELEASED:-0}" != "1" ]; then
+            fail "REQUIRE_TAG=1 needs the Volucer checkout at an exact release tag, but $ref ($dir) has none - a commit ahead of the last tag is not what a reader can install. Tag a release and rebuild, or set ALLOW_UNRELEASED=1 for an unpublished sweep (recorded in meta.txt)."
+        fi
+        record_guard_override ALLOW_UNRELEASED
+    fi
+
+    on_main=""
+    git -C "$dir" merge-base --is-ancestor HEAD main 2>/dev/null && on_main=main
+    [ -n "$on_main" ] || { git -C "$dir" merge-base --is-ancestor HEAD origin/main 2>/dev/null && on_main=origin/main; }
+    if [ -z "$on_main" ]; then
+        # A commit on neither main nor origin/main and not a tag is an
+        # experiment or a dropped branch (like the inline reactor): it cannot
+        # be shown to be part of a release. Refetch and check the branch; only
+        # a deliberate A/B may bypass.
+        if [ "${ALLOW_UNMERGED:-0}" != "1" ]; then
+            fail "$ref in $dir is on neither main nor origin/main and is not a tag. Fetch origin and check out the branch to measure; set ALLOW_UNMERGED=1 for a deliberate sweep (recorded in meta.txt)."
+        fi
+        record_guard_override ALLOW_UNMERGED
+    fi
+    return 0
+}
 require_embedded_module() { # arm label module_var module_path
     [ -n "$3" ] && [ -f "$3" ] ||
         fail "no PHP module for the $1 arm at '${3:-<unset>}' (set $2 or build volucer-php-plugin)"
@@ -625,17 +739,18 @@ require_volucer_backend() { # arm backend
     esac
 }
 case ",$ARMS," in
-    *,volucer-embedded,*|*,volucer-embedded-cache,*|*,volucer-embedded-per-request,*)
+    *,volucer-embedded,*|*,volucer-embedded-cache,*|*,volucer-embedded-per-request,*|*,volucer-embedded-per-request-cache,*)
         require_embedded_module "volucer-embedded" EMBEDDED_MODULE "$EMBEDDED_MODULE"
         require_volucer_backend volucer-embedded embedded_language
         ;;
 esac
 case ",$ARMS," in
-    *,volucer-embedded-prefork,*|*,volucer-embedded-prefork-cache,*|*,volucer-embedded-prefork-per-request,*)
+    *,volucer-embedded-prefork,*|*,volucer-embedded-prefork-cache,*|*,volucer-embedded-prefork-per-request,*|*,volucer-embedded-prefork-per-request-cache,*)
         require_embedded_module "volucer-embedded-prefork" EMBEDDED_PREFORK_MODULE "$EMBEDDED_PREFORK_MODULE"
         require_volucer_backend volucer-embedded-prefork embedded_prefork
         ;;
 esac
+require_volucer_source "${REQUIRE_TAG:-0}"
 case "$SERVER_THREADS" in
     '') ;;
     *[!0-9]*) fail "SERVER_THREADS must be a positive integer or empty (got '$SERVER_THREADS')" ;;
@@ -1197,8 +1312,8 @@ proc_kind() { # arm
         volucer-prefork|volucer-prefork-cache|volucer-prefork-cache-memory)  echo "slots+children" ;;
         volucer-attach|volucer-attach-cache|volucer-attach-cache-memory)    echo "connections" ;;
         fpm|fpm-cache)    echo "fpm-children" ;;
-        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request) echo "lanes" ;;
-        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request) echo "processes" ;;
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request|volucer-embedded-per-request-cache) echo "lanes" ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache) echo "processes" ;;
         frankenphp)       echo "threads" ;;
         ephpm-per-request|ephpm-worker) echo "threads" ;;
         nginx-swoole|nginx-swoole-cache) echo "processes" ;;
@@ -1218,6 +1333,8 @@ cache_arm_shape() { # arm
         swoole-upstream-cache|swoole-upstream-cache-memory)      echo "swoole-upstream" ;;
         volucer-embedded-cache)                                 echo "volucer-embedded" ;;
         volucer-embedded-prefork-cache)                         echo "volucer-embedded-prefork" ;;
+        volucer-embedded-per-request-cache)                     echo "volucer-embedded" ;;
+        volucer-embedded-prefork-per-request-cache)             echo "volucer-embedded-prefork" ;;
         fpm-cache)                  echo "fpm" ;;
         nginx-swoole-cache)         echo "nginx-swoole" ;;
         *)                          echo "$1" ;;
@@ -1237,8 +1354,8 @@ cache_driver_for() { # arm
     case "$1" in
         *-cache-memory) echo "memory" ;;
         # `embedded_prefork` refuses a disk pool (the lock is not multi-process safe), so
-        # its cache arm is memory-only and the mix comes from the bypass header.
-        volucer-embedded-prefork-cache) echo "memory" ;;
+        # its cache arms are memory-only and the mix comes from the bypass header.
+        volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request-cache) echo "memory" ;;
         *)              echo "disk" ;;
     esac
 }
@@ -1265,10 +1382,10 @@ php_processes() { # arm workers children
         nginx-swoole|nginx-swoole-cache) echo $(( $2 )) ;;
         # The embedded interpreter is one process with `lanes` interpreter threads;
         # the count that matters for the cap is the lanes.
-        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request) echo $(( $2 )) ;;
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request|volucer-embedded-per-request-cache) echo $(( $2 )) ;;
         # embedded_prefork forks `processes` workers (each one NTS interpreter); the
         # manager holds the warm engine image and is one more process.
-        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request) echo $(( $2 + 1 )) ;;
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache) echo $(( $2 + 1 )) ;;
         # ePHPm is one process with `concurrency` PHP threads in either mode.
         ephpm-per-request|ephpm-worker) echo $(( $2 )) ;;
         *)               echo $(( $2 )) ;;
@@ -2219,6 +2336,16 @@ start_arm() { # arm workers mode
             cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPPR" "$n" "$mode" plain "" per_request
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
+        volucer-embedded-per-request-cache)
+            local disk_path; disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+            rm -rf "$disk_path"
+            cfg_volucer_embedded "$CFG/$arm-$n-$mode.toml" "$PORT_EPRC" "$n" "$mode" cache "$disk_path" per_request
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
+        volucer-embedded-prefork-per-request-cache)
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPPRC" "$n" "$mode" cache "" per_request
+            start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
+            ;;
         ephpm-per-request)
             cfg_ephpm_per_request "$CFG/$arm-$n-$mode.toml" "$PORT_EM" "$n" "$mode"
             start_bg "$LOG/$arm-$n-$mode.log" "$EPHPM" serve -c "$CFG/$arm-$n-$mode.toml"
@@ -2365,7 +2492,9 @@ port_of() {
         volucer-embedded-prefork) echo "$PORT_EP" ;;
         volucer-embedded-prefork-cache) echo "$PORT_EPC" ;;
         volucer-embedded-per-request) echo "$PORT_EPR" ;;
+        volucer-embedded-per-request-cache) echo "$PORT_EPRC" ;;
         volucer-embedded-prefork-per-request) echo "$PORT_EPPR" ;;
+        volucer-embedded-prefork-per-request-cache) echo "$PORT_EPPRC" ;;
         ephpm-per-request) echo "$PORT_EM" ;;
         ephpm-worker) echo "$PORT_EMW" ;;
     esac
@@ -2488,8 +2617,8 @@ assert_mode_live() { # arm workers mode
             fi
             assert_jit_matches_nts "$arm" "$mode" "$line"
             ;;
-        ephpm-per-request|volucer-embedded-per-request|volucer-embedded-prefork-per-request)
-            # These three run PHP's own request lifecycle per request, so there is
+        ephpm-per-request|volucer-embedded-per-request|volucer-embedded-per-request-cache|volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache)
+            # These run PHP's own request lifecycle per request, so there is
             # no resident worker to log its ini at boot: the effective mode is
             # asked of a probe script through the live listener instead - the same
             # question `fpm` asks, over the same probe file. ePHPm's dotfile gate
@@ -2584,13 +2713,16 @@ assert_arm_shape() { # arm workers mode children
     local arm="$1" n="$2" mode="$3" children="$4"
     case "$arm" in
         volucer-unix|volucer-tcp|volucer-attach|volucer-prefork|volucer-attach-cache|volucer-prefork-cache|volucer-attach-cache-memory|volucer-prefork-cache-memory|swoole-upstream|swoole-upstream-cache|swoole-upstream-cache-memory) ;;
-        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request)
+        volucer-embedded|volucer-embedded-cache|volucer-embedded-per-request|volucer-embedded-per-request-cache)
             # The arm's claim is that the interpreter runs in this process as
             # `lanes` threads, in worker mode (or, for `-per-request`, in
             # per_request mode with a full lifecycle per request). A config that
             # silently fell back to another backend would still answer 200.
             local ecfg="$CFG/$arm-$n-$mode.toml" eout want_mode="worker" want_reset="no (application-scoped worker)"
-            [ "$arm" = "volucer-embedded-per-request" ] && { want_mode="per_request"; want_reset="yes (reset by the backend, per request)"; }
+            case "$arm" in
+                volucer-embedded-per-request|volucer-embedded-per-request-cache)
+                    want_mode="per_request"; want_reset="yes (reset by the backend, per request)" ;;
+            esac
             eout="$("$BIN" check -c "$ecfg" 2>&1)"
             case "$eout" in
                 *"app: embedded-language (default)"*) ;;
@@ -2615,7 +2747,7 @@ assert_arm_shape() { # arm workers mode children
                 return 1
             fi
             ;;
-        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request)
+        volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache)
             # The arm's claim is that NTS workers were forked and each runs the
             # front-end itself, in worker mode (or per_request for the
             # `-per-request` shape), with `processes` equal to the swept count. A
@@ -2623,7 +2755,10 @@ assert_arm_shape() { # arm workers mode children
             # so both the backend name and the counts are read back from
             # `volucer check` rather than assumed.
             local pcfg="$CFG/$arm-$n-$mode.toml" pout want_mode="worker" want_reset="no (application-scoped worker)"
-            [ "$arm" = "volucer-embedded-prefork-per-request" ] && { want_mode="per_request"; want_reset="yes (reset by the backend, per request)"; }
+            case "$arm" in
+                volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache)
+                    want_mode="per_request"; want_reset="yes (reset by the backend, per request)" ;;
+            esac
             pout="$("$BIN" check -c "$pcfg" 2>&1)"
             case "$pout" in
                 *"app: embedded-prefork (default)"*) ;;
@@ -2749,7 +2884,7 @@ assert_arm_shape() { # arm workers mode children
     # already that process count.
     if [ -n "$SERVER_THREADS" ]; then
         case "$arm" in
-            volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request)
+            volucer-embedded-prefork|volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request|volucer-embedded-prefork-per-request-cache)
                 ;;
             *)
                 case "$out" in
@@ -3084,7 +3219,7 @@ run_cell() { # arm workers mode conc round [threads] [children] [path]
 volucer_ref() {
     local dir
     dir="$(cd "$(dirname "$BIN")/../.." 2>/dev/null && pwd)"
-    if [ -n "$dir" ] && [ -d "$dir/.git" ]; then
+    if [ -n "$dir" ] && [ -e "$dir/.git" ]; then
         local ref
         ref="$(cd "$dir" && git rev-parse --short HEAD 2>/dev/null)"
         local dirty
@@ -3134,7 +3269,7 @@ fi
 # rows under a name nobody could reproduce, instead of refusing up front.
 for arm in "${ARMS_LIST[@]}"; do
     if [ -z "$(port_of "$arm")" ]; then
-        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache, volucer-embedded-prefork, volucer-embedded-prefork-cache, volucer-embedded-per-request, volucer-embedded-prefork-per-request, ephpm-per-request, ephpm-worker)"
+        fail "unknown arm '$arm' (known: volucer-worker, volucer-unix, volucer-tcp, volucer-attach, volucer-attach-cache, volucer-attach-cache-memory, volucer-fastcgi, volucer-prefork, volucer-prefork-cache, volucer-prefork-cache-memory, swoole-upstream, swoole-upstream-cache, swoole-upstream-cache-memory, rr, frankenphp, fpm, fpm-cache, nginx-swoole, nginx-swoole-cache, volucer-embedded, volucer-embedded-cache, volucer-embedded-prefork, volucer-embedded-prefork-cache, volucer-embedded-per-request, volucer-embedded-per-request-cache, volucer-embedded-prefork-per-request, volucer-embedded-prefork-per-request-cache, ephpm-per-request, ephpm-worker)"
     fi
 done
 
@@ -3160,6 +3295,20 @@ done
     # binary was built in - and a run whose binary cannot be traced to a
     # commit says so, rather than leaving the reader to assume one.
     echo "  volucer ref: $(volucer_ref)"
+    # The tag the checkout is at, when it is at a release tag, and the branch it
+    # is on: a run that measured a maintenance branch is not a run of main.
+    volucer_source="$(volucer_checkout_dir)"
+    if [ -n "$volucer_source" ] && [ -e "$volucer_source/.git" ]; then
+        volucer_tag="$(git -C "$volucer_source" describe --tags --exact-match HEAD 2>/dev/null || true)"
+        [ -n "$volucer_tag" ] && echo "  volucer tag: $volucer_tag"
+        echo "  volucer branch: $(git -C "$volucer_source" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(detached)')"
+    fi
+    # Which ALLOW_* overrides were in force for this run, if any. A result
+    # measured with ALLOW_DIRTY or ALLOW_UNMERGED is a development sweep, not a
+    # published grid, and the note here is what keeps the two apart.
+    if [ -n "$GUARD_OVERRIDES" ]; then
+        echo "  source guard: overrides in force: $GUARD_OVERRIDES (a development sweep, not a published grid)"
+    fi
     # ePHPm is another server, not another volucer shape: its version is part of
     # the record for the same reason volucer's is.
     [ -n "$EPHPM" ] && [ -x "$EPHPM" ] && echo "  ephpm:       $("$EPHPM" --version 2>/dev/null | head -1)"

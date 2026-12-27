@@ -23,9 +23,12 @@
 # The embedded/ePHPm arms were swept on their own (echo + items-fast, c=128/256):
 # `volucer-embedded` peaks at 12 lanes, `volucer-embedded-cache` at 8,
 # `volucer-embedded-prefork` and its cache twin at 10 processes,
-# `volucer-embedded-per-request` at 12-16 lanes and its prefork twin at 12-16
-# processes, `ephpm-per-request` at 16-24 threads (still rising at 24 on
-# /items-fast) and `ephpm-worker` at 16-24 (flat beyond).
+# `volucer-embedded-per-request` at 12-16 lanes, `volucer-embedded-per-request-cache`
+# at 12-16 lanes, its prefork twin at 12-16 processes, its prefork cache twin at
+# 12-16 processes, `ephpm-per-request` at 16-24 threads (still rising at 24 on
+# /items-fast) and `ephpm-worker` at 16-24 (flat beyond). The per-request cache
+# arms take the same bypass mix (15 % of requests reach the per-request origin;
+# 85 % are cache hits).
 #
 # INI_SCAN_DIR is deliberately NOT set: the host's PHP 8.5 SAPI conf.d already
 # loads JIT (99-jit.ini) and has no xdebug/psr, and overriding the scan dir with
@@ -46,11 +49,19 @@ cd "$HOME/volucer-competition" || exit 1
 
 rm -rf "$HOME/matrix-warm-modes"
 
+# REQUIRE_TAG=1 is what makes this the published grid rather than an
+# unpublished sweep: the Volucer checkout that built $BIN must be at an exact
+# release tag, clean, and the tag has to match the version the binary reports.
+# A commit ahead of the last tag (or a stray branch, as with the inline prefork
+# reactor that was measured as rc.3) is refused before a single cell runs.
+# `matrix.sh` documents the ALLOW_* overrides for development sweeps; a
+# published run must not carry one.
 BIN="${BIN:-$HOME/volucer/target/release/volucer}" \
-ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache,volucer-embedded,volucer-embedded-cache,volucer-embedded-prefork,volucer-embedded-prefork-cache,volucer-embedded-per-request,volucer-embedded-prefork-per-request,ephpm-per-request,ephpm-worker \
+REQUIRE_TAG=1 \
+ARMS=volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache,volucer-embedded,volucer-embedded-cache,volucer-embedded-prefork,volucer-embedded-prefork-cache,volucer-embedded-per-request,volucer-embedded-per-request-cache,volucer-embedded-prefork-per-request,volucer-embedded-prefork-per-request-cache,ephpm-per-request,ephpm-worker \
 ENDPOINTS="/echo,/,/api/items-fast,/items-fast" \
 WORKERS_LIST=12,32,64,96 \
-ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32;volucer-embedded=12;volucer-embedded-cache=8;volucer-embedded-prefork=10;volucer-embedded-prefork-cache=10;volucer-embedded-per-request=12,16;volucer-embedded-prefork-per-request=12,16;ephpm-per-request=16,24;ephpm-worker=16,24" \
+ARM_WORKERS="volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32;volucer-embedded=12;volucer-embedded-cache=8;volucer-embedded-prefork=10;volucer-embedded-prefork-cache=10;volucer-embedded-per-request=12,16;volucer-embedded-per-request-cache=12,16;volucer-embedded-prefork-per-request=12,16;volucer-embedded-prefork-per-request-cache=12,16;ephpm-per-request=16,24;ephpm-worker=16,24" \
 CHILDREN_LIST="12,32,64" \
 CONC=64,128,256,384 \
 OPCACHE_MODES=on \
