@@ -1040,10 +1040,11 @@ class ColdPathTest(unittest.TestCase):
     to.
 
     It used to have its own page for that reason. It does not any more,
-    because a page that exists to answer one question and answers it with
-    one table is a page that could have been a section - and the four pages
-    the documentation had were four places for a reader to find the same
-    comparison stated against a different baseline.
+    and it also no longer gets a second table beside the comparison: the
+    throughput table already carries both cold pools at every tier they were
+    measured at, with the factor against the fastest server, so a head-to-head
+    table repeating the same two columns was a copy of numbers the reader had
+    just read — and a copy that could disagree with the one above it.
     """
 
     def setUp(self):
@@ -1052,38 +1053,23 @@ class ColdPathTest(unittest.TestCase):
         br.build(self.out, "benchmarks")
         self.markdown = (self.out / "benchmarks.md").read_text(encoding="utf-8")
 
-    def test_the_cold_path_is_compared_on_the_page(self):
-        """The two cold deployments are compared with each other.
+    def test_the_cold_pools_are_compared_on_the_page(self):
+        """Both cold deployments are on the page at the tiers the run measured.
 
-        The comparison has to hold the number of serving processes equal, or
-        it is comparing two different amounts of server. So the check is on the
-        shape of the published row: a process count, both deployments at that
-        count, and the factor between them.
+        The comparison holds the number of serving processes equal, so the check
+        is on the shape of the published row: a process count, both deployments
+        at that count, and a factor for each. That is the throughput table; the
+        separate head-to-head table that repeated it is gone.
         """
-        self.assertIn(
-            "head to head", self.markdown,
-            "the page does not compare the two cold deployments with each other",
-        )
         rows = [line for line in self.markdown.splitlines()
                 if line.startswith("| ") and "spawn_cgi (cold, unix, children)" in line
                 and "**" in line and "PHP procs" not in line]
         self.assertTrue(
-            rows, "the cold comparison publishes no spawn_cgi row",
+            rows, "the page publishes no spawn_cgi row",
         )
-        # The cold comparison is its own table, and its rows lead with the
-        # process count; the throughput table leads with the server. That is
-        # what tells the two apart in the Markdown.
-        cold_rows = [row for row in rows
-                     if row.strip("|").split("|")[0].strip().isdigit()]
-        self.assertTrue(
-            cold_rows,
-            "the cold comparison publishes no table of its own, so the "
-            "throughput table is the only place the two deployments meet",
-        )
-        counts = {int(row.strip("|").split("|")[0].strip()) for row in cold_rows}
         # The tiers both cold deployments were measured at, from the rows
-        # rather than from a constant: the 0.10.0-rc.2 grid measures php-fpm
-        # only at 32 and 64, so a test demanding every published tier would
+        # rather than from a constant: a grid measures php-fpm only at the
+        # tiers it chose, so a test demanding every published tier would
         # demand a comparison the run never made.
         measured = {}
         for arm in ("volucer-prefork", "fpm"):
@@ -1098,19 +1084,31 @@ class ColdPathTest(unittest.TestCase):
             }
         shared = sorted(measured["volucer-prefork"] & measured["fpm"])
         self.assertTrue(shared, "the run measured no tier on both cold deployments")
-        for tier in shared:
-            self.assertIn(
-                tier, counts,
-                f"the page does not compare the cold deployments at {tier} processes",
-            )
-        # Both sides of each pair have to be on the page, or the factor in the
-        # last column is a ratio against a number the reader cannot find.
-        self.assertTrue(
-            [row for row in self.markdown.splitlines()
-             if row.startswith("| ") and "nginx + php-fpm | cold, unix socket |" in row
-             and row.strip("|").split("|")[0].strip().isdigit()],
-            "the cold comparison publishes the spawn_cgi side without php-fpm's",
-        )
+
+        # Each cold deployment has a throughput row at every shared tier.
+        for arm, model in (("volucer-prefork", "spawn_cgi (cold, unix, children)"),
+                           ("fpm", "cold, unix socket")):
+            for tier in shared:
+                self.assertRegex(
+                    self.markdown,
+                    rf"\| [^|]+ \| {re.escape(model)} \| {tier} \| "
+                    rf"\*\*[\d,]+\*\*",
+                    f"the page has no {arm} row at {tier} processes",
+                )
+
+    def test_the_page_does_not_repeat_the_cold_pair_as_a_second_table(self):
+        """The head-to-head copy is gone.
+
+        It repeated the same two throughput columns at the same two process
+        counts, so it added nothing the table above did not already carry and
+        gave the numbers a second place to disagree with themselves.
+        """
+        self.assertNotIn("head to head", self.markdown,
+                         "the page still publishes the duplicate cold table")
+        self.assertNotIn("spawn_cgi ÷ php-fpm", self.markdown,
+                         "the page still publishes the duplicate cold table")
+        self.assertNotIn("PHP procs | server | model | rps", self.markdown,
+                         "the page still publishes the duplicate cold table")
 
     def test_the_cold_comparison_carries_the_range(self):
         """The table has to show the range the chart draws."""
@@ -1659,6 +1657,34 @@ class EndpointDescriptionTest(unittest.TestCase):
                 self.assertIn(summary, partial,
                               f"the panel beside {endpoint}'s charts does not "
                               f"describe it")
+
+    def test_the_docs_section_says_what_the_route_measures(self):
+        """The heading names the route; a sentence under it says what that route is.
+
+        The heading alone tells a reader the route is called `GET /` and that it is
+        the C2 competition — neither says what a request to it makes the server do.
+        The sentence comes from the same `results/competitions.tsv` note the landing
+        page shows beside the route, so the two pages describe one measurement the
+        same way rather than each choosing its own words.
+        """
+        out = Path(tempfile.mkdtemp(prefix="bench-docs-route-"))
+        self.addCleanup(shutil.rmtree, out, True)
+        br.build(out, "benchmarks")
+        markdown = (out / "benchmarks.md").read_text(encoding="utf-8")
+        for endpoint in docs_source()[1]:
+            summary = br.endpoint_summary(endpoint)
+            if not summary:
+                continue
+            slug = br.competition(endpoint).get("slug", "")
+            label = br.competition(endpoint).get("label", "")
+            heading = f"## {slug} — {label} — `GET {endpoint}`"
+            self.assertIn(heading, markdown,
+                          f"the docs page has no heading for {endpoint}")
+            after = markdown.split(heading, 1)[1].lstrip("\n")
+            first_paragraph = after.split("\n", 1)[0].strip()
+            self.assertEqual(first_paragraph, summary,
+                             f"{endpoint}'s section does not open with the sentence "
+                             f"describing what the route does")
 
 
 class HomepageChartTest(unittest.TestCase):

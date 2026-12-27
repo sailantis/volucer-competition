@@ -1754,6 +1754,18 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
     lines.append(f"## {named} — `GET {endpoint}`")
     lines.append("")
 
+    # What the route makes the server do, from the shared registry. The heading
+    # names the competition and the route; neither says what the request is, and
+    # a reader who has just been given two routes called "HTML Items" cannot tell
+    # from their names what the difference is. The note is one sentence from
+    # `results/competitions.tsv`, which is also what the landing page prints
+    # beside the same route, so the two pages describe one measurement the same
+    # way instead of each doing it in its own words.
+    summary = endpoint_summary(endpoint)
+    if summary:
+        lines.append(summary)
+        lines.append("")
+
     # What the run is, stated before the numbers rather than after them.
     lines.append(
         "Measurements were interleaved across server arms, sizing numbers, and "
@@ -2051,20 +2063,18 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
 
 def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
                mode: str, conc: int | None = None) -> list[str]:
-    """The two tables that read the process tiers against each other.
+    """The table that reads the process tiers against each other.
 
-    Both are comparisons of the same run's cells, paired by the round they
-    were measured in: the two cold deployments against each other with the
-    process count held equal, and each arm's larger tier against its smaller
-    one. The prose around them only says what a column or a ratio means; the
-    numbers stay in the cells, so a re-measured run needs no rewritten
-    sentence here.
+    It is a comparison of the same run's cells, paired by the round they were
+    measured in: each arm's larger tier against its smaller one. The prose
+    around it only says what a column or a ratio means; the numbers stay in the
+    cells, so a re-measured run needs no rewritten sentence here.
 
-    ``conc`` is the load these tables read, and it has to be the load the
-    throughput table above them printed — a tier story told at a concurrency
-    the page does not draw would be a second, unstated experiment. It is
-    passed in rather than assumed for that reason; the tables used to read a
-    hardcoded level, which stopped existing when the run's axes changed.
+    ``conc`` is the load this table reads, and it has to be the load the
+    throughput table above it printed — a tier story told at a concurrency the
+    page does not draw would be a second, unstated experiment. It is passed in
+    rather than assumed for that reason; the table used to read a hardcoded
+    level, which stopped existing when the run's axes changed.
     """
     notes: list[str] = []
     if conc is None or not tiers:
@@ -2078,50 +2088,6 @@ def tier_notes(rows: list[dict], arms: list[str], tiers: list[int],
                     "opcache": mode, "conc": conc, "threads": threads}
         return {"arm": arm, "workers": str(tier), "opcache": mode,
                 "conc": conc, "threads": threads}
-
-    # The cold pair, head to head, at each tier.
-    if "volucer-prefork" in arms and "fpm" in arms:
-        lines: list[str] = []
-        pairs: list[tuple[int, float, float, float]] = []
-        for tier in tiers:
-            prefork_key = key_for("volucer-prefork", tier, conc)
-            fpm_key = key_for("fpm", tier, conc)
-            prefork_rps = cell_median(rows, prefork_key, "rps")
-            fpm_rps = cell_median(rows, fpm_key, "rps")
-            if prefork_rps is None or fpm_rps is None:
-                continue
-            spread = ratio_with_spread(rows, prefork_key, fpm_key)
-            if spread["centre"] is None:
-                continue
-            pairs.append((tier, prefork_rps, fpm_rps, spread["centre"]))
-
-        if pairs:
-            lines.append(
-                "This table compares the two cold PHP process pools head to "
-                "head at equal process counts: `spawn_cgi` with `children` and "
-                "nginx with php-fpm."
-            )
-            lines.append("")
-            lines.append("| PHP procs | server | model | rps | spawn_cgi ÷ php-fpm |")
-            lines.append("|---:|---|---|---:|---:|")
-            for tier, prefork_rps, fpm_rps, factor in pairs:
-                lines.append(
-                    f"| {tier} | volucer | spawn_cgi (cold, unix, children) | "
-                    f"**{fmt_number(prefork_rps)}** | x{factor:.2f} |"
-                )
-                lines.append(
-                    f"| {tier} | nginx + php-fpm | cold, unix socket | "
-                    f"**{fmt_number(fpm_rps)}** | — |"
-                )
-            lines.append("")
-            lines.append(
-                "The factor is `spawn_cgi` throughput divided by php-fpm "
-                "throughput at the same process count. Values above 1.0 indicate "
-                "higher measured throughput for `spawn_cgi`; values below 1.0 "
-                "indicate higher throughput for php-fpm."
-            )
-            lines.append("")
-            notes.extend(lines)
 
     # What more processes buy, per arm, paired by round.
     #
@@ -3795,7 +3761,13 @@ VIEWS = {
 # to find an answer that disagreed with the others.
 RETIRED_VIEWS: tuple[str, ...] = ("servers", "modes", "cold", "prefork")
 
-PREAMBLE = """All values come from committed benchmark results in
+PREAMBLE = """Every server runs the same small web application — the `azera` benchmark app
+from `volucer-competition`: routed controllers with middleware, ClarityEngine templates,
+and an `Item` model over SQLite — so the numbers compare the servers rather than the
+applications. Each section below measures one route of it, and the sentence under each
+heading says what that route makes the server do.
+
+All values come from committed benchmark results in
 [`volucer-competition`](https://github.com/sailantis/volucer-competition). Tables and
 charts are generated from the same measurements. Missing successful measurements are
 shown as `-`, not as zero. The repository includes the method, raw rows, and controls.
