@@ -1,0 +1,11 @@
+path	arm	workers	opcache	conc	round	threads	rps	p50	p99	errors	children	proc_kind
+/api/items-fast	swoole-upstream	12	on	64	1	12	78686.03	694.00us	2.00ms	0		processes
+/items-fast	swoole-upstream	12	on	64	1	12	56159.88	0.95ms	2.96ms	0		processes
+/api/items-fast	swoole-upstream	12	on	64	2	12	81538.26	671.00us	2.04ms	0		processes
+/items-fast	swoole-upstream	12	on	64	2	12	56890.96	0.94ms	3.28ms	0		processes
+/api/items-fast	swoole-upstream	12	on	64	3	12	79755.76	673.00us	2.25ms	0		processes
+/items-fast	swoole-upstream	12	on	64	3	12	57098.82	0.95ms	3.21ms	0		processes
+/api/items-fast	swoole-upstream	12	on	64	4	12	79883.63	692.00us	1.97ms	0		processes
+/items-fast	swoole-upstream	12	on	64	4	12	56152.62	0.95ms	3.38ms	0		processes
+/api/items-fast	swoole-upstream	12	on	64	5	12	80432.36	685.00us	1.85ms	0		processes
+/items-fast	swoole-upstream	12	on	64	5	12	56038.33	0.97ms	2.88ms	0		processes
