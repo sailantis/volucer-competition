@@ -49,11 +49,11 @@
 #     volucer-embedded volucer `embedded_language` (no hop, interpreter in-process)
 #     volucer-embedded-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork volucer `embedded_prefork` (no hop, NTS interpreter per forked worker)
-#     volucer-embedded-prefork-cache same backend + HTTP cache, memory driver (per worker)
+#     volucer-embedded-prefork-cache same backend + HTTP cache, scope = shared, memory driver (one region)
 #     volucer-embedded-per-request volucer `embedded_language`, mode = per_request (full lifecycle per request)
 #     volucer-embedded-per-request-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork-per-request volucer `embedded_prefork`, mode = per_request
-#     volucer-embedded-prefork-per-request-cache same backend + HTTP cache, memory driver (per worker)
+#     volucer-embedded-prefork-per-request-cache same backend + HTTP cache, scope = shared, memory driver (one region)
 #     ephpm-per-request ePHPm `per_request` (one ZTS process, `concurrency` threads)
 #     ephpm-worker     ePHPm `worker` (same process and threads, one boot per worker)
 #
@@ -78,10 +78,11 @@
 # SDK: a PHP-free supervisor binds the listener, a manager starts the engine
 # once and forks `processes` workers, and each worker serves HTTP itself. The
 # module path is separate from `EMBEDDED_MODULE` because the two engines are
-# different ABIs built from the same source tree. Its cache arm is memory-driver
-# only — `embedded_prefork` refuses a disk pool (the lock is not multi-process
-# safe) — so each worker caches on its own and the mix comes from the bypass
-# header, not from a shared store.
+# different ABIs built from the same source tree. Its cache arms use
+# `scope = "shared"` (one shared-memory region every forked worker maps, so a
+# fill in one worker is a hit in every other and `max_bytes` bounds the
+# deployment); `scope = "worker"` (the default) would give each worker its own
+# pool.
 #
 # Its `ini` block is the only php.ini the engine sees, so the JIT mode there
 # must match what the NTS arms get from the host's conf.d; assert_mode_live
@@ -102,9 +103,9 @@
 # The per-request arms that *do* have a cache carry `[server.cache]` in front of
 # the same `mode = "per_request"` backend: `volucer-embedded-per-request-cache`
 # (disk driver) and `volucer-embedded-prefork-per-request-cache` (memory driver,
-# because `embedded_prefork` refuses a disk pool), and `volucer-prefork-cache`
-# and `fpm-cache` already cover the spawned and FPM cold pools. The mix is the
-# same bypass header as every other cache arm, so a hit never reaches PHP.
+# `scope = "shared"`), and `volucer-prefork-cache` and `fpm-cache` already cover
+# the spawned and FPM cold pools. The mix is the same bypass header as every
+# other cache arm, so a hit never reaches PHP.
 #
 # The default ARMS is the measured matrix:
 # volucer-attach, volucer-attach-cache, volucer-prefork, volucer-prefork-cache,
@@ -1353,8 +1354,8 @@ cache_disk_path_for() { # arm workers mode [children]
 cache_driver_for() { # arm
     case "$1" in
         *-cache-memory) echo "memory" ;;
-        # `embedded_prefork` refuses a disk pool (the lock is not multi-process safe), so
-        # its cache arms are memory-only and the mix comes from the bypass header.
+        # The `embedded_prefork` cache arms use `scope = "shared"` with the memory driver: one
+        # shared-memory region every forked worker maps, rather than a per-worker heap.
         volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request-cache) echo "memory" ;;
         *)              echo "disk" ;;
     esac
@@ -1586,10 +1587,13 @@ EOF
 # exact: a bypassed request skips lookup and fill (no hit, no miss, no collapse
 # wait) and goes straight to the backend, and the cached entry is left untouched
 # and still fresh for the next request.
-cache_config_block() { # ttl [disk_path]
-    local ttl="$1" disk_path="${2:-}"
+cache_config_block() { # ttl [disk_path] [scope]
+    local ttl="$1" disk_path="${2:-}" scope="${3:-}"
     echo "[server.cache]"
     echo "enabled = true"
+    if [ -n "$scope" ]; then
+        echo "scope = \"$scope\""
+    fi
     if [ -n "$disk_path" ]; then
         echo "driver = \"disk\""
         echo "path = \"$disk_path\""
@@ -1818,9 +1822,13 @@ opcache.jit_buffer_size=64M"
     rm -f "$ini_log"
     local cache=""
     if [ "$cache_mode" = "cache" ]; then
+        # `scope = "shared"`: one shared-memory region mapped by every forked worker, so a fill in
+        # one worker is a hit in every other and `max_bytes` bounds the deployment. This is the
+        # 0.10.0-rc.8 cache shape for `embedded_prefork`; the per-worker alternative is
+        # `scope = "worker"` (the default).
         cache="
 
-$(cache_config_block "$CACHE_TTL" "$disk_path")"
+$(cache_config_block "$CACHE_TTL" "$disk_path" "shared")"
     fi
     cat > "$1" <<EOF
 # volucer \`embedded_prefork\`: NTS interpreter, forked workers, no hop.
@@ -2788,6 +2796,16 @@ assert_arm_shape() { # arm workers mode children
                 grep -E '^mode =' "$pcfg" | sed 's/^/    /' >&2
                 return 1
             fi
+            case "$arm" in
+                volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request-cache)
+                    # The prefork cache arms are `scope = "shared"` (one region for the deployment);
+                    # a config that fell back to the default would measure per-worker pools instead.
+                    if ! grep -qF 'scope = "shared"' "$pcfg"; then
+                        echo "  shape check [$arm]: prefork cache arm is not scope = shared" | tee -a "$META" >&2
+                        return 1
+                    fi
+                    ;;
+            esac
             ;;
         ephpm-per-request|ephpm-worker)
             # ePHPm is its own server with its own config language, so `volucer
