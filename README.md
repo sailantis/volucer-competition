@@ -4,8 +4,8 @@ Twenty-two arms serving **one page over a network**, measured identically.
 
 The first twelve are the cache, Swoole and nginx comparisons; the rest are the
 in-process Volucer interpreters (`embedded_language`, `embedded_prefork`, their
-per-request modes and their cached per-request twins) and ePHPm, both the cold
-`per_request` and warm `worker` shapes. The `rc.7` grid has twenty arms; the two
+per-request modes and their cached twins) and ePHPm, both the cold `per_request`
+and warm `worker` shapes. The `rc.7` grid has twenty arms; the two
 `volucer-embedded*-per-request-cache` twins are wired for the next run.
 
 The page is `GET /items` (and the published grid measures `/echo`, `/`, `/api/items-fast`
@@ -117,11 +117,11 @@ client → network → server setup described above.
 | `volucer-embedded` | volucer `embedded_language` | warm — interpreter in-process, `lanes` | in-process |
 | `volucer-embedded-cache` | volucer `embedded_language` + `[server.cache]` (disk driver) | warm — interpreter in-process | in-process, 85 % hit / 15 % origin |
 | `volucer-embedded-prefork` | volucer `embedded_prefork` | warm — forked NTS interpreter | in-process |
-| `volucer-embedded-prefork-cache` | volucer `embedded_prefork` + `[server.cache]` (shared memory, `scope = "shared"`) | warm — forked NTS interpreter | in-process, 85 % hit / 15 % origin |
+| `volucer-embedded-prefork-cache` | volucer `embedded_prefork` + `[server.cache]` (default scope `scope = "worker"`, disk driver, one cache per worker) | warm — forked NTS interpreter | in-process, 85 % hit / 15 % origin |
 | `volucer-embedded-per-request` | volucer `embedded_language`, `mode = "per_request"` | cold — full PHP lifecycle per request | in-process |
 | `volucer-embedded-per-request-cache` | volucer `embedded_language`, `mode = "per_request"` + `[server.cache]` (disk driver) | cold origin, cache hits in Volucer | in-process, 85 % hit / 15 % origin |
 | `volucer-embedded-prefork-per-request` | volucer `embedded_prefork`, `mode = "per_request"` | cold — per-request lifecycle, NTS interpreter per forked worker | in-process |
-| `volucer-embedded-prefork-per-request-cache` | volucer `embedded_prefork`, `mode = "per_request"` + `[server.cache]` (shared memory, `scope = "shared"`) | cold origin, cache hits in Volucer | in-process, 85 % hit / 15 % origin |
+| `volucer-embedded-prefork-per-request-cache` | volucer `embedded_prefork`, `mode = "per_request"` + `[server.cache]` (default scope `scope = "worker"`, disk driver, one cache per worker) | cold origin, cache hits in Volucer | in-process, 85 % hit / 15 % origin |
 | `ephpm-per-request` | ePHPm `mode = "per_request"` | cold — one PHP thread per in-flight request | in-process |
 | `ephpm-worker` | ePHPm `mode = "worker"` | warm — boots `public/ephpm-worker.php` once per worker | in-process |
 
@@ -157,7 +157,7 @@ in-process interpreters and the cold model of one server on the same tables:
 | `volucer-embedded-per-request` | volucer `embedded_language`, `mode = "per_request"` | cold — full PHP lifecycle per request, interpreter in-process | `EMBEDDED_MODULE` |
 | `volucer-embedded-per-request-cache` | volucer `embedded_language`, `mode = "per_request"` + `[server.cache]` (disk driver) | cold origin behind an HTTP cache, interpreter in-process | `EMBEDDED_MODULE` |
 | `volucer-embedded-prefork-per-request` | volucer `embedded_prefork`, `mode = "per_request"` | cold — per-request lifecycle, NTS interpreter per forked worker | `EMBEDDED_PREFORK_MODULE` |
-| `volucer-embedded-prefork-per-request-cache` | volucer `embedded_prefork`, `mode = "per_request"` + `[server.cache]` (shared memory, `scope = "shared"`) | cold origin behind an HTTP cache, NTS interpreter per forked worker | `EMBEDDED_PREFORK_MODULE` |
+| `volucer-embedded-prefork-per-request-cache` | volucer `embedded_prefork`, `mode = "per_request"` + `[server.cache]` (default scope `scope = "worker"`, disk driver, one cache per worker) | cold origin behind an HTTP cache, NTS interpreter per forked worker | `EMBEDDED_PREFORK_MODULE` |
 | `ephpm-per-request` | ePHPm `mode = "per_request"` | cold — one PHP thread per in-flight request | `EPHPM` binary |
 | `ephpm-worker` | ePHPm `mode = "worker"` | warm — boots `public/ephpm-worker.php` once per worker | `EPHPM` binary |
 
@@ -169,9 +169,8 @@ The harness proves the mode from `volucer check` (`per_request` in the resolved
 configuration and `per-request reset: yes`) rather than assuming it. The two
 `-per-request-cache` twins add `[server.cache]` in front of the same per-request
 backend at the same 85 % hit / 15 % origin mix as every other cache arm; the prefork
-twin uses `scope = "shared"` with the memory driver, exactly as its warm
-`volucer-embedded-prefork-cache` twin does: one shared-memory region every forked
-worker maps, so a fill in one worker is a hit in every other. They give the
+twin uses `scope = "worker"` (the default: one cache per worker process) with the disk
+driver, as its warm `volucer-embedded-prefork-cache` twin does. They give the
 `per-request + cache` model four arms instead of two (`volucer-prefork-cache`,
 `fpm-cache` plus these two).
 
@@ -205,11 +204,13 @@ ARMS=volucer-embedded-per-request-cache,volucer-embedded-prefork-per-request-cac
 ### Cache storage: disk by default, memory as a twin
 
 The default Volucer cache arms (`volucer-attach-cache`, `volucer-prefork-cache`,
-`swoole-upstream-cache`) use `[server.cache] driver = "disk"` with a per-cell directory
+`swoole-upstream-cache`, and the `volucer-embedded*` cache arms including the
+`embedded_prefork` ones) use `[server.cache] driver = "disk"` with a per-cell directory
 under `$RUNDIR/cache/` (cleared on start, like the nginx cache arms). That puts Volucer's
 cache on the same file-backed footing as nginx's `fastcgi_cache`/`proxy_cache` instead
 of giving it an in-heap cache advantage, and it is the driver a deployment sizes for
-capacity (entries live in files, not in process memory).
+capacity (entries live in files, not in process memory). The `embedded_prefork` cache
+arms also leave `scope` at its default (`worker`: one cache per worker process).
 
 Each Volucer cache arm also has a `-memory` twin: `volucer-attach-cache-memory`,
 `volucer-prefork-cache-memory` and `swoole-upstream-cache-memory`, setting
@@ -305,8 +306,8 @@ their cache twins) plus the six in-process embedded Volucer arms
 (`embedded_language`, `embedded_prefork`, their cache twins and their per-request
 modes) and the two ePHPm arms (`per_request` and `worker`) — over `/echo`, `/`,
 `/api/items-fast` and `/items-fast`, c=64/128/256/384, five interleaved 10 s rounds,
-JIT on, every cache arm at a fixed **85 % hit / 15 % origin** mix (disk driver, except
-`volucer-embedded-prefork-cache`, which uses the shared memory driver), Volucer
+JIT on, every cache arm at a fixed **85 % hit / 15 % origin** mix (disk driver, and the
+`embedded_prefork` cache arms at their default worker scope), Volucer
 `0.10.0-rc.7` (`caecbebb`, tagged `v0.10.0-rc.7`), PHP 8.5.11, Swoole 6.2.3, RoadRunner 3.0.1,
 FrankenPHP v1.13.4, nginx 1.30.9, ePHPm 0.20.1, on 12 cores. It is the run both the
 published page and the landing page are built from.

@@ -49,11 +49,11 @@
 #     volucer-embedded volucer `embedded_language` (no hop, interpreter in-process)
 #     volucer-embedded-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork volucer `embedded_prefork` (no hop, NTS interpreter per forked worker)
-#     volucer-embedded-prefork-cache same backend + HTTP cache, scope = shared, memory driver (one region)
+#     volucer-embedded-prefork-cache same backend + HTTP cache, scope = worker, disk driver (per worker)
 #     volucer-embedded-per-request volucer `embedded_language`, mode = per_request (full lifecycle per request)
 #     volucer-embedded-per-request-cache same backend + HTTP cache, disk driver (mixed hit/origin)
 #     volucer-embedded-prefork-per-request volucer `embedded_prefork`, mode = per_request
-#     volucer-embedded-prefork-per-request-cache same backend + HTTP cache, scope = shared, memory driver (one region)
+#     volucer-embedded-prefork-per-request-cache same backend + HTTP cache, scope = worker, disk driver (per worker)
 #     ephpm-per-request ePHPm `per_request` (one ZTS process, `concurrency` threads)
 #     ephpm-worker     ePHPm `worker` (same process and threads, one boot per worker)
 #
@@ -78,11 +78,10 @@
 # SDK: a PHP-free supervisor binds the listener, a manager starts the engine
 # once and forks `processes` workers, and each worker serves HTTP itself. The
 # module path is separate from `EMBEDDED_MODULE` because the two engines are
-# different ABIs built from the same source tree. Its cache arms use
-# `scope = "shared"` (one shared-memory region every forked worker maps, so a
-# fill in one worker is a hit in every other and `max_bytes` bounds the
-# deployment); `scope = "worker"` (the default) would give each worker its own
-# pool.
+# different ABIs built from the same source tree. Its cache arms run
+# `scope = "worker"` (the default: one cache per worker process) with the disk
+# driver on a per-cell directory, the same file-backed footing as every other
+# cache arm.
 #
 # Its `ini` block is the only php.ini the engine sees, so the JIT mode there
 # must match what the NTS arms get from the host's conf.d; assert_mode_live
@@ -102,8 +101,8 @@
 #
 # The per-request arms that *do* have a cache carry `[server.cache]` in front of
 # the same `mode = "per_request"` backend: `volucer-embedded-per-request-cache`
-# (disk driver) and `volucer-embedded-prefork-per-request-cache` (memory driver,
-# `scope = "shared"`), and `volucer-prefork-cache` and `fpm-cache` already cover
+# (disk driver) and `volucer-embedded-prefork-per-request-cache` (worker scope,
+# disk driver), and `volucer-prefork-cache` and `fpm-cache` already cover
 # the spawned and FPM cold pools. The mix is the same bypass header as every
 # other cache arm, so a hit never reaches PHP.
 #
@@ -1354,9 +1353,6 @@ cache_disk_path_for() { # arm workers mode [children]
 cache_driver_for() { # arm
     case "$1" in
         *-cache-memory) echo "memory" ;;
-        # The `embedded_prefork` cache arms use `scope = "shared"` with the memory driver: one
-        # shared-memory region every forked worker maps, rather than a per-worker heap.
-        volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request-cache) echo "memory" ;;
         *)              echo "disk" ;;
     esac
 }
@@ -1822,13 +1818,11 @@ opcache.jit_buffer_size=64M"
     rm -f "$ini_log"
     local cache=""
     if [ "$cache_mode" = "cache" ]; then
-        # `scope = "shared"`: one shared-memory region mapped by every forked worker, so a fill in
-        # one worker is a hit in every other and `max_bytes` bounds the deployment. This is the
-        # 0.10.0-rc.8 cache shape for `embedded_prefork`; the per-worker alternative is
-        # `scope = "worker"` (the default).
+        # `scope` is left at its default (`worker`: one cache per worker process); `disk_path`
+        # selects the disk driver on a per-cell directory, like every other cache arm.
         cache="
 
-$(cache_config_block "$CACHE_TTL" "$disk_path" "shared")"
+$(cache_config_block "$CACHE_TTL" "$disk_path")"
     fi
     cat > "$1" <<EOF
 # volucer \`embedded_prefork\`: NTS interpreter, forked workers, no hop.
@@ -2333,7 +2327,9 @@ start_arm() { # arm workers mode
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         volucer-embedded-prefork-cache)
-            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPC" "$n" "$mode" cache
+            local disk_path; disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+            rm -rf "$disk_path"
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPC" "$n" "$mode" cache "$disk_path"
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         volucer-embedded-per-request)
@@ -2351,7 +2347,9 @@ start_arm() { # arm workers mode
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         volucer-embedded-prefork-per-request-cache)
-            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPPRC" "$n" "$mode" cache "" per_request
+            local disk_path; disk_path="$(cache_disk_path_for "$arm" "$n" "$mode")"
+            rm -rf "$disk_path"
+            cfg_volucer_embedded_prefork "$CFG/$arm-$n-$mode.toml" "$PORT_EPPRC" "$n" "$mode" cache "$disk_path" per_request
             start_bg "$LOG/$arm-$n-$mode.log" "$BIN" serve -c "$CFG/$arm-$n-$mode.toml"
             ;;
         ephpm-per-request)
@@ -2798,12 +2796,19 @@ assert_arm_shape() { # arm workers mode children
             fi
             case "$arm" in
                 volucer-embedded-prefork-cache|volucer-embedded-prefork-per-request-cache)
-                    # The prefork cache arms are `scope = "shared"` (one region for the deployment);
-                    # a config that fell back to the default would measure per-worker pools instead.
-                    if ! grep -qF 'scope = "shared"' "$pcfg"; then
-                        echo "  shape check [$arm]: prefork cache arm is not scope = shared" | tee -a "$META" >&2
+                    # The prefork cache arms leave `scope` at its default: one cache per worker
+                    # process, over the arm's per-cell disk directory (`driver = "disk"`). A config
+                    # that picked up `scope = "shared"` would measure one pool for the deployment.
+                    if grep -qF 'scope = "shared"' "$pcfg"; then
+                        echo "  shape check [$arm]: prefork cache arm is scope = shared" | tee -a "$META" >&2
                         return 1
                     fi
+                    case "$pout" in
+                        *"scope:           worker ("*"one cache per worker process"*) ;;
+                        *) echo "  shape check [$arm]: check does not report a per-worker pool:" | tee -a "$META" >&2
+                           echo "$pout" | grep -i 'scope:' | sed 's/^/    /' >&2
+                           return 1 ;;
+                    esac
                     ;;
             esac
             ;;

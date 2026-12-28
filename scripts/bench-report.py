@@ -336,7 +336,7 @@ SERVER_ARMS = {
     "volucer-embedded-prefork": (
         "volucer", "embedded_prefork (warm, in-process, forked)"),
     "volucer-embedded-prefork-cache": (
-        "volucer", "embedded_prefork + HTTP cache (shared memory, 85/15 hit)"),
+        "volucer", "embedded_prefork + HTTP cache (per worker, disk, 85/15 hit)"),
     "volucer-embedded-per-request": (
         "volucer", "embedded_language, per_request (cold, in-process, lanes)"),
     "volucer-embedded-per-request-cache": (
@@ -344,7 +344,7 @@ SERVER_ARMS = {
     "volucer-embedded-prefork-per-request": (
         "volucer", "embedded_prefork, per_request (cold, in-process)"),
     "volucer-embedded-prefork-per-request-cache": (
-        "volucer", "embedded_prefork, per_request + HTTP cache (shared memory, 85/15 hit)"),
+        "volucer", "embedded_prefork, per_request + HTTP cache (per worker, disk, 85/15 hit)"),
     "ephpm-per-request": ("ePHPm", "per_request (cold, one PHP thread per request)"),
     "ephpm-worker": ("ePHPm", "worker (warm, one boot per worker)"),
 }
