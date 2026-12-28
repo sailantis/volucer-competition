@@ -1,0 +1,19 @@
+=== embedded_prefork reactor A/B (/echo,/,/api/items-fast,/items-fast) ===
+  host:        12 cores, 11930 MB
+  kernel:      Linux 6.8.0-139-generic
+  php:         PHP 8.5.11 (cli) (built: Sep 24 2026 13:49:29) (NTS)
+  module:      /home/competition/volucer-php-plugin/nts/libvolucer_php.so (fd5910d5cc62f09ed9261e364128c5e9)
+  arm rc5-inline: binary c71993be971f9ba13ed0d2468f452281 check=/home/competition/volucer-ab/rc5 ref=d0b23147 version=volucer 0.10.0-rc.5
+    reactor key: reactor = "inline"
+  arm rc5-threaded: binary c71993be971f9ba13ed0d2468f452281 check=/home/competition/volucer-ab/rc5 ref=d0b23147 version=volucer 0.10.0-rc.5
+    reactor key: reactor = "threaded"
+  app:         /home/competition/volucer-competition
+  app ref:     a7d7393
+  endpoints:   /echo,/,/api/items-fast,/items-fast
+  reseed:      off
+  concurrency: 64,128,256,384   wrk threads: 12   duration: 10s   rounds: 5   warmup: 2s
+  workers:     10 forked workers (mode = worker), static files off, opcache on, JIT tracing
+  client:      remote via 'root@192.168.9.139', load reaches this host at 192.168.9.138
+  order:       interleaved (rotated by round)
+  check [rc5-inline]: ok
+  check [rc5-threaded]: ok

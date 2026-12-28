@@ -1,0 +1,34 @@
+=== worker x opcache x concurrency matrix ===
+  host:        12 cores, 11930 MB
+  kernel:      Linux 6.8.0-139-generic
+  php:         PHP 8.5.11 (cli) (built: Sep 24 2026 13:49:29) (NTS)
+  php-cgi:     PHP 8.5.11 (cgi-fcgi) (built: Sep 24 2026 13:49:29) (NTS)
+  php-fpm:     PHP 8.5.11 (fpm-fcgi) (built: Sep 24 2026 13:49:29) (NTS)
+  nginx:       nginx version: nginx/1.30.9 (worker_processes 4)
+  swoole:      Swoole 6.2.3
+  volucer:     volucer 0.10.0-rc.6
+  volucer ref: 19c0dc60
+  volucer tag: v0.10.0-rc.6
+  volucer branch: HEAD
+  ephpm:       ephpm 0.20.1
+  roadrunner:  rr version 3.0.1 (build time: 2026-10-21T19:34:12+0000, go1.27.3), OS: linux, arch: amd64
+  frankenphp:  FrankenPHP v1.13.4 PHP 8.5.12 Caddy v2.11.8 h1:E2pv1BoZ5bJaWqFkU6QvLa21iGAX8bDzlEQG4dDQ/Vc=
+  app:         /home/competition/volucer-competition
+  app ref:     a7d7393
+  arms:        volucer-attach,volucer-attach-cache,volucer-prefork,volucer-prefork-cache,swoole-upstream,swoole-upstream-cache,rr,frankenphp,fpm,fpm-cache,nginx-swoole,nginx-swoole-cache,volucer-embedded,volucer-embedded-cache,volucer-embedded-prefork,volucer-embedded-prefork-cache,volucer-embedded-per-request,volucer-embedded-prefork-per-request,ephpm-per-request,ephpm-worker
+  workers:     12,32,64,96
+  arm workers: volucer-attach=32,64;volucer-attach-cache=12;volucer-prefork=1;volucer-prefork-cache=1;swoole-upstream=12;swoole-upstream-cache=12,32;rr=12,32;frankenphp=4,8;fpm=32,64;fpm-cache=32,64;nginx-swoole=12;nginx-swoole-cache=12,32;volucer-embedded=12;volucer-embedded-cache=8;volucer-embedded-prefork=10;volucer-embedded-prefork-cache=10;volucer-embedded-per-request=12,16;volucer-embedded-prefork-per-request=12,16;ephpm-per-request=16,24;ephpm-worker=16,24
+  opcache:     on
+  endpoint:    /echo,/,/api/items-fast,/items-fast
+  concurrency: 64,128,256,384   wrk threads: 12   duration: 10s   rounds: 5
+  client:      remote via 'root@192.168.9.139', load reaches this host at 192.168.9.138
+  bind:        0.0.0.0 (probe on 127.0.0.1)
+  threads:     unset (volucer default: half the cores, rounded up)
+  cache:       ttl 1m (nginx 1m), 85% hit / 15% origin via X-Bench-Cache-Bypass
+  tls:         off (cleartext client-facing listeners)
+  cache disk:  /home/competition/matrix-0.10.0-rc.6-full/cache (per-cell directory for Volucer's disk cache arms)
+  order:       interleaved (rotating across rounds)
+  opcache on: cli wrapper active=1, cgi wrapper active=1, swoole wrapper active=1
+  jit:         on
+  interpreter: 8.5.11 xdebug=0 psr=0 (/usr/bin/php)
+  interpreter: 8.5.11 xdebug=0 psr=0 (/usr/bin/php-cgi)

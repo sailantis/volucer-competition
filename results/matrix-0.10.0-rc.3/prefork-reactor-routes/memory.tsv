@@ -1,0 +1,11 @@
+arm	round	pids	threads	threads_per_worker	pss_mb	rss_mb
+rc5-inline	1	12	20	2.0	52.1	264.6
+rc5-threaded	1	12	30	3.0	51.4	264.3
+rc5-threaded	2	12	30	3.0	52.4	265.4
+rc5-inline	2	12	20	2.0	52.4	264.8
+rc5-inline	3	12	18	1.8	51.5	260.7
+rc5-threaded	3	12	30	3.0	52.2	265.5
+rc5-threaded	4	12	32	3.2	53.6	270.2
+rc5-inline	4	12	20	2.0	51.7	262.2
+rc5-inline	5	12	20	2.0	51.6	261.8
+rc5-threaded	5	12	30	3.0	51.7	263.9
