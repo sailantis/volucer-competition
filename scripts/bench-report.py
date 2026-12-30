@@ -3808,9 +3808,10 @@ def build_homepage(target: str) -> list[str]:
 VIEWS = {
     "benchmarks": {
         "title": "Benchmarks",
-        "description": "A comparison of Volucer, RoadRunner, FrankenPHP, and "
-                       "nginx with PHP-FPM using a shared benchmark harness. "
-                       "Results include throughput, latency, and process-tree memory.",
+        "description": "A comparison of Volucer, RoadRunner, FrankenPHP, ePHPm, "
+                       "and nginx with PHP-FPM, plus Volucer and nginx in front of "
+                       "a Swoole origin, using a shared benchmark harness. Results "
+                       "include throughput, latency, and process-tree memory.",
         "build": view_benchmarks,
         "page": "12-BENCHMARKS.md",
     },
