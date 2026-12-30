@@ -1658,6 +1658,10 @@ def view_benchmarks(out_dir: Path) -> dict:
 
     files: list[str] = []
     lines: list[str] = []
+    settings = _settings_prose(meta)
+    if settings:
+        lines.append(settings)
+        lines.append("")
     for index, endpoint in enumerate(endpoints):
         rows = _rows_for_endpoint(all_rows, endpoint)
         if not rows:
@@ -1712,6 +1716,11 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
     # read like a failed measurement.
     modes = sorted({r.get("opcache", "") for r in rows})
     opcache_modes = modes if len(modes) > 1 else [modes[0]] if modes else ["on"]
+    # The heading names an axis only when the run compared both values. A
+    # single-mode run states its configuration once in the page's settings
+    # paragraph, and repeating "OPcache on" above every route's charts names
+    # nothing that is not already true of the whole page.
+    compare_modes = len(opcache_modes) > 1
 
     concurrencies = sorted({int(r["conc"]) for r in rows if r.get("conc", "").isdigit()})
 
@@ -1825,8 +1834,9 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
         mode_title = ("OPcache on" if mode == "on"
                       else "OPcache off" if mode == "off"
                       else f"OPcache {mode}")
-        lines.append(f"### {mode_title}")
-        lines.append("")
+        if compare_modes:
+            lines.append(f"### {mode_title}")
+            lines.append("")
 
         for conc in concurrencies:
             threads = threads_for(rows, conc)
@@ -1944,10 +1954,13 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
 
             slug = _docs_slug(endpoint)
             chart = f"benchmarks-{slug}-{mode}-c{conc}.svg"
+            chart_title = f"GET {endpoint} at c={conc}"
+            if compare_modes:
+                chart_title = f"GET {endpoint} — {mode_title} at c={conc}"
 
             write(svg_dir / chart, throughput_dots(
                 rows=chart_rows,
-                title=f"GET {endpoint} — {mode_title} at c={conc}",
+                title=chart_title,
                 note="Bars show requests per second. The label is the "
                      "throughput factor relative to the fastest server, marked "
                      "by the dashed line. Each range is the spread of the "
@@ -1960,7 +1973,8 @@ def _benchmarks_section(rows: list[dict], endpoint: str, meta: dict, stamp: str,
             ))
             files.append(chart)
 
-            lines.append(f"![{mode_title} at c={conc}]({chart_link(svg_dir, chart)})")
+            alt = f"{mode_title} at c={conc}" if compare_modes else f"GET {endpoint} at c={conc}"
+            lines.append(f"![{alt}]({chart_link(svg_dir, chart)})")
 
             # The table belongs to the highest concurrency the run was
             # measured at, which is the load the comparison is about: the
@@ -3104,6 +3118,54 @@ def _cache_mix(meta: dict) -> str:
     line = meta.get("cache", "")
     match = re.search(r"(\d+%\s*hit\s*/\s*\d+%\s*origin)", line)
     return match.group(1) if match else ""
+
+
+def _settings_prose(meta: dict) -> str:
+    """The configuration every arm ran under, as one paragraph of prose.
+
+    The route sections used to carry an "OPcache on" heading, which described an
+    axis with a single value when the run measured only the ON mode. What a
+    reader needs instead is the shared configuration stated once, before the
+    numbers: whether OPcache and the JIT ran, whether Xdebug was loaded, how the
+    cache arms were exercised, and whether the run used TLS.
+
+    Every fact is read from the run's own `meta.txt`; a fact the run did not
+    record is left out rather than assumed.
+    """
+    sentences: list[str] = []
+
+    php: list[str] = []
+    opcache_modes = [m.strip().lower() for m in meta.get("opcache", "").split(",")
+                     if m.strip()]
+    if opcache_modes == ["on"]:
+        php.append("OPcache enabled")
+    elif opcache_modes == ["off"]:
+        php.append("OPcache disabled")
+
+    php.append("the JIT enabled" if _jit_state(meta) == "on" else "the JIT disabled")
+
+    if "xdebug=0" in meta.get("interpreter", ""):
+        php.append("Xdebug disabled")
+
+    if php:
+        if len(php) > 1:
+            joined = ", ".join(php[:-1]) + (", and " if len(php) > 2 else " and ") + php[-1]
+        else:
+            joined = php[0]
+        sentences.append(f"All arms ran with the same PHP configuration: {joined}.")
+
+    mix = _cache_mix(meta)
+    if mix:
+        kind = "disk-backed cache" if meta.get("cache disk", "").strip() else "cache"
+        sentences.append(f"Cache arms ran behind a {kind} at a fixed {mix} mix.")
+
+    tls = meta.get("tls", "").strip().lower()
+    if tls.startswith("off"):
+        sentences.append("TLS was off.")
+    elif tls.startswith("on"):
+        sentences.append("TLS was on.")
+
+    return " ".join(sentences)
 
 
 def homepage_chart_title(endpoint: str, model: dict) -> str:

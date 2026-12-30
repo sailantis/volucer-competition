@@ -2610,6 +2610,61 @@ class VersionsSectionTest(unittest.TestCase):
             "the page does not say what was measured",
         )
 
+    def test_the_page_states_the_shared_php_settings(self):
+        """The configuration is stated once, including the JIT the run recorded.
+
+        The page used to carry only a per-route "OPcache on" heading and never
+        said whether the JIT ran. The shared configuration belongs in one place,
+        and its JIT state must come from the run's own metadata rather than a
+        constant that a JIT-off run would leave stale.
+        """
+        text = self.markdown
+        self.assertIn("All arms ran with the same PHP configuration:", text)
+        if br._jit_state(self.meta) == "on":
+            self.assertIn("the JIT enabled", text)
+        else:
+            self.assertIn("the JIT disabled", text)
+        if self.meta.get("opcache", "").strip() == "on":
+            self.assertIn("OPcache enabled", text)
+        if "xdebug=0" in self.meta.get("interpreter", ""):
+            self.assertIn("Xdebug disabled", text)
+        mix = br._cache_mix(self.meta)
+        if mix:
+            self.assertIn(mix, text,
+                          "the settings paragraph does not state the cache mix")
+
+    def test_a_single_opcache_mode_adds_no_mode_heading(self):
+        """A one-value axis is not a heading; it is part of the settings prose."""
+        modes = {r.get("opcache", "") for r in docs_rows()}
+        if len(modes) > 1:
+            self.skipTest("this run compared both opcache modes")
+        self.assertNotIn("### OPcache", self.markdown,
+                         "a single opcache mode is still printed as a route heading")
+        self.assertNotIn("OPcache on at c=", self.markdown,
+                         "the chart alt text still carries the one-value mode")
+
+    def test_both_opcache_modes_still_get_a_mode_heading(self):
+        """A run that compared both modes keeps the heading that names the axis."""
+        endpoint, rows = docs_row_sets()[0]
+        both = []
+        for row in rows:
+            both.append(row)
+            other = dict(row)
+            other["opcache"] = "off" if row.get("opcache") == "on" else "on"
+            both.append(other)
+        out = Path(tempfile.mkdtemp(prefix="bench-modes-"))
+        self.addCleanup(shutil.rmtree, out, True)
+        svg_dir = out / "svg" / "benchmarks"
+        svg_dir.mkdir(parents=True)
+        lines = br._benchmarks_section(
+            both, endpoint, self.meta, br.meta_stamp(self.meta),
+            svg_dir, [], True, docs_source()[0])
+        text = "\n".join(lines)
+        self.assertIn("### OPcache on", text)
+        self.assertIn("### OPcache off", text)
+        self.assertIn("![OPcache on at c=", text)
+        self.assertIn("![OPcache off at c=", text)
+
     def test_every_participant_carries_its_version(self):
         """Each server in the comparison names its version.
 
